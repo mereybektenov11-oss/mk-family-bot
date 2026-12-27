@@ -736,6 +736,7 @@ def _repair(word: str, exact: bool) -> str:
         or word in _vocabulary()
         or word in lex.STOP
         or lex.dish_word(word)
+        or any(re.fullmatch(pattern, word) for pattern in lex.INGREDIENTS.values())
     ):
         return word
     sound = _key(word)

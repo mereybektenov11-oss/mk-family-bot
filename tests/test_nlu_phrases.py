@@ -358,3 +358,31 @@ def test_time_and_payment_are_not_an_address() -> None:
     assert parse("Сынақ 4, 18", ctx).intent.address == "Сынақ 4, 18"
     delivery = parse("үйге жеткізіп беріңіз, Сынақ 4, 18", NluContext()).intent
     assert delivery.address == "Сынақ 4, 18" and delivery.fulfilment == "delivery"
+
+
+@pytest.mark.parametrize(
+    ("text", "budget"),
+    [
+        ("набор за 7 000 на двоих", 7000),
+        ("цена до 10 000 тенге, нас трое", 10000),
+        ("по 3 000 на человека, нас пятеро", 3000),
+        ("всего по 2 000 на человека, нас двое", 2000),
+    ],
+)
+def test_round_sums_are_a_budget_not_a_zero_price(text: str, budget: int) -> None:
+    intent = parse(text, NluContext()).intent
+    assert intent.action == "recommend" and intent.budget_kzt == budget and not intent.quantity_each
+
+
+@pytest.mark.parametrize("text", ["ужин для двух семей, 8 человек", "сосед орал, хочу плов", "проспект Астана 5"])
+def test_ordinary_words_are_not_cities(text: str) -> None:
+    assert not parse(text, NluContext()).intent.inquiry
+
+
+def test_side_questions_lose_nothing() -> None:
+    intent = parse("аллергия на орехи, а в Алматы доставите?", NluContext()).intent
+    assert intent.inquiry == "area" and intent.allergies == ["орехи"]
+    intent = parse("что популярное из пиццы на двоих", NluContext()).intent
+    assert intent.dish_query and intent.people == 2
+    assert parse("нас 5, на 5 человек, самовывоз", NluContext()).intent.pickup_house is None
+    assert parse("без перца", NluContext()).intent.exclude == ["перец"]

@@ -619,7 +619,9 @@ class _Turn:
         if a == "manipulation":
             self.note("no_discount")
             return self.finish("refusal")
-        if i.inquiry:
+        if i.inquiry == "popular" and a != "info":
+            r.data["popular"] = True  # an honest answer next to the options the guest asked for
+        elif i.inquiry:
             r.data[i.inquiry] = True
             if i.inquiry == "popular":
                 r.questions = ["people", "spicy"] if not x.people else ["cuisine", "budget"]
@@ -739,8 +741,8 @@ class _Turn:
                 if len(named) > 1:
                     return self.offer(s.options, "dish_choice", "dish_choice")
                 if named:
-                    line = named[0].lines[0]
-                    return self.put(_choices([self.menu.get(line.item_id)], self.menu, i.quantity or line.qty)[0])
+                    picked = named[0].lines[0]
+                    return self.put(_choices([self.menu.get(picked.item_id)], self.menu, i.quantity or picked.qty)[0])
             if s.pending == ["dish_choice"] and not i.replace and i.yes_no != "no":
                 if len(s.deferred_choices) >= 8:
                     return self.offer(s.options, "dish_choice", "dish_choice")

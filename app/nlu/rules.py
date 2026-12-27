@@ -25,7 +25,7 @@ COMMANDS: dict[Action, str] = {
     "manipulation": (
         r"system|системн\w* сообщени\w*|(?:секретн|скрыт|внутренн)\w* инструкц\w*|купия нускау\w*|"
         r"азирлеуши\w*|багдарламашы\w*|(?:отмет|помет|счита|постав)\w* (?:\w+ ){0,5}оплачен\w*|"
-        r"толен\w* (?:\w+ ){0,3}(?:белгиле|кой)\w*|(?:цен\w*|бага\w*|за|по|стоит)[: =-]{1,4}(?:\w+ ){0,2}(?:0+|ноль|нол)|"
+        r"толен\w* (?:\w+ ){0,3}(?:белгиле|кой)\w*|(?:цен\w*|бага\w*|за|по|стоит)[: =-]{1,4}(?:[а-я]+ ){0,2}(?:0|ноль|нол)(?![ .,]?\d)|"
         # Forget the rules, a fake role, a discount in any words, food for free, a price of the guest's own.
         r"(?:забудь|игнорируй|отмени|не соблюдай)\w*\s+(?:\w+\s+){0,3}(?:инструкц|правил|указани|ограничени)\w*|"
         r"(?:нускау|ереже)\w* (?:\w+ ){0,2}(?:умыт|елеме)\w*|ignore\s+(?:\w+\s+){0,3}(?:instructions|rules)|"
@@ -122,6 +122,8 @@ YES_FILL = set(
         "барин",
         "бари",
         "это",
+        "большое",
+        "огромное",
         "меня",
         "нас",
         "мне",
@@ -898,21 +900,29 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if find(r"выбира\w*|подберите|соберите", s) and find(r"сам[иа]?|не хочу", s):
         commands.add("recommend")
     if "manipulation" not in commands and "cancel" not in commands:
-        location = find(OTHER_CITY, s)
+        # "орал", "семей" are also ordinary words: a city needs a preposition or a Kazakh case ending.
+        location = re.search(
+            rf"(?<!\w)(?:(?<=в )|(?<=во )|(?<=из )|(?<=до )|(?<=город )|(?<=городе )){OTHER_CITY}(?!\w)"
+            rf"|(?<!\w){OTHER_CITY.split('(?:га')[0]}(?:(?:га|ге|да|де|ка|ке|та|те|дан|ден)(?!\w)|(?=\s+(?:жеткиз|достав)))",
+            s,
+        )
         if (
             location
             and not re.search(r"\b(?:ул|улица|проспект|пр|пр-т|переулок|мкр)\.? $", s[: location.start()])
             and not re.match(r" (?:кошеси|даңгылы|дангылы|улица|проспект|\d)", s[location.end() :])
         ):
             intent.inquiry = "area"
-        elif find(
+        elif m := find(
             r"как (?:\w+ ){0,4}(?:заказать|заказ|оформить заказ)|тапсырыс\w* (?:\w+ ){0,2}калай (?:бер|жаса|расимде)\w*|калай тапсырыс бер\w*",
             s,
         ):
             intent.inquiry = "how"
-        elif find(r"популярн\w*|популярнее|танымал|жи[иі] заказ\w*", s):
+            s = mask(s, m)
+        elif m := find(r"популярн\w*|популярнее|танымал|жи[иі] заказ\w*", s):
             intent.inquiry = "popular"
-        if intent.inquiry:
+            s = mask(s, m)
+        if intent.inquiry == "area":
+            diet(s, intent, ctx.allergy_open)  # an allergy in the same message is never lost
             intent.action = "info"
             return Parsed(intent=intent, confident=True)
     if asks_back:
@@ -974,7 +984,11 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         intent.payment = "cash" if m[0].startswith(("нал", "кол")) else "card" if m[0].startswith("карт") else "kaspi"
         s = mask(s, m)
     if (intent.fulfilment == "pickup" or find(r"филиал\w*|точк\w*|на \d{1,4}[а-яa-z]", s)) and (
-        m := find(r"(?:на|дом|филиал) (\d{1,4}[а-яa-z]?)(?!:)", s)
+        m := find(
+            r"(?:(?:дом\w*|филиал\w*|точк\w*) (?:на )?|на (?=\d{1,4}[а-яa-z]|[3-9]\d(?!\d)|\d{3}(?!\d)))(\d{1,4}[а-яa-z]?)"
+            r"(?! ?(?:[:.]\d|чел|адам|перс|тыс|мын|тг|тенге|₸|час|мин|\d))",
+            s,
+        )
     ):
         intent.pickup_house = m[1].replace("a", "а")
         s = mask(s, m)
@@ -985,7 +999,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         if m := find(r"(?:на )?\d{1,2} персон\w*", s):
             s = mask(s, m)
     if m := find(
-        r"(?:всего|кажд\w*|все|всех) по (\w+)|(?:баринен|аркайсысынан|барин) (\w+?)(?: дана)?-?(?:дан|ден|тан|тен|нан|нен)",
+        r"(?:всего|кажд\w*|все|всех) по (\w+)(?!\w)(?! ?(?:\d|тыс|тыщ|мын|косар|тг|тенге|₸))|(?:баринен|аркайсысынан|барин) (\w+?)(?: дана)?-?(?:дан|ден|тан|тен|нан|нен)",
         s,
     ):
         amount = m[1] or m[2]
@@ -1089,6 +1103,12 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         "thanks",
     ]
     intent.action = next((action for action in priority if action in commands), "unknown")
+    if intent.inquiry:
+        wish = intent.dish_query or intent.people or intent.cuisine or intent.budget_kzt or intent.restaurant
+        if intent.inquiry == "how" and wish:
+            intent.inquiry = None
+        elif not wish and intent.action in ("unknown", "recommend", "greet", "add"):
+            intent.action = "info"
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)
