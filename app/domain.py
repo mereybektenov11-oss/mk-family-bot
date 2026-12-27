@@ -139,6 +139,10 @@ class Intent(BaseModel):
     unknown_restaurant: str | None = Field(default=None, max_length=60)
     dish_query: str | None = Field(default=None, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
+    quantity_each: int | None = Field(default=None, ge=1, le=100)
+    choice_words: list[str] = Field(default_factory=list, exclude=True)
+    inquiry: Literal["area", "how", "popular"] | None = None
+    pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     corrected: bool = Field(default=False, description="`quantity` replaces the number in the cart, not adds to it.")
     replace: str | None = Field(default=None, max_length=120, description="Dish to take out of the cart first.")
@@ -171,6 +175,7 @@ class CartLine(BaseModel):
 class Slots(BaseModel):
     """Everything known about the wish. Filled from Intent patches."""
 
+    pickup_house: str | None = None
     cuisine: Cuisine | None = None
     restaurant: RestaurantName | None = None
     budget_kzt: int | None = None
@@ -261,6 +266,7 @@ class SessionState(BaseModel):
     pending: list[Pending] = Field(default_factory=list)
     questions_asked: int = Field(default=0, description="Clarifications before the first proposal, max 2.")
     options: list[ProposedSet] = Field(default_factory=list, description="Last numbered options shown.")
+    deferred_choices: list[list[ProposedSet]] = Field(default_factory=list)
     dish_queue: list[DishWish] = Field(default_factory=list, description="Named dishes still to be resolved.")
     shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')
     cart: list[CartLine] = Field(default_factory=list)
