@@ -70,9 +70,8 @@ def test_queue() -> None:
         assert "70000000042" not in str(data)
 
         def move(status: str, old: str) -> int:
-            return c.patch(
-                path + "/status?period=all", headers=HEAD, json={"status": status, "expected": old}
-            ).status_code
+            body = {"status": status, "expected": old}
+            return int(c.patch(path + "/status?period=all", headers=HEAD, json=body).status_code)
 
         assert move("cooking", "new") == 409
         with ThreadPoolExecutor(2) as pool:

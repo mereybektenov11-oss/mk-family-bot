@@ -6,7 +6,7 @@ const sheet = $('sheet'), list = $('list'), card = $('card');
 const statuses = {new:'Новый',accepted:'Принят',cooking:'Готовится',handed_over:'Передан',cancelled:'Отменён'};
 const next = {new:['accepted','Принять заказ'],accepted:['cooking','Начать готовить'],cooking:['handed_over','Передать заказ']};
 const payments = {cash:'Наличные',card:'Карта',kaspi:'Kaspi'};
-const money = n => n == null ? '—' : n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₸';
+const money = n => n == null ? '—' : n.toLocaleString('ru-RU',{maximumFractionDigits:0})+' ₸';
 const percent = n => n == null ? '—' : n.toLocaleString('ru-RU',{style:'percent',maximumFractionDigits:1});
 const date = text => text.slice(8,10)+'.'+text.slice(5,7)+'.'+text.slice(0,4)+' · '+text.slice(11,16);
 const waiting = n => n == null ? '—' : Math.floor(n/60)+' мин '+n%60+' с';
@@ -91,11 +91,32 @@ tabs.forEach((b,i)=>{
     activate(tabs[index]);
   };
 });
+function shape(tag,attributes){
+  const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const [name,value] of Object.entries(attributes))node.setAttribute(name,value);
+  return node;
+}
+function spark(hours){
+  const known=Object.keys(hours).map(h=>+h.slice(0,2));
+  const from=Math.min(10,...known),to=Math.max(23,...known),top=Math.max(1,...Object.values(hours));
+  const points=[];
+  for(let h=from;h<=to;h++){
+    const value=hours[String(h).padStart(2,'0')+':00']||0;
+    points.push([(h-from)/(to-from)*300,64-value/top*56]);
+  }
+  const line='M'+points.map(p=>p.map(n=>n.toFixed(1)).join(' ')).join('L');
+  const svg=shape('svg',{viewBox:'0 0 300 66',preserveAspectRatio:'none',class:'spark',role:'img',
+    'aria-label':'Заказы по часам'});
+  svg.append(shape('path',{d:line+'L300 66L0 66Z',class:'area'}),shape('path',{d:line,class:'stroke'}));
+  return svg;
+}
 function stats(d){
   function metric(label,value,hero=false){
-    return box('metric inner',note(label),el(hero?'b':'strong',hero?'hero':'',value));
+    return box('metric inner'+(hero?' lead':''),note(label),el(hero?'b':'strong',hero?'hero':'',value));
   }
-  return box('stats',metric('Новые заказы',d.new,true),metric('Сумма заказов',d.count?money(d.amount):'Нет заказов за период'),
+  const lead=metric('Новые заказы',d.new,true);
+  lead.append(spark(d.hours||{}));
+  return box('stats',lead,metric('Сумма заказов',d.count?money(d.amount):'Нет заказов за период'),
     metric('Средний чек',money(d.average)));
 }
 function mark(){
@@ -242,7 +263,7 @@ function report(d,i){
   const missing=bars('Искали и не нашли',d.missing,'Таких запросов нет',d);
   missing.append(note('Включая запросы по отдельным ресторанам и неизвестным заведениям.'));
   return box('grid',box('col',totals,bars('По часам',d.hours,'Нет заказов за период',d),
-    bars('По дням',d.days,'Нет заказов за период',d),comparison),
+    bars('По дням',Object.fromEntries(Object.entries(d.days).map(([k,v])=>[date(k+'T00:00').slice(0,10),v])),'Нет заказов за период',d),comparison),
     box('col',insights,bars('Часто ищут',d.popular,'Запросов пока нет',d),missing));
 }
 function products(d){
@@ -259,9 +280,11 @@ function products(d){
     result.append(footer(d));
     return result;
   }
+  const unsold=group('Не продаются',d.unsold,d.product_note||'Нет таких блюд');
+  if(d.unsold_total>d.unsold.length)unsold.lastChild.before(note('Показаны '+d.unsold.length+' из '+d.unsold_total+', сначала те, что бот предлагал чаще.'));
   return box('grid',box('col',group('Часто продаются',d.sold,'Продаж пока нет'),
     group('Предложены, но не выбраны',d.unchosen,'Нет таких предложений')),
-    box('col',group('Не продаются',d.unsold,d.product_note||'Нет таких блюд')));
+    box('col',unsold));
 }
 async function refresh(poll=false){
   if(poll && (loading || document.hidden || section!=='orders'))return;

@@ -11,7 +11,8 @@ from app.store import EventRow, OrderRow
 Period = Literal["today", "7d", "30d", "all"]
 LABELS = {"today": "Сегодня", "7d": "За 7 дней", "30d": "За 30 дней", "all": "За всё время"}
 MIN_ORDERS = 10
-PRODUCT_KEYS = ("sold", "unsold", "unchosen", "product_note")
+PRODUCT_KEYS = ("sold", "unsold", "unchosen", "unsold_total", "product_note")
+SHOWN = 20  # a list of 700 dishes helps nobody, the total is shown next to it
 CUISINES = {
     "turkish": "Турецкая",
     "asian": "Азиатская",
@@ -46,6 +47,10 @@ def summary(rows: list[OrderRow], now: datetime) -> dict[str, Any]:
         count=len(active),
         waiting_seconds=max(waits, default=None),
     )
+
+
+def by_hour(rows: list[OrderRow]) -> dict[str, int]:
+    return dict(sorted(Counter(o.created_at.astimezone(TZ).strftime("%H:00") for o in rows).items()))
 
 
 def calculate(
@@ -113,10 +118,11 @@ def calculate(
         popular=dict(popular.most_common(30)),
         missing=dict(missing.most_common(30)),
         sold=sorted((p for p in products if p["sold"]), key=lambda p: sold[str(p["item_id"])], reverse=True),
-        unsold=zero if enough else [],
-        unchosen=[p for p in zero if p["proposed"]],
+        unsold=zero[:SHOWN] if enough else [],
+        unsold_total=len(zero) if enough else 0,
+        unchosen=[p for p in zero if p["proposed"]][:SHOWN],
         product_note=None if enough else "Мало данных для вывода",
         restaurants=locations_report,
-        hours=dict(sorted(Counter(o.created_at.astimezone(TZ).strftime("%H:00") for o in selected).items())),
+        hours=by_hour(selected),
         days=dict(sorted(Counter(o.created_at.astimezone(TZ).date().isoformat() for o in selected).items())),
     )

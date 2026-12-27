@@ -44,8 +44,13 @@ def test_writer() -> None:
         calls.append(req)
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '["Чек 999","Всего 10"]'}]}}]})
 
+    order_rows = Store("sqlite://")
+    for name in range(10):
+        seed(order_rows, str(name), NOW)
+    full = calculate(order_rows.orders(), [], menu(), NOW, None)
     service = Insights(GeminiWriter("test", "model", 1, httpx.MockTransport(respond)))
-    assert not service.write(9, 100, NOW) and not calls
-    for _ in range(2):
-        assert service.write(10, 100, NOW) == Insights(TemplateWriter()).write(10, 100, NOW)
+    assert not service.write(full | {"count": 9}, NOW) and not calls
+    for _ in range(2):  # a wrong number in the model's text brings the template back
+        assert service.write(full, NOW) == Insights(TemplateWriter()).write(full, NOW)
     assert len(calls) == 1
+    assert any(full["sold"][0]["name"] in item["text"] for item in service.write(full, NOW))

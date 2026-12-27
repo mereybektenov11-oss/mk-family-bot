@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, SecretStr
 
-from app.analytics import LABELS, PRODUCT_KEYS, Period, calculate, period_start, summary
+from app.analytics import LABELS, PRODUCT_KEYS, Period, by_hour, calculate, period_start, summary
 from app.config import ROOT, Settings
 from app.domain import TZ, OrderStatus, RestaurantName
 from app.insights import GeminiWriter, Insights, InsightWriter, TemplateWriter
@@ -125,7 +125,11 @@ class Sample:
             raise HTTPException(404, "Заказ не найден.")
         try:
             self.rows, self.events = d.store.sample(
-                start, self.now, tests == "hide", name in ("analytics", "products"), int(number) if number else None
+                start,
+                self.now,
+                tests == "hide",
+                name in ("analytics", "products", "insights"),
+                int(number) if number else None,
             )
         except SampleOverflow:
             raise HTTPException(413, "Слишком много данных. Выберите меньший период.") from None
@@ -167,7 +171,11 @@ def orders(s: Data) -> dict[str, Any]:
     return (
         s.meta
         | summary(s.selected, s.now)
-        | dict(orders=[brief(o, s.now) for o in s.selected], restaurants=[r.name for r in s.d.menu.restaurants])
+        | dict(
+            hours=by_hour(s.selected),
+            orders=[brief(o, s.now) for o in s.selected],
+            restaurants=[r.name for r in s.d.menu.restaurants],
+        )
     )
 
 
@@ -222,8 +230,8 @@ def products(s: Data) -> dict[str, Any]:
 
 @router.get("/api/insights")
 def insights(s: Data) -> dict[str, Any]:
-    metrics = summary(s.selected, s.now)
-    items = s.d.insights.write(metrics["count"], metrics["amount"], s.now)
+    metrics = calculate(s.rows, s.events, s.d.menu, s.now, s.restaurant)
+    items = s.d.insights.write(metrics, s.now)
     return s.meta | dict(
         count=metrics["count"],
         insights=items,
