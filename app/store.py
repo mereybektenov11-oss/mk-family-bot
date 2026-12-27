@@ -113,6 +113,19 @@ statuses = sa.Table(
 
 OFFSET = 1000
 
+history = sa.Table(
+    "order_history",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("number", sa.Integer, nullable=False, index=True),
+    sa.Column("status", sa.Text, nullable=False),
+    sa.Column("at", sa.DateTime, nullable=False),
+)
+
+
+class SampleOverflow(Exception):
+    """A partial report would be misleading."""
+
 
 def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None)
@@ -276,6 +289,85 @@ class Store:
     def save_delivery_status(self, status: DeliveryStatus) -> None:
         with self._lock, self.engine.begin() as conn:
             conn.execute(statuses.insert().values(status.model_dump() | {"at": _utc(status.at)}))
+
+    def sample(
+        self, start: datetime | None, now: datetime, hide: bool, include_events: bool, number: int | None = None
+    ) -> tuple[list[OrderRow], list[EventRow]]:
+        def query(table: sa.Table, stamp: sa.Column[Any], cap: int) -> sa.Select[Any]:
+            stmt = table.select().where(stamp <= _utc(now)).limit(cap + 1)
+            if start:
+                stmt = stmt.where(stamp >= _utc(start))
+            if hide:
+                stmt = stmt.where(table.c.is_test.is_(False))
+            return stmt
+
+        stmt = query(orders, orders.c.created_at, 5000).order_by(orders.c.created_at.desc(), orders.c.number.desc())
+        if number is not None:
+            stmt = stmt.where(orders.c.number == number - OFFSET)
+        with self._lock, self.engine.connect() as conn:
+            result = [
+                OrderRow.model_validate(
+                    dict(r._mapping)
+                    | {
+                        "number": r.number + OFFSET,
+                        "quote": Quote.model_validate_json(r.quote),
+                        "created_at": _local(r.created_at),
+                        "updated_at": _local(r.updated_at),
+                    }
+                )
+                for r in conn.execute(stmt)
+            ]
+            facts = (
+                [
+                    EventRow(
+                        session_id=r.session_id,
+                        channel=r.channel,
+                        is_test=r.is_test,
+                        event=Event.model_validate_json(r.payload),
+                        at=_local(r.at),
+                    )
+                    for r in conn.execute(query(events_table, events_table.c.at, 50000))
+                ]
+                if include_events
+                else []
+            )
+        if len(result) > 5000 or len(facts) > 50000:
+            raise SampleOverflow
+        return result, facts
+
+    def transition(self, number: int, expected: OrderStatus, status: OrderStatus, now: datetime) -> bool:
+        key = number - OFFSET
+        with self._lock, self.engine.begin() as conn:
+            stmt = orders.update().where(orders.c.number == key, orders.c.status == expected)
+            if conn.execute(stmt.values(status=status, updated_at=_utc(now))).rowcount != 1:
+                return False
+            conn.execute(history.insert().values(number=key, status=status, at=_utc(now)))
+            return True
+
+    def details(self, order: OrderRow) -> tuple[list[str], list[dict[str, object]]]:
+        key = order.number - OFFSET
+        log: list[dict[str, object]] = [{"status": "new", "at": order.created_at}]
+        m = messages.c
+        with self._lock, self.engine.connect() as conn:
+            changes = history.select().where(history.c.number == key).order_by(history.c.id).limit(8)
+            log.extend({"status": r.status, "at": _local(r.at)} for r in conn.execute(changes))
+            if len(log) == 1 and order.status != "new":
+                log.append({"status": order.status, "at": order.updated_at})
+            previous = conn.scalar(
+                sa.select(orders.c.created_at)
+                .where(orders.c.session_id == order.session_id, orders.c.number < key)
+                .order_by(orders.c.number.desc())
+                .limit(1)
+            )
+            stmt = sa.select(m.text).where(
+                m.session_id == order.session_id, m.direction == "in", m.created_at <= _utc(order.created_at)
+            )
+            if previous is not None:
+                stmt = stmt.where(m.created_at > previous)
+            texts = list(conn.scalars(stmt.order_by(m.id.desc()).limit(201)))
+            if len(texts) > 200:
+                raise SampleOverflow
+            return texts[::-1], log
 
     def delivery_statuses(self, limit: int = 100) -> list[DeliveryStatus]:
         with self._lock, self.engine.connect() as conn:
