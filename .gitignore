@@ -1,0 +1,26 @@
+# Environment and secrets
+.venv/
+.env
+.env.*
+!.env.example
+
+# Databases and logs
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+logs/
+data/local/
+
+# Python / tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+*.pkl
+
+.DS_Store
+Thumbs.db

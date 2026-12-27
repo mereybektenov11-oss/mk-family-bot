@@ -1,0 +1,8 @@
+# Runtime dependencies. Pinned for reproducible demos.
+fastapi==0.162.0
+httpx==0.28.1
+psycopg[binary]==3.3.11
+pydantic==2.14.1
+pydantic-settings==2.16.2
+sqlalchemy==2.1.10
+uvicorn==0.54.0
