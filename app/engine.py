@@ -974,6 +974,8 @@ class _Turn:
         logistics = {"pickup_house", "fulfilment", "zone", "address", "payment", "time"}
         preferences_changed = old.model_dump(exclude=logistics) != x.model_dump(exclude=logistics)
         if s.options and s.pending and not preferences_changed and (i.option or i.yes_no == "yes"):
+            if not i.option and len(s.options) > 1 and s.pending != ["switch_restaurant"]:
+                return self.finish("question")  # a bare yes does not say which one
             index = (i.option or 1) - 1
             if index >= len(s.options):
                 return self.finish("fallback")

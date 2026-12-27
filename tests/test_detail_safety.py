@@ -2,7 +2,7 @@ import pytest
 
 from app.nlu import NluContext
 from app.nlu.rules import parse
-from tests.helpers import Chat, cart_chat
+from tests.helpers import NOW, Chat, cart_chat
 
 
 @pytest.mark.parametrize(
@@ -277,3 +277,15 @@ def test_unknown_while_choosing() -> None:
     ctx = NluContext(pending=["dish_choice"], has_cart=True)
     result = parse("хана", ctx)
     assert not result.confident and result.intent.action == "unknown"
+
+
+@pytest.mark.parametrize("text", ["да", "ага", "иә"])
+def test_a_bare_yes_does_not_choose_between_several_options(text: str) -> None:
+    for first in ("хочу плов", "нас двое, до 9000 тенге, самовывоз"):
+        chat = Chat(now=NOW)
+        assert len(chat.say(first).options) > 1
+        reply = chat.say(text)
+        assert not chat.state.cart
+        assert reply.kind == "question" and chat.state.options
+        chat.say("1")
+        assert chat.state.cart
