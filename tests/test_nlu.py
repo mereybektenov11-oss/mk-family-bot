@@ -54,7 +54,7 @@ CASES = [
     ),
     ("двое взрослых и двое детей", dict(people=4, children=2)),
     ("с ребенком", dict(children=1)),
-    ("детское", dict(children=None, dish_query=None, action="recommend")),
+    ("детское", dict(children=1, dish_query=None, action="recommend")),
     ("семья", dict(people=None)),
     ("тортеумиз", dict(people=4)),
     ("бір өзіме", dict(people=1)),

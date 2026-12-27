@@ -26,7 +26,7 @@ RESTAURANTS: dict[RestaurantName, str] = {
 CUISINES: dict[Cuisine, str] = {
     "asian": r"(?:пан)?азиат\w*|вок|лапш\w* по-азиатски|суши",
     "turkish": r"турецк\w*",
-    "kazakh": r"казахск\w*|улттык тагам\w*",
+    "kazakh": r"казахск\w*|улттык тагам\w*|казак\w* (?:тагам|ас)\w*",
     "eastern": r"узбекск\w*|восточн\w*",
     "fastfood": r"фаст[ -]?фуд\w*",
     "bakery": r"выпечк\w*|пекарн\w*",
@@ -58,6 +58,8 @@ RU = [
 ]
 KK = ["бир", "еки", "уш", "торт", "бес", "алты", "жети", "сегиз", "тогыз", "он"]
 NUMBERS = {word: i for words in (RU, KK) for i, word in enumerate(words, 1)}
+NUMBERS.update({w: i for i, w in enumerate(["вдвоем", "втроем", "вчетвером", "впятером", "вшестером", "всемером"], 2)})
+NUMBERS.update({w: i for i, w in enumerate(["двумя", "тремя", "четырьмя", "пятью"], 2)})
 NUMBERS.update({"жийырма": 20, "жиырма": 20, "одна": 1, "одно": 1, "одному": 1, "одного": 1, "две": 2})
 for forms in (
     "двое трое четверо пятеро шестеро семеро восьмеро девятеро десятеро",
@@ -145,6 +147,8 @@ def menu_words() -> set[str]:
             "кымыз",
             "куырдак",
             "шай",
+            "тауык",
+            "балык",
             "ет",
             "манты",
             "бешбармак",
@@ -164,7 +168,7 @@ def menu_words() -> set[str]:
     return {w for w in words - STOP if not re.fullmatch(f"{FOOD}|{PREFERENCE}", w)}
 
 
-DISHES = menu_words() | {"торт"}
+DISHES = menu_words() | {"торт", "десерт", "салат", "суп", "напиток"}
 
 
 def dish_word(word: str) -> bool:

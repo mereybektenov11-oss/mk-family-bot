@@ -114,6 +114,13 @@ class TimeWish(BaseModel):
     day: Literal["today", "tomorrow"] | None = None
 
 
+class DishWish(BaseModel):
+    """One more dish named in the same message: "плов и два чая"."""
+
+    query: str = Field(min_length=1, max_length=120)
+    quantity: int | None = Field(default=None, ge=1, le=100)
+
+
 class Intent(BaseModel):
     """A PATCH: None / empty / "unknown" mean "not mentioned" and never overwrite a stored slot."""
 
@@ -126,6 +133,7 @@ class Intent(BaseModel):
     unknown_restaurant: str | None = Field(default=None, max_length=60)
     dish_query: str | None = Field(default=None, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
+    also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     option: int | None = Field(default=None, ge=1, le=10, description="Number of the offered option.")
     budget_kzt: int | None = Field(default=None, ge=1, le=10_000_000)
     budget_scope: Literal["total", "per_person"] | None = None
@@ -244,6 +252,7 @@ class SessionState(BaseModel):
     pending: list[Pending] = Field(default_factory=list)
     questions_asked: int = Field(default=0, description="Clarifications before the first proposal, max 2.")
     options: list[ProposedSet] = Field(default_factory=list, description="Last numbered options shown.")
+    dish_queue: list[DishWish] = Field(default_factory=list, description="Named dishes still to be resolved.")
     shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')
     cart: list[CartLine] = Field(default_factory=list)
     upsell_offered: bool = False

@@ -43,6 +43,8 @@ def allowed(menu: Menu, item: MenuItem, slots: Slots) -> bool:
     return (
         not (slots.spicy == "no" and item.spicy)
         and (not slots.vegetarian or item.protein == "none")
+        # With an allergy a dish without any description is not offered at all.
+        and not (slots.allergies and item.group != "drink" and not f"{item.composition}{item.description}".strip())
         and not any(menu.mentions(item, w) for w in slots.exclude + slots.allergies)
     )
 

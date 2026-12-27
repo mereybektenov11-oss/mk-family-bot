@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from app import planner
+from app.domain import Slots
 from app.menu import load_menu
 from tests.helpers import menu, words_of
 
@@ -63,3 +65,29 @@ def test_one_word_search_prefers_the_real_thing() -> None:
     assert menu.search("чай")[0].group == "drink"
     assert {i.restaurant for i in menu.search("плов")} > {"Afsona Family"}
     assert menu.search("суши")
+
+
+@pytest.mark.parametrize(
+    ("allergy", "word"),
+    [
+        ("рыбу", "анчоус"),
+        ("рыба", "икр"),
+        ("яйца", "майонез"),
+        ("лактозу", "сыр"),
+        ("глютен", "багет"),
+        ("сою", "соев"),
+    ],
+)
+def test_allergy_covers_derived_products(allergy: str, word: str) -> None:
+    menu = load_menu()
+    found = [i for i in menu.items if re.search(rf"\b{word}", f"{i.name} {i.composition} {i.description}".lower())]
+    missed = [i.name for i in found if not menu.mentions(i, allergy)]
+    assert not missed
+
+
+def test_undescribed_food_is_not_offered_to_allergic_guests() -> None:
+    menu = load_menu()
+    slots = Slots(people=2, allergies=["орехи"])
+    for item in menu.items:
+        if item.group != "drink" and not (item.composition + item.description).strip():
+            assert not planner.allowed(menu, item, slots)

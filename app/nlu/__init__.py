@@ -53,6 +53,10 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
             raise TypeError
         patch = model.model_dump(exclude_defaults=True, exclude={"lang", "yes_no", "address", "payment", "option"})
         known = base.model_dump(exclude_defaults=True)
+        for key in ("allergies", "exclude"):
+            merged = list(dict.fromkeys(known.get(key, []) + patch.get(key, [])))[:10]
+            if merged:
+                known[key] = merged
         if base.time and "time" in patch:
             known["time"] = patch["time"] | base.time.model_dump(exclude_defaults=True)
         return Intent.model_validate(patch | known | {"lang": base.lang}, strict=True)
