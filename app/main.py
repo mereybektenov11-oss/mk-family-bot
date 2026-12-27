@@ -78,15 +78,17 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                     config.twilio_account_sid, config.twilio_auth_token.get_secret_value(), config.twilio_from
                 )
             if bot is None:
-                provider = None
+                providers = []
                 if config.llm_enabled and config.llm_api_key:
-                    provider = import_module("app.nlu.gemini").GeminiProvider(
-                        api_key=config.llm_api_key.get_secret_value(),
-                        model=config.llm_model,
-                        timeout_s=config.llm_timeout_s,
-                    )
-                    stack.push_async_callback(provider.aclose)
-                state.bot = Bot(load_menu(), db, provider)
+                    for model in filter(None, (config.llm_model, config.llm_spare_model)):
+                        gemini = import_module("app.nlu.gemini").GeminiProvider(
+                            api_key=config.llm_api_key.get_secret_value(),
+                            model=model,
+                            timeout_s=config.llm_timeout_s,
+                        )
+                        stack.push_async_callback(gemini.aclose)
+                        providers.append(gemini)
+                state.bot = Bot(load_menu(), db, providers)
             else:
                 state.bot = bot
             yield

@@ -7,6 +7,7 @@ import json
 import re
 from datetime import datetime, timedelta
 from functools import lru_cache
+from math import ceil
 from typing import Literal, cast
 
 from app import planner, replies, rules
@@ -466,6 +467,76 @@ class _Turn:
                 return self.offer(_choices(fits, self.menu, wish.quantity or 1), "dish_choice", "dish_choice")
         return self.details()
 
+    def recount(self) -> None:
+        """A set offered for N people follows the number of people; dishes named by the guest do not."""
+        s, new = self.s, self.x.people
+        old = s.counted_for
+        if not new or not s.cart:
+            return
+        if not old:
+            self.note("portions_kept", amount=new)
+            return
+        if new == old:
+            return
+        for line in s.cart:
+            serves = self.menu.get(line.item_id).serves
+            shared = serves > 1 and line.qty == ceil(old / serves)
+            line.qty = min(100, ceil(new / serves) if shared else ceil(line.qty * new / old))
+        s.counted_for = new
+        s.quote = None
+        self.note("recounted", amount=new)
+
+    def portion(self) -> StepResult:
+        """How many people a dish is for: only what the menu says, otherwise its weight."""
+        s, i, x = self.s, self.i, self.x
+        if i.dish_query:
+            known = [line.item_id for line in s.cart] + [line.item_id for o in s.options for line in o.lines]
+            shown = [self.menu.get(k) for k in known]
+            items = [item for item in shown if self.menu.named(item, i.dish_query)]
+            items = items or _search(self.menu, i.dish_query, i.restaurant or x.restaurant)
+        else:
+            lines = [line.item_id for o in s.options for line in o.lines] or [line.item_id for line in s.cart]
+            items = [self.menu.get(k) for k in lines if self.menu.get(k).group not in ("drink", "bread", "sauce")]
+        items = list({item.id: item for item in items}.values())[:3]
+        self.r.lines = [self.menu.line(item.id, 1) for item in items]
+        for item in items:
+            if item.serves > 1 and not item.serves_estimated:
+                self.note("serves_stated", item, amount=item.serves)
+            else:
+                self.note("serves_estimated", item)
+        if not items:
+            self.r.data["portion"] = True
+        return self.finish("info")
+
+    def two_places(self) -> StepResult | None:
+        """Dishes that no single restaurant has: one order is from one restaurant, so ask which comes first."""
+        i = self.i
+        if not i.dish_query or not (i.also or i.places) or i.restaurant or i.replace or self.x.restaurant:
+            return None
+        found = [_search(self.menu, query) for query in (i.dish_query, *(wish.query for wish in i.also))]
+        found = [items for items in found if items]
+        if i.places:
+            near = [[item for item in items if item.restaurant in i.places] for items in found]
+            found = [part or items for part, items in zip(near, found, strict=True)]
+        if len(found) < 2:
+            return None
+        common = set.intersection(*({item.restaurant for item in items} for items in found))
+        if common:
+            if len(common) == 1:
+                self.x.restaurant = next(iter(common))
+            return None
+        first = found[0]
+        other = next(
+            (items for items in found[1:] if {x.restaurant for x in items}.isdisjoint({first[0].restaurant})), None
+        )
+        if not other:
+            return None
+        self.s.dish_queue = []
+        self.note("one_restaurant")
+        self.r.data["which_first"] = True
+        options = [_choices(items, self.menu, 1)[0] for items in (first, other)]
+        return self.offer(options, "dish_choice", "dish_choice")
+
     def missing(self, query: str, wanted: RestaurantName | None) -> None:
         query = _shown(query)
         self.note("no_such_dish", word=query)
@@ -738,6 +809,8 @@ class _Turn:
             r.data["popular"] = True  # an honest answer next to the options the guest asked for
         elif i.inquiry:
             r.data[i.inquiry] = True
+            if i.inquiry == "portion":
+                return self.portion()
             if i.inquiry == "privacy":
                 return self.finish("refusal")
             if i.inquiry == "branches":
@@ -760,6 +833,7 @@ class _Turn:
             s.pending = []
             s.options = []
             s.quote = None
+            s.counted_for = None
             s.slots = Slots(allergies=x.allergies, exclude=x.exclude, vegetarian=x.vegetarian, spicy=x.spicy)
             s.cart_edit = None
             s.stage = "cancelled"
@@ -777,6 +851,7 @@ class _Turn:
             if a == "unknown":
                 return self.details()
         if a == "unknown":
+            self.cart()  # say what is understood so far
             return self.finish("fallback")
         if a == "operator":
             if len(s.operator_notes) < 2 * MAX_NOTES:
@@ -816,6 +891,19 @@ class _Turn:
                 r.data["other_day"] = True
                 i.time = x.time = None
         self.merge()
+        if i.people and i.people != old.people and s.cart:
+            self.recount()
+        if i.or_dish and i.dish_query and a == "add" and not self.matches(i.dish_query):
+            ours = _search(self.menu, i.dish_query, x.restaurant)
+            theirs = _search(self.menu, i.or_dish, x.restaurant)
+            if ours and theirs and not {item.id for item in ours} & {item.id for item in theirs}:
+                r.data["either"] = [_shown(i.dish_query), _shown(i.or_dish)]
+                s.quote, s.options, s.pending = None, [], []  # an old "yes" must not confirm anything now
+                s.stage = "details" if s.cart else "collecting"
+                self.cart()
+                return self.finish("question")
+            if theirs and not ours:
+                i.dish_query = i.or_dish
         for detail in i.change:
             if getattr(i, detail) is None:
                 setattr(x, detail, None)
@@ -956,6 +1044,8 @@ class _Turn:
                 removed = self.take_out(i.replace)
                 i.quantity = i.quantity or removed or asked
             s.dish_queue = [*(wish.model_copy() for wish in i.also), *s.dish_queue][:8]
+            if a == "add" and not s.cart and (split := self.two_places()):
+                return split
             return self.dish(i.dish_query)
         if a == "remove":
             if not self.take_out(i.dish_query or "", i.quantity):
@@ -985,6 +1075,8 @@ class _Turn:
             chosen = s.options[index]
             if x.budget_total and chosen.total > x.budget_total:
                 x.budget_kzt = None  # choosing a dearer option is the consent
+            if s.pending == ["proposal"]:
+                s.counted_for = x.people
             return self.put(chosen, s.pending == ["switch_restaurant"])
         if (
             s.pending in (["dish_choice"], ["switch_restaurant"])

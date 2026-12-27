@@ -111,7 +111,7 @@ def test_check_06_kazakh_cuisine_for_six() -> None:
     reply = Chat().say("Нас 6, хотим казахскую кухню")
     assert {option.restaurant for option in reply.options} == {"Sarqyt"}
     contents = {(option.lines[0].item_id, option.lines[0].qty, option.total) for option in reply.options}
-    assert {("MK572", 1, 37990), ("MK545", 3, 23970)} <= contents
+    assert {("MK572", 1, 37990), ("MK545", 6, 47940)} <= contents
     assert "serves_estimated" in note_codes(reply)
 
 

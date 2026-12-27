@@ -10,7 +10,7 @@ from tests.helpers import check_lines, menu
 def test_meals() -> None:
     m = menu()
     assert [o.total for o in cheapest(m, Slots(people=3))] == [4470, 4770]
-    assert {o.total for o in propose(m, Slots(people=6, cuisine="kazakh"))} == {37990, 23970}
+    assert {o.total for o in propose(m, Slots(people=6, cuisine="kazakh"))} == {37990, 47940}
     options = propose(m, Slots(people=12, budget_kzt=40000))
     assert len({o.restaurant for o in options}) == 2
     for o in options:

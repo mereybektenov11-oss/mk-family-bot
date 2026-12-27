@@ -6,47 +6,65 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections import deque
-from collections.abc import Callable
+from collections import Counter, deque
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from functools import lru_cache
-from threading import Lock
-from typing import ClassVar
 
 from app import engine, nlu, replies
-from app.domain import UNNAMED, Channel, Intent, Reply, SessionState, StepResult
+from app.domain import Channel, Intent, Reply, SessionState, StepResult
+from app.llm.errors import LLMTransientError
 from app.menu import Menu
 from app.nlu import IntentProvider, NluContext
 from app.store import Store
 
 
-@lru_cache(maxsize=32)
-def _timeline(clock: Callable[[], float]) -> deque[float]:
-    """Share each injected time source across bot instances."""
-    return deque()
+class Meter:
+    """Keeps under the free limit of each model and moves to the next one when the first is used up."""
 
+    RESERVE = 4  # calls a minute kept for messages that the rules did not understand
 
-class _Meter:
-    calls: ClassVar[deque[float]] = deque()
-    guard = Lock()
-
-    def __init__(self, provider: IntentProvider, limit: int, clock: Callable[[], float]) -> None:
-        self.provider = provider
-        self.limit = limit
+    def __init__(
+        self, providers: Sequence[IntentProvider], limit: int, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self.clock = clock
-        # Injected clocks have their own timeline.
-        self.window = self.calls if clock is time.monotonic else _timeline(clock)
+        self.limit = limit
+        self.models: list[tuple[IntentProvider, deque[float]]] = [(p, deque()) for p in providers]
+        self.closed: dict[int, float] = {}
+        self.counts: Counter[str] = Counter()
+        self.latency: deque[float] = deque(maxlen=500)
+
+    def _take(self, n: int, sure: bool) -> bool:
+        window, now = self.models[n][1], self.clock()
+        while window and window[0] <= now - 60:
+            window.popleft()
+        spare = self.limit - len(window)
+        if self.closed.get(n, 0) > now or spare <= (self.RESERVE if sure and self.limit > self.RESERVE else 0):
+            return False
+        window.append(now)
+        return True
 
     async def extract(self, text: str, ctx: NluContext) -> Intent:
-        with self.guard:
-            now = self.clock()
-            while self.window and self.window[0] <= now - 60:
-                self.window.popleft()
-            if len(self.window) >= self.limit:
-                return Intent()
-            self.window.append(now)
-        async with asyncio.timeout(10):
-            return await self.provider.extract(text, ctx)
+        for n, (provider, _) in enumerate(self.models):
+            if not self._take(n, ctx.sure):
+                continue
+            started = time.monotonic()
+            self.counts["calls"] += 1
+            try:
+                async with asyncio.timeout(10):
+                    intent = await provider.extract(text, ctx)
+            except LLMTransientError as exc:
+                self.counts["limit" if str(exc) == "429" else "failed"] += 1
+                if str(exc) != "429":
+                    raise
+                self.closed[n] = self.clock() + 30
+                continue
+            except Exception:
+                self.counts["failed"] += 1
+                raise
+            self.latency.append(time.monotonic() - started)
+            return intent
+        self.counts["skipped"] += 1
+        raise LLMTransientError("Out of free calls")
 
 
 class Bot:
@@ -54,14 +72,15 @@ class Bot:
         self,
         menu: Menu,
         store: Store,
-        provider: IntentProvider | None = None,
+        provider: IntentProvider | Sequence[IntentProvider] | None = None,
         *,
-        llm_calls_per_minute: int = 12,
+        llm_calls_per_minute: int = 14,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.menu = menu
         self.store = store
-        self.provider = _Meter(provider, llm_calls_per_minute, clock) if provider else None
+        providers = list(provider) if isinstance(provider, Sequence) else [provider] if provider else []
+        self.provider = Meter(providers, llm_calls_per_minute, clock) if providers else None
         self._locks: dict[int, asyncio.Lock] = {}
 
     async def handle_message(
@@ -74,17 +93,14 @@ class Bot:
             ):
                 return None
             state = await asyncio.to_thread(self.store.load_state, session_id) or SessionState(session_id=session_id)
-            ctx = NluContext(
-                lang=state.lang,
-                pending=state.pending,
-                has_cart=bool(state.cart),
-                allergy_open=UNNAMED in state.slots.allergies,
-            )
+            ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
                 intent = await nlu.understand(text, ctx, self.provider)
                 lang = intent.lang
                 result = engine.step(self.menu, state, intent, now)
+                if not nlu.private(text, ctx, intent):
+                    result.state.recent = [*result.state.recent, text[:200]][-2:]
             except Exception as exc:
                 logging.getLogger(__name__).warning(
                     "%s %s", type(exc).__name__, hashlib.sha256(session_id.encode()).hexdigest()[:16]
