@@ -816,6 +816,13 @@ class _Turn:
                 r.data["other_day"] = True
                 i.time = x.time = None
         self.merge()
+        for detail in i.change:
+            if getattr(i, detail) is None:
+                setattr(x, detail, None)
+        if i.change and s.cart:
+            s.quote = None
+            s.pending = []
+            return self.details()
         if a in ("add", "info", "remove") and not self.unique_repairs():
             if i.unknown_restaurant:
                 self.note("no_such_restaurant", word=i.unknown_restaurant)
@@ -847,15 +854,6 @@ class _Turn:
             s.stage = "details"
             if a not in ("remove", "add", "info") and not i.unknown_restaurant:
                 return self.details()
-        if (
-            s.pending == ["dish_choice"]
-            and not s.cart
-            and i.yes_no == "no"
-            and not i.dish_query
-            and not s.dish_queue
-            and not s.deferred_choices
-        ):
-            return self.finish("question")
         if s.cart_edit and s.pending == ["dish_choice"]:
             selected = [
                 o
@@ -872,7 +870,12 @@ class _Turn:
                 s.cart_edit = None
             else:
                 return self.offer(s.options, "dish_choice", "dish_choice")
-        if (i.corrected or i.additive) and i.quantity and not i.dish_query and s.cart:
+        if (
+            (i.corrected or i.additive)
+            and i.quantity
+            and s.cart
+            and not (i.dish_query or i.cuisine or i.people)  # "one more wok" is a new wish
+        ):
             for target in s.cart:
                 if len(s.cart) == 1 or target.item_id == s.last_item:
                     target.qty = min(100, i.quantity + (0 if i.corrected else target.qty))

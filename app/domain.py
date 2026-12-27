@@ -149,6 +149,9 @@ class Intent(BaseModel):
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     additive: bool = False
     keep_only: bool = False
+    change: list[Literal["address", "time", "payment"]] = Field(
+        default_factory=list, max_length=3, description="A detail the guest calls wrong without giving the new one."
+    )
     consent: bool = False
     corrected: bool = Field(default=False, description="`quantity` replaces the number in the cart, not adds to it.")
     replace: str | None = Field(default=None, max_length=120, description="Dish to take out of the cart first.")

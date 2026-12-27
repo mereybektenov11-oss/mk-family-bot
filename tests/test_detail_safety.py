@@ -123,7 +123,7 @@ def test_choice_decline_and_pickup() -> None:
     assert c.state.pending == ["dish_choice"]
     assert all(v.fulfilment == "pickup" for v in c.say("самовывоз").slots)
     c.say("достаточно")
-    assert c.state.pending == ["dish_choice"]
+    assert not c.state.pending
     assert c.say("бас тартам").kind == "cancelled"
 
 

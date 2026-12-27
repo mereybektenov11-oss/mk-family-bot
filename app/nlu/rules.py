@@ -1,8 +1,10 @@
 """Deterministic intent extraction with position-preserving masking."""
 
+import functools
 import itertools
 import re
 from collections.abc import Callable
+from typing import Literal
 
 from app.domain import UNNAMED, Action, DishWish, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed, spelling
@@ -455,7 +457,7 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
     if m := find("завтра|ертен(?:ге|ги)?|сегодня|бугин(?:ге)?", s):
         wish.day = "tomorrow" if m[0].startswith(("завтра", "ертен")) else "today"
         s = mask(s, m)
-    if m := find("сейчас|как можно скорее|казир|тезирек", s):
+    if m := find(r"сейчас|(?:как можно )?(?:по)?(?:скорее|быстрее)|срочно|казир|тезирек|тез арада", s):
         wish.asap = True
         s = mask(s, m)
     if "time" in ctx.pending or "dish_choice" in ctx.pending:
@@ -746,30 +748,113 @@ def ingredient(word: str) -> str | None:
     )
 
 
+@functools.lru_cache(maxsize=4096)
+def near_ingredient(word: str) -> str | None:
+    """An allergen with one wrong letter. Used only right after the words "allergy to"."""
+    if known := ingredient(word):
+        return known
+    if not 5 <= len(word) <= 14:
+        return None
+    letters = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
+    for k in range(len(word)):
+        for changed in (word[:k] + word[k + 1 :], *(word[:k] + c + word[k + 1 :] for c in letters)):
+            if len(changed) >= 5 and (known := ingredient(changed)):
+                return known
+    return None
+
+
+ALLERGY = r"ал+ер(?:г|рг)\w*|ал+егри\w*|анафила\w*"
+# What happens to the guest after the food. Without a food next to it, it says nothing about allergies.
+REACTION = (
+    r"об+сып\w*|сып(?:ь|ью|и)|(?:о|рас)пух\w*|отека\w*|отек|задых\w*|задохн\w*|чешусь|чешется|диатез\w*|"
+    r"непереносимост\w*|не перен[оа]\w+|противопоказан\w*|бортп\w*|борти\w*|тунш\w*|исин\w*"
+)
+BAN = (
+    r"нельзя(?! ли)|жей алма\w*|жеуге болмай\w*|болмайды|жарамай\w*|котер(?:е )?(?:мей|алма)\w*|"
+    r"(?:становится )?(?:плохо|дурно|тошнит)"
+)
+HEALTHY = rf"(?:нет|без|жок) (?:\w+ )?(?:{ALLERGY})|(?:{ALLERGY}) (?:на )?(?:\w+ ){{0,2}}(?:нет|жок)"
+WISH = r"(?:хо(?:чу|тим|чется)|(?<!не )дай\w*|закаж\w*|можно|посовет\w*|что|бер(?:ин|ш)\w*|керек)"
+
+
+DETAIL_NAMES: dict[Literal["address", "time", "payment"], str] = {
+    "address": r"адрес\w*|мекенжай\w*",
+    "time": r"врем\w*|уакыт\w*",
+    "payment": r"(?:способ )?оплат\w*|толем\w*",
+}
+WRONG = (
+    r"друг(?:ой|ая|ое|ую)|не т(?:от|а|о|у)|не(?:верн|прав)\w*|помен\w*|измен\w*|исправ\w*|перепут\w*|"
+    r"баска|озгерт\w*|ауыстыр\w*|дурыс емес|кате"
+)
+
+
+def changes(s: str, intent: Intent) -> str:
+    """ "The address is another one": the old value is dropped and the question is asked again."""
+    if re.search(r"\d", s):
+        return s  # the new value is probably here too
+    for key, name in DETAIL_NAMES.items():
+        if m := find(rf"(?:{name}) (?:\w+ )?(?:{WRONG})|(?:{WRONG}) (?:{name})", s):
+            intent.change.append(key)
+            s = mask(s, m)
+    return s
+
+
 def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, open_question: bool) -> str:
     """Any clear way to say that some food is not possible. The operator is told about each one."""
-    found = []
-    ban = r"нельзя|не перен[оа]\w+|непереносимост\w+|жей алма\w*|жеуге болмай\w*|болмайды"
-    for pattern in (rf"\b(\w+)(?: \w+)? (?:{ban})\b", rf"\b(?:{ban}) (?:на )?(\w+)"):
-        found += [(m[1], m) for m in re.finditer(pattern, s) if ingredient(m[1])]
-    denied = find(r"(?:нет|без|жок) (?:\w+ )?аллерги\w*|аллерги\w* (?:\w+ )?(?:нет|жок)", s)
-    mention = None if denied else find(r"аллерги\w*", s)
+    found: list[tuple[str, re.Match[str]]] = []
+    parts = [m for m in re.finditer(r"(?:(?!(?<!\w)(?:но|а)(?!\w))[^.!?,;])+", s)]
+    for k, part in enumerate(parts):
+        ban = re.compile(rf"(?<!\w)(?:{BAN})(?!\w)").search(s, part.start(), part.end())
+        if not ban:
+            continue
+        near = [m for m in re.compile(r"\w+").finditer(s, part.start(), part.end()) if ingredient(m[0])]
+        if len(near) > 1 and find(WISH, part[0]):  # "I want meat and cannot have fish"
+            near = [min(near, key=lambda m: min(abs(m.start() - ban.end()), abs(ban.start() - m.end())))]
+        for more in parts[k + 1 :] if near else ():  # "nuts, milk, honey"
+            words = [m for m in re.compile(r"\w+").finditer(s, more.start(), more.end()) if m[0] != "и"]
+            if not words or not all(ingredient(m[0]) for m in words):
+                break
+            near += words
+        found += [(m[0], m) for m in near]
+    denied = find(HEALTHY, s)
     if denied:
+        for word in re.findall(r"\w+", denied[0]):
+            found = [pair for pair in found if pair[0] != word]
         s = mask(s, denied)
+        # "no allergy to fish, but to nuts yes"
+        for m in re.finditer(r"(?:,|\bа|\bно|\bтолько) на (\w+)", s[denied.end() :]):
+            if name := near_ingredient(m[1]):
+                record(name, intent.allergies)
+                s = s.replace(m[0], " " * len(m[0]))
+    if celiac := find(r"целиак\w*", s):
+        record("глютен", intent.allergies)
+        s = mask(s, celiac)
+    mention = find(ALLERGY, s)
     if mention and not re.match(r"\W*на \w", s[mention.end() :]):
         start = max(s.rfind(mark, 0, mention.start()) for mark in ".!?") + 1
-        wish = re.search(
-            r"[.!?]|(?<!\w)(?:хо(?:чу|тим|чется)|дай\w*|закаж\w*|можно|посовет\w*|что|бер(?:ин|ш)\w*|керек)(?!\w)",
-            s[mention.end() :],
-        )
+        wish = re.search(rf"[.!?]|(?<!\w){WISH}(?!\w)", s[mention.end() :])
         end = mention.end() + wish.start() if wish else len(s)
         found += [(m[0], m) for m in re.compile(r"\w+").finditer(s, start, end) if ingredient(m[0])]
         dative = re.search(r"(\w{4,})(?:ке|ге|ка|га) $", s[start : mention.start()])
         if not found and dative:  # an unknown food: "кулпынайга аллергиям бар"
             found.append((dative[1], mention))
         s = mask(s, mention)
-        if not found:
+        if not found and not intent.allergies:
             intent.allergies = [UNNAMED]
+    elif not mention and (hurt := find(REACTION, s)):
+        # The nearest part of the sentence that names a food and is not an order: "are there nuts, I will choke".
+        parts = [m for m in parts if not find(WISH, m[0])]
+        parts.sort(key=lambda m: 0 if m.start() <= hurt.start() < m.end() else 1)
+        for part in parts:
+            foods_here = [m for m in re.compile(r"\w+").finditer(s, part.start(), part.end()) if ingredient(m[0])]
+            after = re.compile(r"(?<!\w)(?:от|на) (\w{4,})").search(s, part.start(), part.end())
+            if foods_here:
+                found += [(m[0], m) for m in foods_here]
+            elif after and part.start() <= hurt.start() < part.end() and after[1] not in lex.STOP:
+                found.append((after[1], after))
+            if found:
+                s = mask(s, hurt)
+                break
     if open_question and not found and not mention and not denied and len(s.split()) <= 6:
         found += [(m[0], m) for m in re.finditer(r"\w+", s) if ingredient(m[0])]
     for word, m in found:
@@ -813,9 +898,9 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         if ingredient(m[1]):
             record(m[1], intent.exclude)
             s = mask(s, m)
-    for m in re.finditer(r"\b(аллерги\w* на|без|кроме|не люблю|не ем) (\w+)", s):
-        target = intent.allergies if m[1].startswith("аллерг") else intent.exclude
-        record(m[2], target)
+    for m in re.finditer(rf"(?<!\w)((?:{ALLERGY}) на|без|кроме|не люблю|не ем) (\w+)", s):
+        target = intent.allergies if m[1].endswith(" на") else intent.exclude
+        record((near_ingredient(m[2]) if target is intent.allergies else None) or m[2], target)
         s = mask(s, m)
         end = m.end()
         while extra := re.compile(r"(?:,\s*|\s+и\s+)(\w+)").match(s, end):
@@ -827,6 +912,8 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             record(extra[1], target)
             end = extra.end()
             s = mask(s, extra)
+    if find(ALLERGY, s) and intent.exclude and not intent.allergies:
+        intent.allergies = list(intent.exclude)
     for m in re.finditer(r"\b(\w+)( не ем| жемей\w*|сыз|сиз)\b", s):
         if m[2] in ("сыз", "сиз") and not any(re.fullmatch(p, m[1]) for p in lex.INGREDIENTS.values()):
             continue  # a polite verb ending, "аласыз"
@@ -845,7 +932,12 @@ def restaurant(s: str, text: str, intent: Intent) -> str:
     for name, pattern in lex.RESTAURANTS.items():
         if m := find("(?:" + pattern + ")" + lex.CASE, s):
             intent.restaurant = name
-            return mask(s, m)
+            s = mask(s, m)
+            for other, words in lex.RESTAURANTS.items():
+                if other != name and (second := find("(?:" + words + ")" + lex.CASE, s)):
+                    intent.restaurant = None  # dishes of two places: each one is looked up on its own
+                    s = mask(s, second)
+            return s
     if m := find(lex.OTHER_PLACES, s):
         intent.unknown_restaurant = text[m.start() : m.end()]
         return mask(s, m)
@@ -1059,6 +1151,8 @@ def cart_count(s: str, i: Intent) -> None:
 
 def parse(text: str, ctx: NluContext) -> Parsed:
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
+    if ctx.pending in (["confirm"], ["upsell"]) and re.fullmatch("[+👍👌✅\U0001f3fb-\U0001f3ff\ufe0f ]+", text):
+        text = "иә" if ctx.lang == "kk" else "да"
     if "address" in ctx.pending and not find(ADDRESS + "|" + STREET + "|" + HOUSE, fold(text)):
         # "сағат үшке, картамен" answers other questions, it is not an address.
         other = parse(text, ctx.model_copy(update={"pending": ["time", "payment"]}))
@@ -1099,6 +1193,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     s = fold(text)
     short = s.strip(" .!?")
     intent = Intent(lang=ctx.lang)
+    if ctx.has_cart:
+        s = changes(s, intent)
     count = len(re.findall(r"\b\w{3,}\b", s))
     # "что есть в Сарқыт" is Russian: the restaurant's own spelling does not count.
     plain = text.lower()
@@ -1257,7 +1353,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         address = None if house and lex.dish_word(house[0].split()[0]) else house
     if (
         "address" in ctx.pending
-        and not (commands or intent.yes_no or intent.option or find(r"добавь|закажи|хочу|покажи", s))
+        and not (commands or intent.change or intent.yes_no or intent.option or find(r"добавь|закажи|хочу|покажи", s))
         and text
     ):
         intent.address = text[:300]
@@ -1585,6 +1681,11 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         "greet",
         "thanks",
     ]
+    if "halal" in commands and (intent.people or intent.budget_kzt) and "?" not in text:
+        commands.discard("halal")  # "no pork, four of us, 12 000" is an order with a wish
+        commands.add("recommend")
+        if "свинина" not in intent.exclude:
+            intent.exclude.append("свинина")
     intent.action = next((action for action in priority if action in commands), "unknown")
     if intent.inquiry:
         wish = intent.dish_query or intent.people or intent.cuisine or intent.budget_kzt or intent.restaurant
