@@ -244,6 +244,7 @@ class SessionState(BaseModel):
     pending: list[Pending] = Field(default_factory=list)
     questions_asked: int = Field(default=0, description="Clarifications before the first proposal, max 2.")
     options: list[ProposedSet] = Field(default_factory=list, description="Last numbered options shown.")
+    shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')
     cart: list[CartLine] = Field(default_factory=list)
     upsell_offered: bool = False
     upsell_declined: bool = False
@@ -294,6 +295,8 @@ NoteCode = Literal[
     "one_restaurant",
     "restaurant_closed",  # word: cannot serve at the wanted time, the nearest one is in Reply.slots
     "drink_replaced",  # word: the usual pairing (tea with plov) is not on this menu
+    "cheapest_shown",  # nothing cheaper exists for these wishes
+    "no_more_options",  # every fitting option was already shown
     "same_text_operator",  # name and description disagree, operator clarifies
 ]
 
