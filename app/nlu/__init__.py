@@ -68,7 +68,12 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
     # "Абая 15", "Абая-15", "Абая №15": an unknown word right before a number may be a street.
-    return any(not before_number(word) for word in re.findall(r"(?<![\w-])([a-zа-яәғқңөұүіһ-]{3,}?)[ ,.№#-]{0,3}\d", s))
+    return any(
+        not before_number(word)
+        for word in re.findall(
+            r"(?<![^\W\d_])(?<![^\W\d_]-)([^\W\d_][^\W\d_-]{2,}|[^\W\d_]+-[^\W\d_]+)[ ,.№#-]{0,3}\d", s
+        )
+    )
 
 
 def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
