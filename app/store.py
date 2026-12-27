@@ -207,8 +207,9 @@ class Store:
                     created_at=at,
                     updated_at=at,
                 )
-                result = conn.execute(insert.on_conflict_do_nothing(index_elements=["quote_id"]))
-                repeated = result.rowcount == 0
+                # RETURNING gives no row on a conflict. `rowcount` is not reliable here on Postgres.
+                unique = insert.on_conflict_do_nothing(index_elements=["quote_id"]).returning(orders.c.number)
+                repeated = conn.execute(unique).scalar_one_or_none() is None
                 key = conn.execute(sa.select(orders.c.number).where(orders.c.quote_id == order.id)).scalar_one()
                 number = int(key) + OFFSET
                 state = state.model_copy(update={"last_order_number": number})
