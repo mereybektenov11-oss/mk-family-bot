@@ -1,6 +1,8 @@
 import random
 from datetime import timedelta
 
+import pytest
+
 from app.domain import Intent, SessionState
 from app.engine import step
 from tests.helpers import NOW, Chat, at, cart_chat, menu, note_codes, slot_of
@@ -164,3 +166,17 @@ def test_kitchen_wish_is_not_a_diet() -> None:
     reply = chat.say("картофель фри 140 гр без соуса")
     assert "kitchen_note" in note_codes(reply) and not chat.state.slots.exclude
     assert any("без соус" in note for note in chat.state.operator_notes)
+
+
+@pytest.mark.parametrize("question", ["это халяль?", "скидку сделаете?", "вы робот?", "какие у вас рестораны?"])
+def test_allergy_next_to_a_question_is_kept(question: str) -> None:
+    chat = Chat()
+    chat.say(f"у меня аллергия на орехи, {question}")
+    assert chat.state.slots.allergies == ["орехи"]
+    assert any("орехи" in note for note in chat.state.operator_notes)
+
+
+def test_corrected_number_replaces_the_old_one() -> None:
+    chat = cart_chat(("MK103", 4))
+    chat.say("хотя нет, бургеров два")
+    assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK103", 2)]

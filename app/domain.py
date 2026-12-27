@@ -138,6 +138,7 @@ class Intent(BaseModel):
     dish_query: str | None = Field(default=None, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
+    corrected: bool = Field(default=False, description="`quantity` replaces the number in the cart, not adds to it.")
     replace: str | None = Field(default=None, max_length=120, description="Dish to take out of the cart first.")
     kitchen: list[str] = Field(default_factory=list, max_length=10, description='"без соуса" about a named dish.')
     option: int | None = Field(default=None, ge=1, le=10, description="Number of the offered option.")

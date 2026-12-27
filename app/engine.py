@@ -46,6 +46,10 @@ def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[
     unwanted = roots(" ".join(re.findall(r"(?<!\S)-(\w+)", query)))
     found = menu.search(_shown(query), name, len(menu.items))
     found = [item for item in found if not unwanted & roots(item.name)]
+    exact = [item for item in found if roots(item.name) == roots(_shown(query))]
+    alike = [item for item in found if roots(item.name.split()[0]) & roots(_shown(query))]
+    if exact and exact == alike:
+        return exact  # "симит" is a dish of its own, not every dish served with it
     if "обычный" in query.split() and found:
         shortest = min(len(tokens(item.name)) for item in found)
         found = [item for item in found if len(tokens(item.name)) == shortest]
@@ -142,6 +146,16 @@ class _Turn:
         ]
         return removed
 
+    def correct(self, query: str, quantity: int) -> bool:
+        """ "не три, а четыре": the new number replaces the one in the cart."""
+        in_cart = Menu((self.menu.get(line.item_id) for line in self.s.cart), self.menu.restaurants)
+        ids = {item.id for item in _search(in_cart, query)}
+        if len(ids) != 1:
+            return False
+        lines = [line for line in self.s.cart if line.item_id not in ids]
+        self.s.cart = [*lines, self.s.cart[0].model_copy(update={"item_id": ids.pop(), "qty": quantity})]
+        return True
+
     def merge(self) -> None:
         x, i = self.x, self.i
         for key in Slots.model_fields:
@@ -168,6 +182,19 @@ class _Turn:
             self.note("allergy_operator", word=word)
         if i.payment:
             self.note("payment_simulated")
+
+    def remember_diet(self) -> None:
+        """A quick answer (halal, hours, refusal) must not lose an allergy named in the same message."""
+        i, x, s = self.i, self.x, self.s
+        old = x.model_copy(deep=True)
+        only_diet = Intent(allergies=i.allergies, exclude=i.exclude, vegetarian=i.vegetarian, spicy=i.spicy)
+        self.i = only_diet
+        self.merge()
+        self.i = i
+        if old != x and s.quote:
+            s.quote = None
+            s.pending = []
+            s.stage = "details"
 
     def times(self, name: RestaurantName | None) -> None:
         rest = self.menu.restaurant(name) if name else None
@@ -534,6 +561,9 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
+        quick = a in ("off_topic", "manipulation", "operator", "halal", "identity", "restaurants", "info")
+        if quick and s.stage not in ("handed_off", "cancelled") and (i.allergies or i.exclude or i.vegetarian):
+            self.remember_diet()
         if a == "off_topic":
             r.data["off_topic"] = True
             return self.finish("refusal")
@@ -634,6 +664,12 @@ class _Turn:
                 asked = s.options[0].lines[0].qty if s.pending == ["dish_choice"] and s.options else None
                 removed = self.take_out(i.replace)
                 i.quantity = i.quantity or removed or asked
+            if i.corrected and i.quantity and self.correct(i.dish_query, i.quantity):
+                if not i.also:
+                    s.options = []
+                    return self.details()
+                i.dish_query, i.quantity = i.also[0].query, i.also[0].quantity
+                i.also = i.also[1:]
             for word in i.kitchen:
                 wish_text = f"{_shown(i.dish_query)}: без {word}"
                 self.note("kitchen_note", word=word)

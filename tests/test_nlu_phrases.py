@@ -273,3 +273,74 @@ def test_model_corrects_a_guessed_dish() -> None:
     assert intent.action == "recommend" and intent.people == 8 and not intent.dish_query
     intent = asyncio.run(understand("хочу плов", NluContext(), Provider()))
     assert intent.dish_query == "плов" and intent.action == "add"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("нас двое, четыре тысячи на всё", {"people": 2, "budget_kzt": 4000}),
+        ("вчетвером, по две с половиной тысячи", {"people": 4, "budget_kzt": 2500, "budget_scope": "per_person"}),
+        ("адам басына екі мың теңге", {"budget_kzt": 2000, "budget_scope": "per_person"}),
+        ("үш мың бес жүз теңгеге дейін", {"budget_kzt": 3500}),
+        ("человек двенадцать, тысяч на пятьдесят", {"people": 12, "budget_kzt": 50000}),
+        ("мы с женой, по пятёрке", {"people": 2, "budget_kzt": 5000, "budget_scope": "per_person"}),
+        ("двое взрослых и трое мелких", {"people": 5, "children": 3}),
+        ("мясо не ем совсем", {"vegetarian": True}),
+        ("сама заеду", {"fulfilment": "pickup"}),
+    ],
+)
+def test_numbers_and_wishes_in_words(text: str, expected: dict[str, object]) -> None:
+    intent = parse(text, NluContext()).intent.model_dump()
+    assert {key: intent[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        ("сағат түскі үшке", "15:00"),
+        ("кешкі алтыда", "18:00"),
+        ("сағат онда", "10:00"),
+        ("на пять вечера", "17:00"),
+        ("к половине десятого утра", "09:30"),
+        ("полвосьмого вечера", "19:30"),
+    ],
+)
+def test_clock_in_words(text: str, at: str) -> None:
+    time = parse(text, NluContext(pending=["time"])).intent.time
+    assert time and time.at == at
+
+
+@pytest.mark.parametrize(
+    "text", ["ага всё так, пробивайте", "дұрыс, рәсімдеңіз", "верно, заказываю", "иә, жібере беріңіз"]
+)
+def test_agreement_at_the_last_step(text: str) -> None:
+    assert parse(text, NluContext(pending=["confirm"], has_cart=True)).intent.yes_no == "yes"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "да, но без лука",
+        "нет, не оформляйте",
+        "да, и ещё чай",
+        "оформите на другой адрес",
+        "верно? сколько ждать",
+        "емес",
+    ],
+)
+def test_changes_are_not_agreement(text: str) -> None:
+    assert parse(text, NluContext(pending=["confirm"], has_cart=True)).intent.yes_no != "yes"
+
+
+@pytest.mark.parametrize(
+    ("text", "wishes"),
+    [
+        ("одна сорпа две порции манты", [("сорпа", 1), ("манты", 2)]),
+        ("плов два нет три порции ачичук один", [("плов", 3), ("ачичук", 1)]),
+        ("самса три, лагман два", [("самса", 3), ("лагман", 2)]),
+    ],
+)
+def test_dishes_split_by_quantity(text: str, wishes: list[tuple[str, int]]) -> None:
+    intent = parse(text, NluContext()).intent
+    found = [(intent.dish_query, intent.quantity), *((wish.query, wish.quantity) for wish in intent.also)]
+    assert found == wishes
