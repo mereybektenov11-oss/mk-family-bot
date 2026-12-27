@@ -118,6 +118,9 @@ def _item(row: dict[str, Any], override: dict[str, Any]) -> MenuItem:
     note = row["spiciness_note"]
     warning = note if not spicy and re.search("перц|пикант|остринк", note.lower()) else None
     tags = dict(group=group, protein=_protein(group, text, details), serves=serves, spicy=spicy, spicy_warning=warning)
+    if serves == 1 and group == "main" and (row["weight_g"] or 0) >= 900:
+        # The menu itself has beshbarmak of 600 g for one and 1500 g for two.
+        tags.update(serves=2, serves_estimated=True)
     return MenuItem.model_validate(row | tags | override)
 
 

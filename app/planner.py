@@ -172,7 +172,7 @@ def _options(menu: Menu, name: RestaurantName, slots: Slots, lowest: bool) -> li
         mismatch = int(i.spicy != (slots.spicy == "yes"))
         rank: tuple[int, ...]
         if budget is None:
-            featured = bool(signature and roots(signature) & roots(i.name) and i.serves == 1)
+            featured = bool(signature and roots(signature) & roots(i.name) and i.serves <= 2)
             rank = (mismatch, 0 if shared else 1 if featured else 2, option.serves - people, total)
         else:
             balanced = any(line.group in ("drink", "side", "salad") for line in lines)
