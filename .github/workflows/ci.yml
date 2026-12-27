@@ -30,5 +30,6 @@ jobs:
       - name: Build the image and place an order in it
         run: |
           docker build -t bot .
+          docker run --rm -e LLM_PROVIDER=none bot python -c "from app.store import Store; from app.config import Settings; Store(Settings().database_url)"
           docker run -d --name bot --network host -e PORT=10000 -e LLM_PROVIDER=none -e DATABASE_URL="$TEST_POSTGRES_URL" bot
           python -m tests.smoke http://127.0.0.1:10000 || { docker logs bot; exit 1; }

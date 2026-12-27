@@ -15,12 +15,11 @@ COPY app ./app
 COPY data/menu.json data/menu_overrides.json ./data/
 
 RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /srv/.cache \
-    && chown appuser /srv/.cache
+    && mkdir -p /srv/data/local \
+    && chown appuser /srv/data/local
 USER appuser
 
-ENV CACHE_DIR=/srv/.cache/llm \
-    PORT=8000
+ENV PORT=8000
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
