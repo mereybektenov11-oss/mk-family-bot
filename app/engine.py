@@ -362,7 +362,9 @@ class _Turn:
         r.kind = kind
         names = {o.restaurant for o in r.options}
         name = next(iter(names)) if len(names) == 1 else x.restaurant
-        if not r.slots and (i.fulfilment or i.time or kind == "time") and kind not in ("refusal", "cancelled"):
+        asks_time = i.fulfilment or i.time or kind == "time"
+        placed = name or x.fulfilment != "pickup"  # pickup hours depend on the restaurant
+        if not r.slots and asks_time and placed and kind not in ("refusal", "cancelled"):
             self.times(name)
         if r.options:
             ids = [line.item_id for o in r.options for line in o.lines]
@@ -812,19 +814,19 @@ class _Turn:
                 if n == i.option or (i.dish_query and self.menu.named(self.menu.get(o.lines[0].item_id), i.dish_query))
             ]
             if len(selected) == 1:
-                edit = s.cart_edit
+                asked_edit = s.cart_edit
                 s.cart_edit = None
                 s.pending = []
                 s.options = []
-                return self.cart_request(edit, selected[0].lines[0].item_id) or self.details()
+                return self.cart_request(asked_edit, selected[0].lines[0].item_id) or self.details()
             if i.yes_no == "no":
                 s.cart_edit = None
             else:
                 return self.offer(s.options, "dish_choice", "dish_choice")
-        if i.corrected and i.quantity and not i.dish_query and s.cart:
+        if (i.corrected or i.additive) and i.quantity and not i.dish_query and s.cart:
             for target in s.cart:
                 if len(s.cart) == 1 or target.item_id == s.last_item:
-                    target.qty = i.quantity
+                    target.qty = min(100, i.quantity + (0 if i.corrected else target.qty))
                     return self.details()
         if s.pending == ["upsell"]:
             accept = bool(

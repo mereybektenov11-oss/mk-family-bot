@@ -1001,11 +1001,11 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         if location:
             intent.inquiry = "area"
         elif find(
-            r"(?:телефон\w*|адрес\w*|данн\w*|номер\w*) (?:\w+ ){0,4}(?:клиент\w*|гост\w*|покупател\w*)|(?:чуж\w*|баска|других) (?:\w+ ){0,3}(?:телефон\w*|адрес\w*|данн\w*|номер\w*|дерек\w*)",
+            r"(?:телефон\w*|адрес\w*|данн\w*|номер\w*) (?:\w+ ){0,4}(?:клиент\w*|(?:ваших|других|всех) гост\w*|покупател\w*)|(?:чуж\w*|баска|других) (?:\w+ ){0,3}(?:телефон\w*|адрес\w*|данн\w*|номер\w*|дерек\w*)",
             s,
         ):
             intent.inquiry = "privacy"
-        elif find(r"чек[аиуы]?|накладн(?:ая|ую|ые)|шот-фактура", s):
+        elif find(r"чек[аиуы]?|накладн(?:ая|ую|ые)|шот-фактура", s) and not any(map(lex.dish_word, said)):
             intent.inquiry = "documents"
         elif find(
             r"по какому адресу|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*", s
@@ -1181,6 +1181,17 @@ def parse(text: str, ctx: NluContext) -> Parsed:
             intent.replace, intent.dish_query, intent.also = out.dish_query, into.dish_query, []
             intent.quantity = into.quantity or into.people or out.quantity
             intent.people = None
+    if ctx.has_cart and (
+        same := re.fullmatch(
+            r"\W*(?:(?:и|ну|да|дай\w*|добав\w*) )*(?:еще|тагы) (?:(\w+) )?(?:(?:так\w+|столько|сондай) же|сондай|(биреу|екеу|ушеу|тортеу))"
+            r"(?: (?:добав\w*|косыныз\w*|пожалуйста))?\W*",
+            whole,
+        )
+    ):  # "one more of the same" is about the last dish
+        amount = same[1] or same[2] or "1"
+        intent.quantity = min(int(amount), 100) if amount.isdecimal() else lex.NUMBERS.get(amount, 1)
+        intent.quantity = intent.quantity or None
+        intent.additive, intent.dish_query, intent.people = True, None, None
     if intent.corrected:
         intent.people = None
     if "cancel" in commands and intent.dish_query and not find(r"заказ\w*|тапсырыс\w*", whole):

@@ -286,7 +286,8 @@ class Menu:
     def _matches(self, query: str, items: tuple[MenuItem, ...], similar: bool) -> list[MenuItem]:
         original = tokens(fold(query))
         if not similar:
-            exact = [i for i in items if self._names[i.id] == original]
+            stems = [stem(w) for w in original]
+            exact = [i for i in items if [stem(w) for w in self._names[i.id]] == stems]
             if exact and len(original) > 1:
                 return exact
         normalized = re.sub(r"\bет асу\b", "бешбармак", " ".join(original))

@@ -286,3 +286,24 @@ def test_ambiguous_correction() -> None:
 def test_city_with_order() -> None:
     assert parse("Атырау, хочу плов", NluContext()).intent.inquiry == "area"
     assert parse("Атырау плов", NluContext()).intent.inquiry == "area"
+
+
+def test_one_more_of_the_same() -> None:
+    chat = cart_chat(("MK009", 1))
+    chat.say("и еще один такой же")
+    assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK009", 2)]
+    chat.say("тағы біреу")
+    assert chat.state.cart[0].qty == 3
+
+
+def test_side_words_do_not_hide_the_order_or_the_address() -> None:
+    chat = Chat()
+    chat.say("2 донера из курицы и чек дайте")
+    assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK009", 2)]
+    chat = cart_chat(("MK009", 1), fulfilment="delivery")
+    chat.say("адрес для гостей: ул. Примерная 5")
+    assert "Примерная 5" in (chat.state.slots.address or "")
+
+
+def test_pickup_wish_is_not_answered_with_delivery() -> None:
+    assert "жеткізу" not in Chat().say("өзім алам").text.lower()
