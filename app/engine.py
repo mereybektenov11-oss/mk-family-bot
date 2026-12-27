@@ -1,13 +1,603 @@
-"""The order state machine. Synchronous, deterministic, no I/O. Task C."""
+"""Deterministic transitions for a single restaurant order."""
 
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta
+from functools import lru_cache
 
-from app.domain import Intent, SessionState, StepResult
+from app import planner, replies, rules
+from app.domain import (
+    Button,
+    CartLine,
+    Event,
+    Intent,
+    MenuItem,
+    Note,
+    NoteCode,
+    Pending,
+    ProposedSet,
+    Quote,
+    Reply,
+    ReplyKind,
+    RestaurantName,
+    SessionState,
+    Slot,
+    Slots,
+    StepResult,
+    TimeWish,
+)
 from app.menu import Menu
 
 
+@lru_cache(maxsize=256)
+def _plan(menu: Menu, key: str, closed: frozenset[RestaurantName], cheap: bool, more: bool) -> list[ProposedSet]:
+    slots = Slots.model_validate_json(key)
+    fn = planner.cheapest if cheap else planner.propose
+    return fn(menu, slots, limit=len(menu.items) if more else 2, closed=closed)
+
+
+@lru_cache(maxsize=512)
+def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[MenuItem]:
+    return menu.search(query, name, len(menu.items))
+
+
+def _meats(text: str) -> set[int]:
+    return {
+        i
+        for i, p in enumerate(("куриц|курин|цыпл", "говяд|телят", "баран|ягн", "рыб|лосос|судак|семг|сёмг"))
+        if re.search(r"\b(?:" + p + ")", text, re.I)
+    }
+
+
+def _word(value: str | None) -> str | None:
+    if (
+        value
+        and re.fullmatch(r"[\w '’\-]+", value)
+        and not re.search(r"\d|\b(?:ул|улица|дом|адрес|кв|мкр|проспект|көше|үй|пәтер)\b", value, re.I)
+    ):
+        return value
+    return None
+
+
+def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
+    result = []
+    for item in items[:3]:
+        line = menu.line(item.id, qty)
+        result.append(
+            ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves * qty)
+        )
+    return result
+
+
+class _Turn:
+    def __init__(self, menu: Menu, state: SessionState, intent: Intent, now: datetime) -> None:
+        self.menu = menu
+        self.s = state
+        self.i = intent
+        self.now = now
+        self.x = state.slots
+        self.r = Reply(kind="fallback", lang=intent.lang, data={"now": now.isoformat()})
+        self.events: list[Event] = []
+        self.order: Quote | None = None
+
+    def note(
+        self, code: NoteCode, item: MenuItem | None = None, word: str | None = None, amount: int | None = None
+    ) -> None:
+        n = Note(code=code, item_id=item.id if item else None, word=word, amount=amount)
+        if n not in self.r.notes:
+            self.r.notes.append(n)
+
+    def merge(self) -> None:
+        x, i = self.x, self.i
+        for key in Slots.model_fields:
+            value = getattr(i, key)
+            if key in ("exclude", "allergies"):
+                setattr(x, key, list(dict.fromkeys(getattr(x, key) + value)))
+            elif value is not None and value != "unknown":
+                setattr(x, key, value)
+        if self.s.cart:
+            x.restaurant = self.menu.get(self.s.cart[0].item_id).restaurant
+        elif x.restaurant and x.cuisine and x.restaurant not in planner._CUISINES[x.cuisine]:
+            if i.restaurant:
+                x.cuisine = None
+            else:
+                x.restaurant = None
+        for word in i.allergies:
+            msg = f"Аллергия: {word}"
+            if msg not in self.s.operator_notes:
+                self.s.operator_notes.append(msg)
+            self.note("allergy_operator", word=word)
+        if i.payment:
+            self.note("payment_simulated")
+
+    def times(self, name: RestaurantName | None) -> None:
+        rest = self.menu.restaurant(name) if name else None
+        d = rules.find_slot(rest, "delivery", self.now, self.x.time)
+        p = rules.find_slot(rest, "pickup", self.now, self.x.time) if rest else None
+        mode = self.x.fulfilment
+        if mode != "pickup" or not p:
+            self.r.slots.append(d)
+        if p and (mode != "delivery" or (d.adjusted and p.at < d.at)):
+            self.r.slots.append(p)
+
+    def warnings(self) -> None:
+        r, x = self.r, self.x
+        lines = [*r.lines, *r.upsell, *(line for o in r.options for line in o.lines)]
+        for line in lines:
+            item = self.menu.get(line.item_id)
+            if item.spicy_warning:
+                self.note("spicy_warning", item, item.spicy_warning)
+            if item.spicy and not x.spicy:
+                self.note("spicy_dish", item)
+            if item.serves_estimated:
+                self.note("serves_estimated", item)
+            if _meats(item.name) and _meats(item.description) - _meats(item.name):
+                self.note("same_text_operator", item)
+        if r.options and x.exclude:
+            self.note("composition_unknown", word=", ".join(x.exclude))
+        if r.options and x.vegetarian:
+            self.note("diet_unknown")
+        if (
+            any(re.search("плов|бешбармак", line.name, re.I) for line in r.lines)
+            and x.restaurant
+            and not any(
+                re.search(r"\bчай\b", item.name, re.I) for item in self.menu.of(x.restaurant) if item.group == "drink"
+            )
+        ):
+            self.note("drink_replaced", word="чай")
+
+    def finish(self, kind: ReplyKind) -> StepResult:
+        r, s, i, x = self.r, self.s, self.i, self.x
+        r.kind = kind
+        names = {o.restaurant for o in r.options}
+        name = next(iter(names)) if len(names) == 1 else x.restaurant
+        if not r.slots and (i.fulfilment or i.time or kind == "time") and kind not in ("refusal", "cancelled"):
+            self.times(name)
+        if r.options:
+            ids = [line.item_id for o in r.options for line in o.lines]
+            self.events.append(Event(kind="proposed", item_ids=ids, restaurant=name, cuisine=x.cuisine))
+        r.data.update(
+            pending=s.pending.copy(),
+            people=x.people,
+            budget=x.budget_total,
+            cuisines={rest.name: rest.cuisine_text for rest in self.menu.restaurants},
+        )
+        self.warnings()
+        buttons = {
+            "fulfilment": [("доставка", "Доставка", "Жеткізу"), ("самовывоз", "Самовывоз", "Алып кету")],
+            "zone": [("город", "Город", "Қала"), ("пригород", "Пригород", "Қала сырты")],
+            "payment": [
+                ("наличными", "Наличными", "Қолма-қол"),
+                ("картой", "Картой", "Картамен"),
+                ("Kaspi", "Kaspi", "Kaspi"),
+            ],
+        }
+        pending = s.pending[0] if s.pending else ""
+        if pending in ("confirm", "switch_restaurant", "upsell", "proposal", "dish_choice"):
+            if pending in ("proposal", "dish_choice") and len(s.options) > 1:
+                choices = [(str(k), str(k), str(k)) for k in range(1, len(s.options) + 1)]
+            else:
+                choices = [("да", "Да", "Иә"), ("нет", "Нет", "Жоқ")]
+        else:
+            choices = buttons.get(pending, [])
+        r.buttons = [Button(id=k, title=kk if s.lang == "kk" else ru) for k, ru, kk in choices[:3]]
+        r.text = replies.render(r)
+        return StepResult(state=s, reply=r, events=self.events, order=self.order)
+
+    def offer(self, options: list[ProposedSet], kind: ReplyKind, pending: Pending) -> StepResult:
+        s = self.s
+        s.options = [o.model_copy(deep=True) for o in options]
+        self.r.options = s.options
+        s.pending = [pending] if options else []
+        s.quote = None
+        s.stage = "proposed" if options else ("details" if s.cart else "collecting")
+        for o in options:
+            for line in o.lines:
+                if line.group in ("main", "set", "breakfast", "kids") and line.item_id not in s.shown_items:
+                    s.shown_items.append(line.item_id)
+        return self.finish(kind)
+
+    def put(self, o: ProposedSet, replace: bool = False) -> StepResult:
+        s = self.s
+        for line in o.lines:
+            item = self.menu.get(line.item_id)
+            if not planner.allowed(self.menu, item, self.x):
+                return self.blocked(item)
+        if s.cart and self.x.restaurant != o.restaurant and not replace:
+            self.note("one_restaurant")
+            return self.offer([o], "dish_choice", "switch_restaurant")
+        if replace:
+            s.cart = []
+        self.x.restaurant = o.restaurant
+        for line in o.lines:
+            left = line.qty
+            while left:
+                qty = min(100, left)
+                s.cart.append(CartLine(item_id=line.item_id, qty=qty))
+                left -= qty
+        s.options = []
+        return self.details()
+
+    def blocked(self, item: MenuItem) -> StepResult:
+        self.r.data["blocked"] = item.name
+        if item.spicy and self.x.spicy == "no":
+            self.note("spicy_dish", item)
+        for w in self.x.allergies:
+            if self.menu.mentions(item, w):
+                self.note("allergy_operator", word=w)
+        if self.x.vegetarian:
+            self.note("diet_unknown")
+        self.s.pending = []
+        self.s.options = []
+        self.s.quote = None
+        self.s.stage = "details" if self.s.cart else "collecting"
+        return self.finish("not_found")
+
+    def dish(self, q: str) -> StepResult:
+        i, x = self.i, self.x
+        wanted = None if i.unknown_restaurant else i.restaurant or x.restaurant
+        found = _search(self.menu, q, wanted)
+        if not found and wanted and self.s.cart and not i.restaurant:
+            found = _search(self.menu, q)
+        missing = not found
+        if missing:
+            self.note("no_such_dish", word=q)
+            self.events.append(Event(kind="not_found", word=_word(q), restaurant=wanted))
+            self.r.data["wanted"] = wanted
+            found = self.menu.similar(q)
+        allowed = [item for item in found if planner.allowed(self.menu, item, x)]
+        if found and not allowed:
+            return self.blocked(found[0])
+        opts = _choices(allowed, self.menu, i.quantity or 1)
+        if len(opts) == 1 and not missing and not i.unknown_restaurant and i.action == "add":
+            return self.put(opts[0])
+        return self.offer(
+            opts, "not_found" if missing else "info" if i.action == "info" else "dish_choice", "dish_choice"
+        )
+
+    def cart(self) -> None:
+        r, x = self.r, self.x
+        r.lines = [self.menu.line(c.item_id, c.qty) for c in self.s.cart]
+        r.total = sum(line.amount for line in r.lines)
+        if x.zone and x.fulfilment != "pickup":
+            r.delivery = rules.delivery_info(r.total, x.zone)
+
+    def details(self) -> StepResult:
+        s, r, x = self.s, self.r, self.x
+        self.cart()
+        s.quote = None
+        s.options = []
+        s.pending = []
+        for line in s.cart:
+            item = self.menu.get(line.item_id)
+            if any(self.menu.mentions(item, w) for w in x.allergies):
+                r.data["conflict"] = item.name
+                return self.blocked(item)
+        if not s.upsell_offered and not s.upsell_declined:
+            s.upsell_offered = True
+            r.upsell = planner.upsell(self.menu, s.cart, x)
+            if r.upsell:
+                s.stage = "upsell"
+                s.pending = ["upsell"]
+                s.upsell_items = [r.upsell[0].item_id]
+                self.events.append(Event(kind="upsell_offered", item_ids=s.upsell_items))
+                if x.budget_total:
+                    excess = (r.total or 0) + r.upsell[0].amount - x.budget_total
+                    if excess > 0:
+                        self.note("over_budget", amount=excess)
+                return self.finish("upsell")
+        s.stage = "details"
+        if not x.fulfilment:
+            r.questions = ["fulfilment"]
+        elif x.fulfilment == "delivery" and not x.zone:
+            r.questions = ["zone"]
+        elif x.fulfilment == "delivery" and not x.address:
+            r.questions = ["address"]
+            self.note("fake_address")
+        else:
+            if not x.time:
+                r.questions.append("time")
+            if not x.payment:
+                r.questions.append("payment")
+                self.note("payment_simulated")
+        if r.questions:
+            s.pending = list(r.questions)
+            return self.finish("details")
+        assert x.restaurant and x.payment and x.fulfilment
+        self.times(x.restaurant)
+        slot = r.slots[0]
+        quote = Quote(
+            id="",
+            restaurant=x.restaurant,
+            lines=r.lines,
+            total=r.total or 0,
+            delivery=r.delivery,
+            slot=slot,
+            address=x.address if x.fulfilment == "delivery" else None,
+            payment=x.payment,
+            people=x.people,
+            operator_notes=s.operator_notes,
+        )
+        data = quote.model_dump(mode="json", exclude={"id", "restaurant", "total", "people"})
+        data.update(session_id=s.session_id, order_seq=s.order_seq)
+        quote.id = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        s.quote = r.quote = quote
+        s.stage = "quote"
+        s.pending = ["confirm"]
+        self.note("payment_simulated")
+        return self.finish("quote")
+
+    def confirm(self, q: Quote) -> StepResult:
+        # Validate the absolute promise, allowing up to 15 minutes to respond.
+        cutoff = q.slot.at - timedelta(hours=1)
+        check = rules.find_slot(
+            self.menu.restaurant(q.restaurant),
+            q.slot.fulfilment,
+            cutoff,
+            TimeWish(at=q.slot.at.strftime("%H:%M"), day="today" if cutoff.date() == q.slot.at.date() else "tomorrow"),
+        )
+        if q.slot.at < self.now + timedelta(minutes=45) or check.at != q.slot.at or check.branch != q.slot.branch:
+            return self.details()
+        self.order = q
+        self.s.stage = "handed_off"
+        self.s.pending = []
+        self.r.quote = q
+        self.r.lines = q.lines
+        self.r.total = q.total
+        self.r.delivery = q.delivery
+        self.r.slots = [q.slot]
+        self.events.append(
+            Event(kind="order_confirmed", restaurant=q.restaurant, item_ids=[line.item_id for line in q.lines])
+        )
+        return self.finish("confirmed")
+
+    def recommend(self) -> StepResult:
+        s, i, x, r = self.s, self.i, self.x, self.r
+        wanted = x.restaurant or (planner._CUISINES[x.cuisine][0] if x.cuisine else None)
+        slots = {
+            rest.name: rules.find_slot(rest, x.fulfilment or "delivery", self.now, x.time)
+            for rest in self.menu.restaurants
+        }
+        closed = frozenset(
+            name
+            for name, t in slots.items()
+            if t.reason in ("before_open", "after_close")
+            or (t.reason == "min_60" and t.at - self.now >= timedelta(minutes=65))
+        )
+        all_closed = len(closed) == len(slots)
+        if wanted and wanted in closed:
+            self.note("restaurant_closed", word=wanted)
+            self.times(wanted)
+        if all_closed:
+            closed = frozenset()
+        plan = x.model_copy()
+        if plan.restaurant and plan.restaurant in closed:
+            plan.restaurant = None
+        if plan.cuisine and set(planner._CUISINES[plan.cuisine]) <= closed:
+            plan.cuisine = None
+        another = i.action == "another"
+        cheaper = i.action == "cheaper"
+        food = bool(x.people or x.budget_kzt or x.spicy or x.vegetarian or x.exclude or x.cuisine or x.children)
+        timed = bool(i.time or i.fulfilment) and not food
+        ready = bool(
+            s.options
+            or s.shown_items
+            or s.questions_asked >= 2
+            or cheaper
+            or another
+            or (x.people and (x.restaurant or x.cuisine or x.budget_kzt or x.spicy or x.vegetarian or x.exclude))
+        )
+        opts: list[ProposedSet] = []
+        kind: ReplyKind = "proposal"
+        if ready or x.budget_total:
+            key = plan.model_dump_json(exclude={"address", "payment", "time", "zone", "fulfilment"})
+            opts = _plan(self.menu, key, closed, cheaper, another)
+            if not opts and x.budget_total:
+                opts = _plan(self.menu, key, closed, True, False)
+                if opts and opts[0].total > x.budget_total:
+                    kind = "impossible_budget"
+                    ready = True
+        if timed and not s.options and not s.shown_items and s.questions_asked >= 2:
+            return self.finish("time")
+        if not ready:
+            qs: list[Slot] = ["cuisine", "budget"] if x.people else ["people", "spicy"]
+            r.questions = [q for q in qs if not getattr(x, "budget_kzt" if q == "budget" else q)][
+                : 2 - s.questions_asked
+            ]
+            s.questions_asked += len(r.questions)
+            s.pending = list(r.questions)
+            return self.finish("time" if timed else "question")
+        if another:
+            opts = [o for o in opts if not any(line.item_id in s.shown_items for line in o.lines)][:2]
+        if cheaper and s.options and opts:
+            previous = min(o.total for o in s.options)
+            lower = [o for o in opts if o.total < previous]
+            if not lower:
+                self.note("cheapest_shown")
+            opts = lower or opts[:1]
+        if not opts and another and s.shown_items:
+            unseen = Menu((item for item in self.menu.items if item.id not in s.shown_items), self.menu.restaurants)
+            opts = planner.propose(unseen, plan, closed=closed)
+        if not opts:
+            self.note("no_more_options")
+            return self.offer([], "question", "proposal")
+        if all_closed and not r.slots:
+            self.times(min(opts, key=lambda o: slots[o.restaurant].at).restaurant)
+        if i.budget_kzt and x.budget_scope == "total":
+            self.note("budget_total", amount=x.budget_total)
+        return self.offer(opts, kind, "proposal")
+
+    def run(self) -> StepResult:
+        s, i, r, x = self.s, self.i, self.r, self.x
+        a = i.action
+        if a == "manipulation":
+            self.note("no_discount")
+            return self.finish("refusal")
+        if a == "cancel":
+            if s.stage == "handed_off":
+                r.data["cancel_operator"] = True
+                return self.finish("operator")
+            s.cart = []
+            s.pending = []
+            s.options = []
+            s.quote = None
+            s.slots = Slots()
+            s.stage = "cancelled"
+            return self.finish("cancelled")
+        if a in ("greet", "thanks"):
+            r.data["thanks"] = a == "thanks"
+            return self.finish("greeting")
+        if a == "unknown":
+            return self.finish("fallback")
+        if a == "operator":
+            s.operator_notes.append("Гость просит связаться с оператором")
+            if s.quote and s.stage == "quote":
+                self.details()
+                return self.finish("operator")
+            return self.finish("operator")
+        if i.dish_query or i.restaurant or i.cuisine or i.unknown_restaurant:
+            self.events.append(
+                Event(kind="request", restaurant=i.restaurant, cuisine=i.cuisine, word=_word(i.dish_query))
+            )
+        if a == "info" and not i.dish_query and not i.unknown_restaurant:
+            r.data["hours"] = [
+                rest.model_dump() for rest in self.menu.restaurants if not i.restaurant or rest.name == i.restaurant
+            ]
+            r.data["terms"] = [rules.delivery_info(0, "city"), rules.delivery_info(0, "suburb")]
+            return self.finish("info")
+        if s.stage in ("handed_off", "cancelled"):
+            r.order_number = s.last_order_number
+            return self.finish("already_confirmed" if s.stage == "handed_off" else "cancelled")
+
+        old = x.model_copy()
+        self.merge()
+        changed = old != x
+        if changed and s.quote:
+            s.quote = None
+            s.pending = []
+            s.stage = "details"
+            if a not in ("remove", "add", "info") and not i.unknown_restaurant:
+                return self.details()
+        if s.pending == ["upsell"]:
+            accept = bool(
+                i.yes_no == "yes"
+                or i.option == 1
+                or (
+                    a == "add"
+                    and i.dish_query
+                    and any(item.id in s.upsell_items for item in _search(self.menu, i.dish_query, x.restaurant))
+                )
+            )
+            if accept and all(planner.allowed(self.menu, self.menu.get(k), x) for k in s.upsell_items):
+                self.events.append(Event(kind="upsell_accepted", item_ids=s.upsell_items))
+                s.cart.extend(CartLine(item_id=k, qty=1) for k in s.upsell_items)
+                s.pending = []
+                return self.details()
+            s.upsell_declined = True
+            self.events.append(Event(kind="upsell_declined", item_ids=s.upsell_items))
+            s.pending = []
+            s.stage = "details"
+        if i.unknown_restaurant:
+            self.note("no_such_restaurant", word=i.unknown_restaurant)
+            self.events.append(Event(kind="not_found", word=_word(i.unknown_restaurant)))
+            if not i.dish_query:
+                r.data["directory"] = True
+                return self.finish("info")
+        if i.dish_query and (a in ("add", "info") or i.unknown_restaurant):
+            return self.dish(i.dish_query)
+        if a == "remove":
+            cart_menu = Menu((self.menu.get(c.item_id) for c in s.cart), self.menu.restaurants)
+            ids = {item.id for item in cart_menu.search(i.dish_query or "", limit=len(s.cart))}
+            kept = [line for line in s.cart if line.item_id not in ids]
+            if len(kept) == len(s.cart):
+                r.data["absent"] = True
+                self.cart()
+                return self.finish("cart")
+            s.cart = kept
+            s.options = []
+            s.pending = []
+            s.quote = None
+            if not kept:
+                s.stage = "collecting"
+                return self.finish("cart")
+        if a == "show_cart" and not changed:
+            self.cart()
+            return self.finish("cart")
+        logistics = {"fulfilment", "zone", "address", "payment", "time"}
+        preferences_changed = old.model_dump(exclude=logistics) != x.model_dump(exclude=logistics)
+        if s.options and s.pending and not preferences_changed and (i.option or i.yes_no == "yes"):
+            index = (i.option or 1) - 1
+            if index >= len(s.options):
+                return self.finish("fallback")
+            return self.put(s.options[index], s.pending == ["switch_restaurant"])
+        if (
+            s.pending in (["dish_choice"], ["switch_restaurant"])
+            and s.options
+            and not preferences_changed
+            and i.yes_no is None
+            and a in ("recommend", "answer")
+        ):
+            if i.time or i.fulfilment:
+                names = {o.restaurant for o in s.options}
+                self.times(next(iter(names)) if len(names) == 1 else None)
+                return self.finish("time")
+            return self.finish("question")
+        if (
+            s.stage == "quote"
+            and s.pending == ["confirm"]
+            and s.quote
+            and i.yes_no == "yes"
+            and not changed
+            and a == "answer"
+        ):
+            return self.confirm(s.quote)
+        if i.yes_no == "no" and not changed and (s.options or s.pending == ["confirm"]):
+            switch = s.pending == ["switch_restaurant"]
+            s.options = []
+            s.pending = []
+            s.quote = None
+            s.stage = "details" if s.cart else "collecting"
+            if not switch:
+                r.data["edit"] = True
+                return self.finish("question")
+        if s.cart:
+            return self.details()
+        return self.recommend()
+
+
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
-    """Never mutates `state`. The returned reply already has its text rendered."""
-    raise NotImplementedError
+    """Never mutates state. The returned reply already has its text rendered."""
+    s = state.model_copy(deep=True)
+    s.lang = intent.lang
+    food = intent.action == "add" or (
+        intent.action == "recommend"
+        and any(
+            (
+                intent.people,
+                intent.cuisine,
+                intent.restaurant,
+                intent.dish_query,
+                intent.budget_kzt,
+                intent.vegetarian,
+                intent.exclude,
+                intent.allergies,
+                intent.spicy != "unknown",
+                intent.children,
+            )
+        )
+    )
+    if s.stage in ("handed_off", "cancelled") and food:
+        notes = [n for n in s.operator_notes if n.startswith("Аллергия: ")]
+        allergies = list(dict.fromkeys([*s.slots.allergies, *(n.split(": ", 1)[1] for n in notes)]))
+        s = SessionState(
+            session_id=s.session_id,
+            lang=intent.lang,
+            order_seq=s.order_seq + 1,
+            last_order_number=s.last_order_number,
+            slots=Slots(allergies=allergies),
+            operator_notes=notes,
+        )
+    return _Turn(menu, s, intent, now).run()
