@@ -12,7 +12,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY app ./app
-COPY data ./data
+COPY data/menu.json data/menu_overrides.json ./data/
 
 RUN useradd --create-home --uid 1000 appuser \
     && mkdir -p /srv/.cache \

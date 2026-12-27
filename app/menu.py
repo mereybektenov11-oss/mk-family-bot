@@ -33,7 +33,7 @@ class Menu:
         raise NotImplementedError
 
     def mentions(self, item: MenuItem, word: str) -> bool:
-        """True when name, composition or description contains the word in any form (stem of a WORD, not a substring)."""
+        """True when name, composition or description has the word in any form (a WORD stem, not a substring)."""
         raise NotImplementedError
 
     def search(self, query: str, restaurant: RestaurantName | None = None, limit: int = 5) -> list[MenuItem]:

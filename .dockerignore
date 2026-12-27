@@ -14,3 +14,8 @@ ml/reports
 *.log
 tests
 docs
+data/local
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.log
