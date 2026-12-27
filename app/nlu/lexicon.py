@@ -295,3 +295,6 @@ def dish_word(word: str) -> bool:
         return True
     stem = re.sub(r"(?:ами|ями|ов|ом|ой|ей|а|у|ы|и|ю|я)$", "", word)
     return len(stem) >= 3 and any(stem + end in DISHES for end in ("", "а", "я", "ы", "и", "о", "ь", "й"))
+
+
+NOT_VEGAN = ("молоко", "сыр", "яйца")

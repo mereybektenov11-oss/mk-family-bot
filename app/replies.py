@@ -166,10 +166,19 @@ class _Text:
         if n := d.get("people"):
             who = PEOPLE_RU.get(n) or f"{n} человек"
             parts.append(tr(f"на {who}", f"{n} адамға"))
+        if n := d.get("veg_people"):
+            parts.append(
+                tr(f"из них веганам: {n}", f"оның ішінде вегандарға: {n}")
+                if d.get("vegan_part")
+                else tr(f"из них без мяса: {n}", f"оның ішінде етсіз: {n}")
+            )
         if d.get("children"):
             parts.append(tr("с детским блюдом", "балаларға бөлек тағаммен"))
         if d.get("vegetarian"):
             parts.append(tr("без мяса и рыбы", "етсіз және балықсыз"))
+        if d.get("exclude"):
+            words = ", ".join(d["exclude"])
+            parts.append(tr(f"исключить: {words}", f"{words} болмасын"))
         if d.get("spicy") == "no":
             parts.append(tr("не острое", "ащы емес"))
         elif d.get("spicy") == "yes":
@@ -181,9 +190,11 @@ class _Text:
 
     def intro(self) -> None:
         r, tr = self.r, self.tr
+        wish = self.wish()
+        if r.kind == "question" and wish and not r.options and not self.d.get("either") and not self.d.get("edit"):
+            self.block(tr(f"Понял: {wish}.", f"Түсіндім: {wish}."))
         if r.kind != "proposal" or not r.options:
             return
-        wish = self.wish()
         names = list(dict.fromkeys(o.restaurant for o in r.options))
         if len(names) == 1:
             about = self.cuisines.get(names[0], "")
@@ -509,7 +520,18 @@ class _Text:
         for n, o in enumerate(r.options, 1):
             about = self.cuisines.get(o.restaurant, "")
             title = tr(f"*Вариант {n}*", f"*{n}-нұсқа*") if same else f"{n}. *{o.restaurant}*, {about}"
-            self.block(title, *_lines(o.lines, o.total, self.kk, group))
+            lines = _lines(o.lines, o.total, self.kk, group)
+            for k, line in enumerate(o.lines):
+                if line.item_id in o.veg_items:
+                    lines[k] += (
+                        tr(" (веганам)", " (вегандарға)")
+                        if d.get("vegan_part")
+                        else tr(" (без мяса и рыбы)", " (етсіз, балықсыз)")
+                    )
+            if o.per_person:
+                each = _money(o.per_person)
+                lines.append(tr(f"Примерно {each} на человека", f"Бір адамға шамамен {each}"))
+            self.block(title, *lines)
 
     def short(self, number: int, o: ProposedSet, numbered: bool) -> str:
         line = o.lines[0]
@@ -596,6 +618,33 @@ class _Text:
                     f"{self.items(found)}: неше адамға жететіні мәзірде жазылмаған, оператор айтады.",
                 )
             )
+        for name, text in self.d.get("texts", []):
+            out.append(
+                f"{_quoted([name])}: {text}"
+                if text
+                else tr(
+                    f"{_quoted([name])}: состав в меню не указан, его уточнит оператор.",
+                    f"{_quoted([name])}: құрамы мәзірде жазылмаған, оператор нақтылайды.",
+                )
+            )
+        if found := self.notes("contains"):
+            words = ", ".join(dict.fromkeys(n.word or "" for n in found))
+            out.append(
+                tr(
+                    f"По описанию есть: {words} ({self.items(found)}).",
+                    f"Сипаттамада бар: {words} ({self.items(found)}).",
+                )
+            )
+        if found := self.notes("not_mentioned"):
+            words = ", ".join(dict.fromkeys(n.word or "" for n in found))
+            out.append(
+                tr(
+                    f"В описании не указано: {words} ({self.items(found)}). "
+                    "Обещать, что этого нет, не могу: уточнит оператор.",
+                    f"Сипаттамада жоқ: {words} ({self.items(found)}). "
+                    "Мүлде жоқ деп айта алмаймын, оператор нақтылайды.",
+                )
+            )
         for n in self.notes("serves_stated"):
             out.append(
                 tr(
@@ -636,6 +685,17 @@ class _Text:
                 tr(
                     f"В описаниях не указано: {n.word}. Полный состав знает только оператор.",
                     f"Сипаттамада жоқ: {n.word}. Толық құрамын тек оператор біледі.",
+                )
+            )
+        if self.d.get("vegan_part") and any(
+            line.item_id in o.veg_items and line.group != "main" for o in self.r.options for line in o.lines
+        ):
+            out.append(
+                tr(
+                    "Основных блюд без мяса, молока, сыра и яиц в меню не нашёл, "
+                    "поэтому веганам предложил салат или гарнир.",
+                    "Мәзірде етсіз, сүтсіз, ірімшіксіз, жұмыртқасыз негізгі тағам таппадым, "
+                    "сондықтан вегандарға салат не гарнир ұсындым.",
                 )
             )
         if self.notes("diet_unknown"):

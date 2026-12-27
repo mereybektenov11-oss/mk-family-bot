@@ -352,6 +352,11 @@ COUNTED = (
     r"сегодня|завтра|бугин|ертен|кешке|кешки|цена|сумма|тагы|еще|плюс|добав\w*|давай\w*|можно|хочу|хотим|дайте|"
     r"сделай\w*|биз|бизге|болды|или|там|уже|все|только|лучше|станет|стало|придут|приедут"
 )
+COMPOSITION = (
+    r"(?:что|какой|какои|какие)(?: там| у (?:вас|него|нее))? (?:в составе|внутри|состав\w*|ингредиент\w*)|состав\w*|из чего(?: (?:сделан\w*|готов\w*|состоит))?|"
+    r"курамы\w*(?: кандай)?|(?:ишинде|курамында) (?:не бар|\w+ бар ма)|не косылган|"
+    r"(?<=[а-я] )есть(?= (?:" + "|".join(lex.INGREDIENTS.values()) + r") ?\?)|есть ли(?= (?:в|во) )|содерж\w*|кладете"
+)
 FAMILY = r"family|ф[аеэ]мил[иы]"
 FINISH = (
     r"(?:вс[еьо]+|усе)(?: (?:пока|что|вроде|спасибо)|$|[,.!])|весь заказ|"
@@ -934,7 +939,21 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
 
     if find(r"веган\w*", s):
         intent.vegetarian = True
-        intent.exclude = ["молоко", "сыр", "яйца"]
+        intent.exclude = list(lex.NOT_VEGAN)
+
+    number = r"\d{1,2}|" + "|".join(sorted(lex.NUMBERS, key=len, reverse=True))
+    who = r"(?:человек\w*|чел|гост\w*|адам\w*|киси\w*)"
+    part = find(
+        rf"\b({number})(?: {who})?(?: из них)? (?:вегетариан\w*|веган\w*|постн\w*|без мяса|не ед[яу]т мяс\w*|ет жемей\w*|етсиз)",
+        s,
+    ) or find(rf"\bиз них ({number}) (?:вегетариан\w*|веган\w*|без мяса)", s)
+    if part and find(rf"\b(?:нас|нам|на|биз|корпоратив|компани\w*|{who})\b", mask(s, part)):
+        count = int(part[1]) if part[1].isdecimal() else lex.NUMBERS.get(part[1], 0)
+        if count and find(number, mask(s, part)):  # another number says how many there are in all
+            intent.veg_people, intent.vegetarian = count, None
+            intent.exclude = []
+            intent.vegan_part = "веган" in part[0] or None
+            s = mask(s, part)
 
     def record(word: str, target: list[str]) -> None:
         name = ingredient(word) or word
@@ -1371,6 +1390,16 @@ def parse(text: str, ctx: NluContext) -> Parsed:
             r"по какому адресу|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*", s
         ):
             intent.inquiry = "branches"
+        elif (
+            (m := find(COMPOSITION, s))
+            and (ctx.has_cart or ctx.pending or any(map(lex.dish_word, said)))
+            and not find(r"закаж\w*|добав\w*|косыныз\w*|бериниз\w*", s)
+        ):
+            intent.inquiry = "composition"
+            s = mask(s, m)
+            asked = [w for w in re.findall(r"\w+", s) if ingredient(w)]
+            intent.asks_about = list(dict.fromkeys(ingredient(w) or w for w in asked))
+            s = re.sub(r"\w+", lambda w: " " * len(w[0]) if w[0] in asked else w[0], s)
         elif m := find(PORTION, s):
             intent.inquiry = "portion"
             s = mask(s, m)

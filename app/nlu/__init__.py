@@ -67,8 +67,23 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     s = fold(text)
     if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
-    # "Абая 15", "Абая-15", "Абая №15": an unknown word right before a number may be a street.
-    return any(not before_number(word) for word in re.findall(r"(?<![\w-])([a-zа-яәғқңөұүіһ-]{3,}?)[ ,.№#-]{0,3}\d", s))
+    # "Абая 15", "Абая-15", "1-мая 15": an unknown word right before a number may be a street.
+    pieces = re.findall(r"[^\W\d_]+|\d+|[\s,.№#-]+|.", s)
+    word = ""
+    for piece in pieces:
+        if piece.isdecimal():
+            if len(word) > 2 and not before_number(word):
+                return True
+            word = ""
+        elif piece.isalpha():
+            word = piece
+        elif not re.fullmatch(r"[\s,.№#-]+", piece):
+            word = ""
+    return any(  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15"
+        not before_number(part)
+        for name in re.findall(r"(\S*-\S*)[\s,.№#]*\d", s)
+        for part in re.findall(r"[^\W\d_]{3,}", name)
+    )
 
 
 def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
