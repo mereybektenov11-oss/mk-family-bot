@@ -36,7 +36,7 @@ Protein = Literal["meat", "fish", "none", "unknown"]
 Slot = Literal["people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment"]
 Pending = Literal[
     "people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment",
-    "proposal", "dish_choice", "upsell", "confirm", "over_budget", "switch_restaurant",
+    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant",
 ]  # fmt: skip
 """What the bot asked last. NLU uses it to read short answers such as "2", "жок", "первый"."""
 Stage = Literal["collecting", "proposed", "upsell", "details", "quote", "confirmed", "handed_off", "cancelled"]
@@ -245,7 +245,6 @@ class SessionState(BaseModel):
     upsell_offered: bool = False
     upsell_declined: bool = False
     upsell_items: list[str] = Field(default_factory=list)
-    over_budget_ok: bool = False
     operator_notes: list[str] = Field(default_factory=list)
     quote: Quote | None = None
     order_seq: int = 0
@@ -286,7 +285,7 @@ NoteCode = Literal[
     "no_such_restaurant",  # word
     "no_such_dish",  # word
     "no_discount",
-    "over_budget",  # amount: needs consent
+    "over_budget",  # amount above the budget; saying "yes" to that very offer is the consent
     "payment_simulated",
     "fake_address",
     "one_restaurant",
