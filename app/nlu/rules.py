@@ -11,6 +11,7 @@ ADDRESS = (
     r"(?:улиц[аеуы]|ул\.?|мкр\.?|микрорайон\w*|пр\.|проспект\w*|пр-т|кошеси|мекенжай|"
     r"адрес)\s+.+?(?=,\s*(?:карт|налич|каспи|kaspi|завтра|сейчас|через|к \d|на \d)|$)"
 )
+HOUSE = r"(?!через)[а-я]{3,} \d{1,3}[а-я]?(?:, ?| )\d{1,3}"  # "Сынак 4, 18": street, house, flat
 ZONE = r"нур[-\s]?сити|келешек\w*|заречн\w*|пригород\w*|кала сырты\w*"
 CITY = r"город[аеу]?|кала(?:да|га|сы\w*|нын)?(?: (?:ишинде|озинде))?"
 # "That is all": ends the choice and goes on to the details.
@@ -668,6 +669,11 @@ def dishes(s: str, text: str, lang: Lang) -> list[DishWish]:
 
 def parse(text: str, ctx: NluContext) -> Parsed:
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
+    if "address" in ctx.pending and not find(ADDRESS + "|" + STREET + "|" + HOUSE, fold(text)):
+        # "сағат үшке, картамен" answers other questions, it is not an address.
+        other = parse(text, ctx.model_copy(update={"pending": ["time", "payment"]}))
+        if other.intent.payment or (other.intent.time and other.intent.time.at):
+            return other
     if "address" not in ctx.pending and not find(ADDRESS + "|" + STREET, fold(text)):
         text = spelling.cyrillic(text, familiar)
         kazakh = bool(re.search("[әғқңөұүһі]", text.lower()) or find(KK_WORDS, fold(text)))
@@ -687,15 +693,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     elif russian or (ctx.lang == "ru" and re.search("[а-я]", s)):
         intent.lang = "ru"
     said = re.findall(r"\w+", s)
-    if (
-        "confirm" in ctx.pending
-        and find(AGREE, s)
-        and not find(OBJECT, s)
-        and not re.search(r"\d|\?", s)
-        and not any(lex.dish_word(word) for word in said)
-        and not find(COMMANDS["manipulation"], s)
-    ):
-        return Parsed(intent=Intent(lang=intent.lang, action="answer", yes_no="yes"), confident=True)
+    whole = s
     done = "upsell" in ctx.pending and said == ["болды"]  # "that is all", not "agreed"
     if (short == "керек" and ctx.pending) or (
         not done and ((find(YES, short) and re.fullmatch(YES, short)) or only(said, YES_STRONG, YES_FILL))
@@ -722,6 +720,9 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     greet = find(GREETING, s)
     wants = find(lex.FOOD + "|" + lex.PREFERENCE, s)
     address = find(STREET, s) or find(ADDRESS, s)
+    if not address and find(r"доставк\w*|достав\w*|привез\w*|жеткиз\w*|апарып бер\w*", s):
+        house = find(HOUSE, s)
+        address = None if house and lex.dish_word(house[0].split()[0]) else house
     if (
         "address" in ctx.pending
         and not (commands or intent.yes_no or intent.option or find(r"добавь|закажи|хочу|покажи", s))
@@ -801,6 +802,12 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     question = "info" in commands and not find(r"закаж\w*|добав\w*|хочу|хотим|возьм\w*|буд(?:у|ем)|давай\w*", s)
     if intent.dish_query and not question:
         commands.add("add")
+    if "confirm" in ctx.pending and not intent.yes_no and find(AGREE, whole) and not find(OBJECT, whole):
+        # Only a message that says nothing else: an allergy or a new time after "да" must not confirm the order.
+        details = intent.model_dump(exclude_defaults=True).keys() - {"lang", "action"}
+        orders = commands - {"checkout", "answer", "thanks", "greet"}
+        if not details and not orders and len(said) <= 6 and unknown <= 3 and not re.search(r"\d|\?", whole):
+            intent.yes_no = "yes"
     filled = intent.model_fields_set - {"lang"}
     if (
         indifferent

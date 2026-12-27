@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from uuid import uuid4
 
@@ -5,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.domain import Channel, Reply
-from app.main import create_app
+from app.main import HideQuery, create_app
 from app.store import Store
 
 
@@ -55,3 +56,25 @@ def test_address_limit() -> None:
             data = {"session_id": str(uuid4()), "message_id": str(uuid4()), "text": "Добрый день"}
             response = client.post("/api/chat", json=data)
             assert response.status_code == (200 if i < 120 else 429)
+
+
+def test_abusive_requests() -> None:
+    with TestClient(create_app(settings(), FakeBot(), Store("sqlite://"))) as client:
+        data = {"session_id": str(uuid4()), "message_id": str(uuid4())}
+        assert client.post("/api/chat", json=data | {"text": "a" * 20_000}).status_code == 413
+        assert client.post("/api/chat", content=iter([b"{}"])).status_code == 411
+        secret = client.post("/api/chat", json=data | {"text": "", "extra": "echo-me"})
+        assert secret.status_code == 422 and "echo-me" not in secret.text
+        surrogate = client.post(
+            "/api/chat", content=b'{"text":"\\ud800"}', headers={"Content-Type": "application/json"}
+        )
+        assert surrogate.status_code == 422
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            assert client.get(path).status_code == 404
+
+
+def test_access_log_hides_the_query() -> None:
+    args = ("1.1.1.1", "GET", "/webhook/whatsapp?hub.verify_token=secret", "1.1", 200)
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', args, None)
+    assert HideQuery().filter(record)
+    assert "secret" not in record.getMessage() and "/webhook/whatsapp" in record.getMessage()

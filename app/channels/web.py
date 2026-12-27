@@ -36,7 +36,7 @@ class RateLimit:
         if now >= self.cleanup:
             self.hits = {k: v for k, v in self.hits.items() if v and v[-1] > now - 60}
             self.cleanup = now + 60
-        keys = ((session, 30), ("ip:" + address, 120))
+        keys = ((session, 30), ("ip:" + address, 120), ("all", 600))
         for key, limit in keys:
             bucket = self.hits.get(key)
             if bucket:

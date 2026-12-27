@@ -178,5 +178,15 @@ def test_allergy_next_to_a_question_is_kept(question: str) -> None:
 
 def test_corrected_number_replaces_the_old_one() -> None:
     chat = cart_chat(("MK103", 4))
-    chat.say("хотя нет, бургеров два")
+    chat.say("хотя нет, бургеров два, без лука")
+    assert any("без лук" in note for note in chat.state.operator_notes)
     assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK103", 2)]
+
+
+def test_session_does_not_grow_without_end() -> None:
+    chat = Chat()
+    for i in range(12):
+        words = ", ".join(f"аллерген{chr(1072 + i)}{chr(1072 + j)}" for j in range(9))
+        chat.say(f"аллергия на {words}")
+    assert len(chat.state.slots.allergies) <= 20 and len(chat.state.operator_notes) <= 31
+    assert any("больше" in note for note in chat.state.operator_notes)

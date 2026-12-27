@@ -8,6 +8,8 @@ from importlib import import_module
 from typing import Protocol
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.channels import web, whatsapp
@@ -16,6 +18,18 @@ from app.domain import Channel, Reply
 from app.menu import load_menu
 from app.service import Bot
 from app.store import Store
+
+MAX_BODY = 16_384
+
+
+class HideQuery(logging.Filter):
+    """Meta sends the verify token in the query string, the access log must not keep it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, path, *rest = record.args
+            record.args = (client, method, str(path).split("?")[0], *rest)
+        return True
 
 
 class ChatBot(Protocol):
@@ -31,6 +45,10 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     )
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
+
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, HideQuery) for item in access.filters):
+        access.addFilter(HideQuery())
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -64,7 +82,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                 state.bot = bot
             yield
 
-    application = FastAPI(lifespan=lifespan)
+    application = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     application.include_router(web.router)
     application.include_router(whatsapp.router)
     application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
@@ -74,9 +92,20 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
         config: Settings = application.state.settings
         return {"status": "ok", "llm": config.llm_enabled, "whatsapp": config.whatsapp_enabled}
 
+    @application.exception_handler(RequestValidationError)
+    async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # The default answer repeats the whole input.
+        return JSONResponse({"detail": "Неверный запрос."}, 422)
+
     @application.middleware("http")
     async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        response = await call_next(request)
+        size = request.headers.get("content-length", "")
+        if request.method == "POST" and request.url.path.startswith("/api/") and not size.isdecimal():
+            response: Response = JSONResponse({"detail": "Нужен заголовок Content-Length."}, 411)
+        elif request.url.path.startswith("/api/") and size.isdecimal() and int(size) > MAX_BODY:
+            response = JSONResponse({"detail": "Слишком большой запрос."}, 413)
+        else:
+            response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"

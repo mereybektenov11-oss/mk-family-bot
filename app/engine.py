@@ -40,6 +40,10 @@ def _plan(menu: Menu, key: str, closed: frozenset[RestaurantName], cheap: bool, 
     return fn(menu, slots, limit=len(menu.items) if more else 2, closed=closed)
 
 
+# A session is stored whole on every turn, so a guest must not be able to grow it without end.
+MAX_WORDS, MAX_WORD, MAX_NOTES = 20, 40, 30
+
+
 @lru_cache(maxsize=512)
 def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[MenuItem]:
     """ "обычный" asks for the plainest variant, "-темпура" rules a variant out."""
@@ -161,7 +165,12 @@ class _Turn:
         for key in Slots.model_fields:
             value = getattr(i, key)
             if key in ("exclude", "allergies"):
-                setattr(x, key, list(dict.fromkeys(getattr(x, key) + value)))
+                words = [word[:MAX_WORD] for word in value]
+                too_many = "Аллергенов названо больше, чем помещается в заказ: уточнить у гостя"
+                overflow = key == "allergies" and len({*x.allergies, *words}) > MAX_WORDS
+                if overflow and too_many not in self.s.operator_notes:
+                    self.s.operator_notes.append(too_many)
+                setattr(x, key, list(dict.fromkeys(getattr(x, key) + words))[:MAX_WORDS])
             elif key == "time" and value and value.at and not value.day and x.time and x.time.day:
                 x.time = value.model_copy(update={"day": x.time.day})  # "tomorrow", then "better at 13:00"
             elif value is not None and value != "unknown":
@@ -175,9 +184,9 @@ class _Turn:
                 x.cuisine = None
             else:
                 x.restaurant = None
-        for word in i.allergies:
+        for word in (allergy[:MAX_WORD] for allergy in i.allergies):
             msg = f"Аллергия: {word}"
-            if msg not in self.s.operator_notes:
+            if msg not in self.s.operator_notes and len(self.s.operator_notes) < MAX_NOTES:
                 self.s.operator_notes.append(msg)
             self.note("allergy_operator", word=word)
         if i.payment:
@@ -589,7 +598,8 @@ class _Turn:
         if a == "unknown":
             return self.finish("fallback")
         if a == "operator":
-            s.operator_notes.append("Гость просит связаться с оператором")
+            if len(s.operator_notes) < 2 * MAX_NOTES:
+                s.operator_notes.append("Гость просит связаться с оператором")
             if s.quote and s.stage == "quote":
                 self.details()
                 return self.finish("operator")
@@ -664,17 +674,17 @@ class _Turn:
                 asked = s.options[0].lines[0].qty if s.pending == ["dish_choice"] and s.options else None
                 removed = self.take_out(i.replace)
                 i.quantity = i.quantity or removed or asked
+            for word in i.kitchen:
+                wish_text = f"{_shown(i.dish_query)}: без {word}"
+                self.note("kitchen_note", word=word)
+                if wish_text not in s.operator_notes and len(s.operator_notes) < MAX_NOTES:
+                    s.operator_notes.append(wish_text)
             if i.corrected and i.quantity and self.correct(i.dish_query, i.quantity):
                 if not i.also:
                     s.options = []
                     return self.details()
                 i.dish_query, i.quantity = i.also[0].query, i.also[0].quantity
                 i.also = i.also[1:]
-            for word in i.kitchen:
-                wish_text = f"{_shown(i.dish_query)}: без {word}"
-                self.note("kitchen_note", word=word)
-                if wish_text not in s.operator_notes:
-                    s.operator_notes.append(wish_text)
             s.dish_queue = [*(wish.model_copy() for wish in i.also), *s.dish_queue][:8]
             return self.dish(i.dish_query)
         if a == "remove":

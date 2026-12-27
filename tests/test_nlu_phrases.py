@@ -325,6 +325,11 @@ def test_agreement_at_the_last_step(text: str) -> None:
         "да, и ещё чай",
         "оформите на другой адрес",
         "верно? сколько ждать",
+        "да, у меня аллергия на арахис",
+        "да, оплата картой",
+        "да, позовите оператора",
+        "ага, к восьми вечера",
+        "верно, я вегетарианец",
         "емес",
     ],
 )
@@ -344,3 +349,12 @@ def test_dishes_split_by_quantity(text: str, wishes: list[tuple[str, int]]) -> N
     intent = parse(text, NluContext()).intent
     found = [(intent.dish_query, intent.quantity), *((wish.query, wish.quantity) for wish in intent.also)]
     assert found == wishes
+
+
+def test_time_and_payment_are_not_an_address() -> None:
+    ctx = NluContext(pending=["address"], has_cart=True)
+    intent = parse("сағат түскі үшке, картамен төлеймін", ctx).intent
+    assert not intent.address and intent.payment == "card" and intent.time and intent.time.at == "15:00"
+    assert parse("Сынақ 4, 18", ctx).intent.address == "Сынақ 4, 18"
+    delivery = parse("үйге жеткізіп беріңіз, Сынақ 4, 18", NluContext()).intent
+    assert delivery.address == "Сынақ 4, 18" and delivery.fulfilment == "delivery"
