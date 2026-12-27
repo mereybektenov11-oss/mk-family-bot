@@ -21,6 +21,7 @@ from tests.helpers import Chat, at, menu
 
 DATA = Path(__file__).parent / "data"
 LLM_SAMPLE = 5
+LLM_ORDERS = 15
 NOON = at(13, 0)
 # One dish with a plain name from several restaurants.
 DISHES = ["MK059", "MK033", "MK107", "MK544", "MK445"]
@@ -156,6 +157,12 @@ def main() -> None:
             for phrase in () if quiet else failed:
                 print("      ", phrase)
     if "--llm" in sys.argv:
+        with_model()
+        for lang in ("ru", "kk"):
+            done = [whole_order(bank, lang, seed) for seed in range(LLM_ORDERS)]
+            print(f"whole orders with the model {lang} {sum(ok for ok, _ in done)}/{LLM_ORDERS}", flush=True)
+            for _, said in [r for r in done if not r[0]][: 0 if quiet else 6]:
+                print("   ---", *said, sep="\n      ")
         return
     print(f"phrases {right}/{total}")
     for lang in ("ru", "kk"):
