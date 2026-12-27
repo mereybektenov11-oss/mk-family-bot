@@ -275,7 +275,7 @@ class Menu:
         return bool(terms) and all(w in words or bool(words.intersection(_ALLERGENS.get(w, ()))) for w in terms)
 
     def _matches(self, query: str, items: tuple[MenuItem, ...], similar: bool) -> list[MenuItem]:
-        original = tokens(query)
+        original = tokens(fold(query))
         if not similar:
             exact = [i for i in items if self._names[i.id] == original]
             if exact and len(original) > 1:

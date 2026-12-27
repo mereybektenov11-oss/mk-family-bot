@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from app.domain import Intent, SessionState
 from app.engine import step
-from tests.helpers import NOW, Chat, cart_chat, menu, note_codes
+from tests.helpers import NOW, Chat, at, cart_chat, menu, note_codes, slot_of
 
 
 def test_expiring_quote_and_restart() -> None:
@@ -139,3 +139,28 @@ def test_dish_options_survive_time_answer() -> None:
     assert reply.slots and chat.state.options == choices
     chat.say("2")
     assert chat.state.cart[0].item_id == choices[1].lines[0].item_id
+
+
+def test_order_with_several_dishes_and_changes() -> None:
+    chat = Chat()
+    chat.say("донер бокс из говядины, 2 колы и лепешку")
+    assert not chat.state.dish_queue or chat.state.pending == ["dish_choice"]
+    chat = cart_chat(("MK049", 1))
+    chat.say("добавь колу")
+    assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK049", 2)]
+    chat.say("одну колу убери")
+    assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK049", 1)]
+
+
+def test_tomorrow_survives_a_new_hour() -> None:
+    chat = cart_chat(("MK049", 1), fulfilment="pickup")
+    chat.say("завтра в 12:00")
+    slot = slot_of(chat.say("лучше в 13:00"), "pickup")
+    assert slot.at == at(13, 0, 29)
+
+
+def test_kitchen_wish_is_not_a_diet() -> None:
+    chat = cart_chat(("MK049", 1))
+    reply = chat.say("картофель фри 140 гр без соуса")
+    assert "kitchen_note" in note_codes(reply) and not chat.state.slots.exclude
+    assert any("без соус" in note for note in chat.state.operator_notes)

@@ -148,8 +148,12 @@ class _Turn:
             value = getattr(i, key)
             if key in ("exclude", "allergies"):
                 setattr(x, key, list(dict.fromkeys(getattr(x, key) + value)))
+            elif key == "time" and value and value.at and not value.day and x.time and x.time.day:
+                x.time = value.model_copy(update={"day": x.time.day})  # "tomorrow", then "better at 13:00"
             elif value is not None and value != "unknown":
                 setattr(x, key, value)
+        if i.address and not x.zone:
+            x.zone = "city"  # suburbs are recognized by name
         if self.s.cart:
             x.restaurant = self.menu.get(self.s.cart[0].item_id).restaurant
         elif x.restaurant and x.cuisine and x.restaurant not in planner._CUISINES[x.cuisine]:
@@ -618,8 +622,12 @@ class _Turn:
                 named = [o for o in s.options if o.lines[0].item_id in ids]
                 if len(named) == 1:
                     return self.put(named[0])
-            if i.replace and (removed := self.take_out(i.replace)):
-                i.quantity = i.quantity or removed
+            if i.replace:
+                old_dish = roots(_shown(i.replace))
+                s.operator_notes = [n for n in s.operator_notes if ": без " not in n or not old_dish & roots(n)]
+                asked = s.options[0].lines[0].qty if s.pending == ["dish_choice"] and s.options else None
+                removed = self.take_out(i.replace)
+                i.quantity = i.quantity or removed or asked
             for word in i.kitchen:
                 wish_text = f"{_shown(i.dish_query)}: без {word}"
                 self.note("kitchen_note", word=word)
@@ -669,10 +677,11 @@ class _Turn:
             and s.quote
             and i.yes_no == "yes"
             and not changed
-            and a == "answer"
+            and a in ("answer", "checkout")
         ):
             return self.confirm(s.quote)
         if i.yes_no == "no" and not changed and (s.options or s.pending == ["confirm"]):
+            edit = not s.cart or s.pending == ["confirm"]
             switch = s.pending == ["switch_restaurant"]
             s.options = []
             s.pending = []
@@ -682,7 +691,7 @@ class _Turn:
                 return self.dish(wish.query)
             s.quote = None
             s.stage = "details" if s.cart else "collecting"
-            if not switch:
+            if edit and not switch:
                 r.data["edit"] = True
                 return self.finish("question")
         if s.cart:

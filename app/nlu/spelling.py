@@ -285,7 +285,7 @@ def _distance(a: str, b: str, limit: int) -> int:
 
 @lru_cache
 def _vocabulary() -> dict[str, str]:
-    words = {word for word in lex.DISHES if len(word) >= 4 and re.fullmatch("[а-я]+", word)}
+    words = {word for word in lex.DISHES - lex.ABSENT if len(word) >= 4 and re.fullmatch("[а-я]+", word)}
     return {word: _key(word) for word in sorted(words | set(_SERVICE) | set(lex.NUMBERS))}
 
 
@@ -333,6 +333,9 @@ def repair(text: str, familiar: Callable[[str], object], exact: bool = False) ->
 
     def word(match: re.Match[str]) -> str:
         plain = fold(match[0])
+        base = re.sub("(?:ты|ти|ды|ди|ны|ни|тар|тер|дар|дер|лар|лер|дан|ден|тан|тен|нан|нен|га|ге|ка|ке)$", "", plain)
+        if base != plain and len(base) > 2 and base in lex.DISHES and plain not in lex.DISHES:
+            return base  # Kazakh case endings: "борщты"
         if re.search("[әғқңөұүһі]", match[0].lower()) or familiar(plain):
             return match[0]
         fixed = _repair(plain, exact)

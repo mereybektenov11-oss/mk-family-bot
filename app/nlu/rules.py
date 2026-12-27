@@ -156,7 +156,7 @@ RU_WORDS = (
 GREETING = r"ты кто|кто ты|вы кто|что (?:ты |вы )?умее\w*|привет\w*|здравствуй\w*|добрый (?:день|вечер)|салем\w*"
 KK_WORDS = (
     r"маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
-    r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен|кешки|сагат\w*|кейин|жарайды|кала\w*|"
+    r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен\w*|бола ма|болсын|бер(?:у|уге|ейин|есиз\w*)|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
     r"бар|тауык\w*|балык\w*|кос(?:ыныз|а салы\w*)|бер(?:иниз|ши)|кайда|кашан|калайсыз\w*|бизге|ушин|"
     r"осы\w*|ала(?:м|мыз|йын|йык)|"
@@ -197,8 +197,32 @@ NOT_SPICY = (
 
 MEATS = set(["курицы", "говядины", "баранины", "конины", "рыбы", "лосося", "курицей", "говядиной"])
 FAMILIAR = "|".join(
-    [KK_WORDS, RU_WORDS, YES, GREETING, INDIFFERENT, lex.FOOD, lex.PREFERENCE, ZONE, "каспи", *COMMANDS.values()]
+    [
+        *YES_STRONG,
+        *YES_FILL,
+        *NO_STRONG,
+        *NO_FILL,
+        KK_WORDS,
+        RU_WORDS,
+        YES,
+        GREETING,
+        INDIFFERENT,
+        lex.FOOD,
+        lex.PREFERENCE,
+        ZONE,
+        "каспи",
+        *COMMANDS.values(),
+    ]
 )
+
+
+# Pieces of longer phrases, "алып таста", are not typos either.
+FRAGMENTS = frozenset(re.findall("[а-я]{4,}", FAMILIAR))
+MAX_CHARS = 1000
+
+
+def familiar(word: str) -> bool:
+    return word in FRAGMENTS or bool(re.fullmatch(FAMILIAR, word))
 
 
 def find(pattern: str, s: str) -> re.Match[str] | None:
@@ -215,11 +239,16 @@ def only(words: list[str], strong: set[str], fill: set[str]) -> bool:
 
 def swapped(s: str) -> tuple[tuple[int, int], tuple[int, int]] | None:
     """Spans of the old and the new dish in "замени А на Б", "А замени на Б", "А баска болсын: Б"."""
-    if m := re.search(rf"(?<!\w){SWAP}\s+(.+?)\s+на\s+(.+)", s) or re.search(r"(\w+) баска болсын\W+(.+)", s):
-        return m.span(1), m.span(2)
-    if m := re.search(rf"([^,.!]+?)\s+{SWAP}\s+на\s+(.+)", s):
-        return m.span(1), m.span(2)
-    return None
+    # Plain searches and slices: one pattern with two free groups would backtrack on long input.
+    if m := find("баска болсын", s):
+        words = list(re.finditer(r"\w+", s[: m.start()]))
+        return (words[-1].span(), (m.end(), len(s))) if words else None
+    if not (verb := find(SWAP, s)) or not (link := re.compile(r"(?<!\w)на(?!\w)").search(s, verb.end())):
+        return None
+    if s[verb.end() : link.start()].strip():
+        return (verb.end(), link.start()), (link.end(), len(s))
+    start = max(s.rfind(mark, 0, verb.start()) for mark in ",.!") + 1
+    return ((start, verb.start()), (link.end(), len(s))) if s[start : verb.start()].strip() else None
 
 
 def timing(s: str, intent: Intent, ctx: NluContext) -> str:
@@ -337,6 +366,8 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
         after = s[m.end() :]
         unit = re.match(r"\s+(\w+)", after)
         noun = unit[1] if unit else ""
+        before = re.search(r"(\w+)\s+$", s[: m.start()])
+        prior = before[1] if before else ""  # "манты 2", "самса үшеу"
         if re.match(r"\s*%", after) or not 1 <= n <= 500:
             continue
         if word in ("торт", "он") and intent.lang == "ru" and not noun.startswith("адам"):
@@ -348,7 +379,7 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
             adults = n
         elif noun.startswith(("человек", "адам", "чел")):
             intent.people = n
-        elif noun.startswith(("порц", "штук")) or lex.dish_word(noun):
+        elif noun.startswith(("порц", "штук")) or lex.dish_word(noun) or lex.dish_word(prior):
             if n <= 100:
                 intent.quantity = n
         elif re.search(r"\b(?:нас|на|для)\s+$", s[: m.start()]) or not word.isdecimal() or "people" in ctx.pending:
@@ -495,10 +526,11 @@ def dishes(s: str, text: str, lang: Lang) -> list[DishWish]:
 
 
 def parse(text: str, ctx: NluContext) -> Parsed:
-    text = text.strip()
+    text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if "address" not in ctx.pending and not find(ADDRESS + "|" + STREET, fold(text)):
-        text = spelling.cyrillic(text, lambda word: re.fullmatch(FAMILIAR, word))
-        text = spelling.repair(text, lambda word: re.fullmatch(FAMILIAR, word), exact=bool(find(KK_WORDS, fold(text))))
+        text = spelling.cyrillic(text, familiar)
+        kazakh = bool(re.search("[әғқңөұүһі]", text.lower()) or find(KK_WORDS, fold(text)))
+        text = spelling.repair(text, familiar, exact=kazakh)
     s = fold(text)
     short = s.strip(" .!?")
     intent = Intent(lang=ctx.lang)
@@ -537,7 +569,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         intent.option = 1
     greet = find(GREETING, s)
     wants = find(lex.FOOD + "|" + lex.PREFERENCE, s)
-    address = find(ADDRESS, s) or find(STREET, s)
+    address = find(STREET, s) or find(ADDRESS, s)
     if (
         "address" in ctx.pending
         and not (commands or intent.yes_no or intent.option or find(r"добавь|закажи|хочу|покажи", s))
@@ -587,10 +619,10 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if len(several) > 1:
         intent.dish_query, intent.quantity = several[0].query, several[0].quantity
         intent.also = several[1:9]
-    if swap := swapped(s):
+    if swap := swapped(unnumbered):
         out, into = Intent(lang=intent.lang), Intent(lang=intent.lang)
         for span, part in zip(swap, (out, into), strict=True):
-            dish(numbers(s[span[0] : span[1]], part, NluContext(lang=ctx.lang)), text[span[0] : span[1]], part)
+            dish(numbers(unnumbered[span[0] : span[1]], part, NluContext(lang=ctx.lang)), text[span[0] : span[1]], part)
         if out.dish_query and into.dish_query:
             head = out.dish_query.split()[0]
             if re.match(r"(?:обычный )?из\b", into.dish_query) or into.dish_query.split()[-1] in MEATS:
