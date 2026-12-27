@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from starlette.datastructures import State
 
+from app.channels.limits import SLOW_DOWN
 from app.config import Settings
 from app.domain import TZ, Button
 from app.phones import alternate_kz_form, mask_phone, outbound_number
@@ -220,6 +221,10 @@ async def _message(state: State, item: Record) -> None:
     if not sender or not mid or not item.get("type"):
         return
     client: WhatsAppClient | None = state.whatsapp
+    if (verdict := state.sender_limit.check(sender)) != "ok":
+        if verdict == "warn" and client:
+            await client.send_text(sender, SLOW_DOWN, [])
+        return
     sid = "wa:" + sender
     now = datetime.now(TZ)
     text = _text(item)

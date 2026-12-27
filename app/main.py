@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.channels import twilio, web, whatsapp
+from app.channels.limits import SenderLimit
 from app.config import ROOT, Settings, get_settings
 from app.domain import Channel, Reply
 from app.menu import load_menu
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                 stack.callback(db.engine.dispose)
             state.store = db
             state.rate_limit = web.RateLimit()
+            state.sender_limit = SenderLimit()
             state.whatsapp = None
             if config.whatsapp_token and config.whatsapp_phone_number_id:
                 state.whatsapp = whatsapp.WhatsAppClient(
@@ -94,9 +96,16 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
 
     @application.get("/health")
-    async def health() -> dict[str, str | bool]:
+    async def health() -> dict[str, str | bool | None]:
         config: Settings = application.state.settings
-        return {"status": "ok", "llm": config.llm_enabled, "whatsapp": config.whatsapp_enabled or config.twilio_enabled}
+        return {
+            "status": "ok",
+            "llm": config.llm_enabled,
+            "whatsapp": config.whatsapp_enabled or config.twilio_enabled,
+            "twilio": config.twilio_enabled,
+            "storage": application.state.store.engine.dialect.name,
+            "commit": (config.commit or "")[:7] or None,
+        }
 
     @application.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

@@ -133,4 +133,5 @@ def test_webhook() -> None:
 
 def test_webhook_is_closed_without_keys() -> None:
     with TestClient(create_app(settings(), FakeBot(), Store("sqlite://"))) as client:
-        assert client.post(URL, content=b"Body=1").status_code == 503
+        answer = client.post(URL, content=b"Body=1")
+        assert answer.status_code == 503 and "TWILIO_ACCOUNT_SID" in answer.json()["detail"]
