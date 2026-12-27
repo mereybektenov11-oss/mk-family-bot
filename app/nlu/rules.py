@@ -773,7 +773,11 @@ BAN = (
     r"нельзя(?! ли)|жей алма\w*|жеуге болмай\w*|болмайды|жарамай\w*|котер(?:е )?(?:мей|алма)\w*|"
     r"(?:становится )?(?:плохо|дурно|тошнит)"
 )
-HEALTHY = rf"(?:нет|без|жок) (?:\w+ )?(?:{ALLERGY})|(?:{ALLERGY}) (?:на )?(?:\w+ ){{0,2}}(?:нет|жок)"
+# "No" must end the thought: "аллергия на орехи, нет ли" and "аллергия бар, ет жоқ" are not denials.
+HEALTHY = (
+    r"(?:нет|без) (?:\w+ )?ал+ер(?:г|рг)и[ий]|"
+    rf"(?:{ALLERGY}) (?:на )?(?:(?!бар |есть )\w+ ){{0,2}}(?:нет|жок)(?= *(?:$|[.,;!]|(?:а|но|только|бирак) ))"
+)
 WISH = r"(?:хо(?:чу|тим|чется)|(?<!не )дай\w*|закаж\w*|можно|посовет\w*|что|бер(?:ин|ш)\w*|керек)"
 
 
@@ -823,8 +827,10 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
         s = mask(s, denied)
         # "no allergy to fish, but to nuts yes"
         for m in re.finditer(r"(?:,|\bа|\bно|\bтолько) на (\w+)", s[denied.end() :]):
-            if name := near_ingredient(m[1]):
-                record(name, intent.allergies)
+            if m[1] not in lex.STOP:
+                record(m[1], intent.allergies)
+                if name := near_ingredient(m[1]):
+                    record(name, intent.allergies)
                 s = s.replace(m[0], " " * len(m[0]))
     if celiac := find(r"целиак\w*", s):
         record("глютен", intent.allergies)
@@ -843,11 +849,15 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
             intent.allergies = [UNNAMED]
     elif not mention and (hurt := find(REACTION, s)):
         # The nearest part of the sentence that names a food and is not an order: "are there nuts, I will choke".
-        parts = [m for m in parts if not find(WISH, m[0])]
+        parts = [m for m in parts if m.start() <= hurt.start() < m.end() or not find(WISH, m[0])]
         parts.sort(key=lambda m: 0 if m.start() <= hurt.start() < m.end() else 1)
         for part in parts:
             foods_here = [m for m in re.compile(r"\w+").finditer(s, part.start(), part.end()) if ingredient(m[0])]
             after = re.compile(r"(?<!\w)(?:от|на) (\w{4,})").search(s, part.start(), part.end())
+            if len(foods_here) > 1 and find(WISH, part[0]):  # "I want fish and nuts make me swell"
+                foods_here = [
+                    min(foods_here, key=lambda m: min(abs(m.start() - hurt.end()), abs(hurt.start() - m.end())))
+                ]
             if foods_here:
                 found += [(m[0], m) for m in foods_here]
             elif after and part.start() <= hurt.start() < part.end() and after[1] not in lex.STOP:
@@ -855,6 +865,12 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
             if found:
                 s = mask(s, hurt)
                 break
+        if not found and (named := find(r"непереносимост\w*(?: (?:на )?(\w{4,}))?", s)):
+            if named[1]:
+                found.append((named[1], named))
+            else:
+                intent.allergies = [UNNAMED]
+                s = mask(s, named)
     if open_question and not found and not mention and not denied and len(s.split()) <= 6:
         found += [(m[0], m) for m in re.finditer(r"\w+", s) if ingredient(m[0])]
     for word, m in found:
@@ -900,7 +916,9 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             s = mask(s, m)
     for m in re.finditer(rf"(?<!\w)((?:{ALLERGY}) на|без|кроме|не люблю|не ем) (\w+)", s):
         target = intent.allergies if m[1].endswith(" на") else intent.exclude
-        record((near_ingredient(m[2]) if target is intent.allergies else None) or m[2], target)
+        record(m[2], target)
+        if target is intent.allergies and not lex.dish_word(m[2]) and (guess := near_ingredient(m[2])):
+            record(guess, target)  # the guest's own word stays: the guess may be wrong
         s = mask(s, m)
         end = m.end()
         while extra := re.compile(r"(?:,\s*|\s+и\s+)(\w+)").match(s, end):
