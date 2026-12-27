@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.domain import UNNAMED, Intent, Lang, Pending, SessionState
 from app.llm.errors import LLMError
 from app.menu import Menu
-from app.nlu.lexicon import dish_word
+from app.nlu.lexicon import HYPHENATED
 
 
 class NluContext(BaseModel):
@@ -83,7 +83,7 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     for number in re.finditer(r"\d+", s):  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15", "Ак-Су 15"
         before = s[max(0, number.start() - 60) : number.start()].rstrip(" ,.№#-").rsplit(None, 1)
         parts = re.findall(r"[^\W\d_]+", before[-1]) if before and "-" in before[-1] else []
-        dish = any(map(dish_word, parts)) and all(len(part) < 3 or before_number(part) for part in parts)  # "том-ям 2"
+        dish = "-".join(parts) in HYPHENATED  # "том-ям 2"
         if parts and not dish and not all(map(before_number, parts)):
             return True
     return False

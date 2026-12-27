@@ -9,7 +9,7 @@ import pytest
 
 from app.domain import Intent, SessionState
 from app.llm.errors import LLMTransientError
-from app.nlu import NluContext, context, understand
+from app.nlu import NluContext, context, private, rules, understand
 from app.nlu.gemini import GeminiProvider
 from app.service import Bot, Meter
 from app.store import Store
@@ -59,6 +59,8 @@ def test_certain_answers_stay_with_the_rules(text: str, pending: list[str]) -> N
         "Ростов-на-Дону 15",
         "Жан-Жак-Руссо 15",
         "Ак-Су 15",
+        "Ак-Сай 15",
+        "привезите на Ак-Жайык 15",
         "Аль-Фа-Раби 15",
         "Абая №15",
         "живу в микрорайоне",
@@ -243,3 +245,9 @@ def test_daily_quota_is_told_from_the_quota_of_a_minute(period: str, wait: int) 
     with pytest.raises(LLMTransientError) as failure:
         asyncio.run(GeminiProvider("test", "model", 1, transport).extract("текст", NluContext()))
     assert failure.value.retry_after == wait
+
+
+@pytest.mark.parametrize("text", ["том-ям 2", "кока-кола 3 штуки", "хан-плов 1"])
+def test_hyphenated_dish_is_no_street(text: str) -> None:
+    ctx = NluContext()
+    assert not private(text, ctx, rules.parse(text, ctx).intent)

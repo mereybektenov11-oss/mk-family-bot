@@ -298,3 +298,15 @@ def dish_word(word: str) -> bool:
 
 
 NOT_VEGAN = ("молоко", "сыр", "яйца")
+
+
+def _hyphenated() -> frozenset[str]:
+    """ "том-ям", "кока-кола": names from the menu, everything else with a hyphen before a number may be a street."""
+    names = " ".join(
+        item["name"]
+        for item in json.loads((Path(__file__).resolve().parents[2] / "data/menu.json").read_text("utf-8"))["menu"]
+    )
+    return frozenset(re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)+", fold(names)))
+
+
+HYPHENATED = _hyphenated()
