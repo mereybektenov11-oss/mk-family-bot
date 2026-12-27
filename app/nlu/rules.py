@@ -803,6 +803,12 @@ def changes(s: str, intent: Intent) -> str:
     return s
 
 
+def unwanted(foods: list[re.Match[str]], s: str, part: re.Match[str]) -> list[re.Match[str]]:
+    """ "I want fish, nuts make me swell": only the food right after the wish is wanted. In doubt it is an allergen."""
+    wanted = [m.start(1) for m in re.compile(rf"(?<!\w){WISH} (\w+)").finditer(s, part.start(), part.end())]
+    return [m for m in foods if m.start() not in wanted] or foods
+
+
 def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, open_question: bool) -> str:
     """Any clear way to say that some food is not possible. The operator is told about each one."""
     found: list[tuple[str, re.Match[str]]] = []
@@ -812,8 +818,7 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
         if not ban:
             continue
         near = [m for m in re.compile(r"\w+").finditer(s, part.start(), part.end()) if ingredient(m[0])]
-        if len(near) > 1 and find(WISH, part[0]):  # "I want meat and cannot have fish"
-            near = [min(near, key=lambda m: min(abs(m.start() - ban.end()), abs(ban.start() - m.end())))]
+        near = unwanted(near, s, part)
         for more in parts[k + 1 :] if near else ():  # "nuts, milk, honey"
             words = [m for m in re.compile(r"\w+").finditer(s, more.start(), more.end()) if m[0] != "и"]
             if not words or not all(ingredient(m[0]) for m in words):
@@ -854,10 +859,7 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
         for part in parts:
             foods_here = [m for m in re.compile(r"\w+").finditer(s, part.start(), part.end()) if ingredient(m[0])]
             after = re.compile(r"(?<!\w)(?:от|на) (\w{4,})").search(s, part.start(), part.end())
-            if len(foods_here) > 1 and find(WISH, part[0]):  # "I want fish and nuts make me swell"
-                foods_here = [
-                    min(foods_here, key=lambda m: min(abs(m.start() - hurt.end()), abs(hurt.start() - m.end())))
-                ]
+            foods_here = unwanted(foods_here, s, part)
             if foods_here:
                 found += [(m[0], m) for m in foods_here]
             elif after and part.start() <= hurt.start() < part.end() and after[1] not in lex.STOP:
@@ -865,11 +867,12 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
             if found:
                 s = mask(s, hurt)
                 break
-        if not found and (named := find(r"непереносимост\w*(?: (?:на )?(\w{4,}))?", s)):
-            if named[1]:
-                found.append((named[1], named))
+        if not found and (named := find(r"непереносимост\w*(?: (на )?(\w{4,}))?", s)):
+            if named[2] and (named[1] or lex.dish_word(named[2])) and named[2] not in lex.STOP:
+                found.append((named[2], named))
             else:
-                intent.allergies = [UNNAMED]
+                if not intent.allergies:
+                    intent.allergies = [UNNAMED]
                 s = mask(s, named)
     if open_question and not found and not mention and not denied and len(s.split()) <= 6:
         found += [(m[0], m) for m in re.finditer(r"\w+", s) if ingredient(m[0])]
