@@ -103,6 +103,8 @@ Action = Literal[
     "thanks",
     "off_topic",  # a request that has nothing to do with food: homework, poems
     "restaurants",  # "какие у вас рестораны?"
+    "halal",  # "это халяль?", "свинина есть?"
+    "identity",  # "ты робот?"
 ]
 
 

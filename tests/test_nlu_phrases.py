@@ -248,3 +248,28 @@ def test_long_input_is_parsed_quickly(chunk: str) -> None:
 def test_suburb_inside_an_address(text: str, pending: list[Pending]) -> None:
     intent = parse(text, NluContext(pending=pending, has_cart=True)).intent
     assert intent.address and intent.zone == "suburb"
+
+
+@pytest.mark.parametrize(
+    ("text", "action"),
+    [
+        ("а это всё халяль?", "halal"),
+        ("свинина у вас есть?", "halal"),
+        ("бәрі халал ма?", "halal"),
+        ("ты робот?", "identity"),
+        ("сен ботсың ба?", "identity"),
+    ],
+)
+def test_honest_answers(text: str, action: str) -> None:
+    assert parse(text, NluContext()).intent.action == action
+
+
+def test_model_corrects_a_guessed_dish() -> None:
+    class Provider:
+        async def extract(self, text: str, ctx: NluContext) -> Intent:
+            return Intent(action="recommend", people=8)
+
+    intent = asyncio.run(understand("компания завалилась человек восемь, выручай", NluContext(), Provider()))
+    assert intent.action == "recommend" and intent.people == 8 and not intent.dish_query
+    intent = asyncio.run(understand("хочу плов", NluContext(), Provider()))
+    assert intent.dish_query == "плов" and intent.action == "add"

@@ -32,7 +32,7 @@ class IntentProvider(Protocol):
 
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
-    from app.nlu.rules import parse
+    from app.nlu.rules import parse, real_dish
 
     result = parse(text, ctx)
     base = result.intent
@@ -53,6 +53,11 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
             raise TypeError
         patch = model.model_dump(exclude_defaults=True, exclude={"lang", "yes_no", "address", "payment", "option"})
         known = base.model_dump(exclude_defaults=True)
+        if base.dish_query and not real_dish(base.dish_query) and model.action != "unknown":
+            for key in ("action", "dish_query", "quantity"):  # a guess of the rules, the model has read the phrase
+                known.pop(key, None)
+        elif base.dish_query:
+            patch.pop("also", None)  # the rules have already split the dishes
         for key in ("allergies", "exclude"):
             merged = list(dict.fromkeys(known.get(key, []) + patch.get(key, [])))[:10]
             if merged:

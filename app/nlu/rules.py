@@ -53,6 +53,11 @@ COMMANDS: dict[Action, str] = {
         r"(?:как\w*|что за|список|все) (?:\w+ ){0,3}(?:ресторан|кафе|заведени)\w*|"
         r"кандай (?:\w+ )?мейрамхана\w*"
     ),
+    "halal": r"хал[ая]л\w*|свинин\w*|свиной|доныз\w*|шошка\w*",
+    "identity": (
+        r"(?:ты|вы|это|сен|сиз) (?:\w+ )?(?:бот|робот|человек|адам|ии|нейросеть)\w*|кто (?:ты|вы)|сен кимсин|сиз кимсиз|"
+        r"(?:бот|робот|адам)(?:сын|сыз|пысын|пысыз|быз)\w* ?(?:ба|бе|ма|ме|па|пе)?"
+    ),
     "thanks": r"спасибо\w*|благодар\w*|рахмет\w*",
 }
 # A message made only of these words is a clear yes or no, however long it is.
@@ -225,6 +230,11 @@ def familiar(word: str) -> bool:
     return word in FRAGMENTS or bool(re.fullmatch(FAMILIAR, word))
 
 
+def real_dish(query: str) -> bool:
+    """False: the words before "есть?" or after "хочу" may be no dish at all, so the model should look."""
+    return any(lex.dish_word(word) for word in re.findall(r"\w+", fold(query)))
+
+
 def find(pattern: str, s: str) -> re.Match[str] | None:
     return re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", s)
 
@@ -327,6 +337,9 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
         elif 1 <= n <= 10:
             intent.option = n
         return ""
+    if m := find(r"(?<!\d )человек (\d{1,2})(?!\s*(?:\d|тыс|мын|к\b|₸|т(?:г|енге)))", s):
+        intent.people = int(m[1]) or None  # spoken order: "человек восемь"
+        s = mask(s, m)
     if m := find(r"[xх×]\s*(\d{1,3})", s):
         if 1 <= int(m[1]) <= 100:
             intent.quantity = int(m[1])
@@ -661,6 +674,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         "show_cart",
         "checkout",
         "restaurants",
+        "halal",
+        "identity",
         "info",
         "answer",
         "recommend",
@@ -668,5 +683,6 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         "thanks",
     ]
     intent.action = next((action for action in priority if action in commands), "unknown")
-    confident = intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
+    named = not intent.dish_query or real_dish(intent.dish_query)
+    confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)

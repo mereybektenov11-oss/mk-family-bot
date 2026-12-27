@@ -1,6 +1,6 @@
 """Score the bot on phrases written by someone who has not seen its code.
 
-Run: python -X utf8 -m tests.heldout [--llm] [ids...]
+Run: python -X utf8 -m tests.heldout [--llm] [file.json] [ids...]
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from app.nlu import NluContext
 from app.nlu.rules import parse
 from tests.helpers import KAZAKH, NOW, all_lines, check_reply, menu, raw
 
-DATA = Path(__file__).parent / "data" / "heldout.json"
+DATA = Path(__file__).parent / "data"
 MEAT = re.compile(
     r"куриц|курин|цыпл|чикен|говя|телят|баран|ягн|конин|казы|мяс|фарш|колбас|суджук|пеппер|бекон|индейк|утк|рыб|"
     r"лосос|с[её]мг|судак|тун[ец]|кревет|угорь|краб|кальмар|морепрод|осетр|донер|кебаб|шашлы",
@@ -112,7 +112,8 @@ async def play(understand: Any, turns: list[dict[str, Any]], now: datetime) -> l
 
 
 async def main() -> None:
-    only = {arg for arg in sys.argv[1:] if not arg.startswith("--")}
+    only = {arg for arg in sys.argv[1:] if not arg.startswith("--") and not arg.endswith(".json")}
+    name = next((arg for arg in sys.argv[1:] if arg.endswith(".json")), "heldout.json")
     understand: Any = Rules()
     if "--llm" in sys.argv:
         from app.config import Settings
@@ -131,7 +132,7 @@ async def main() -> None:
                 await asyncio.sleep(4)  # stay under the free limit of the key
             return intent
 
-    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data = json.loads((DATA / name).read_text(encoding="utf-8"))
     cases = [(c["id"], c["group"], c.get("now"), [c]) for c in data["phrases"]]
     cases += [(d["id"], "dialogue", d.get("now"), d["turns"]) for d in data["dialogues"]]
     score: dict[str, list[int]] = {}

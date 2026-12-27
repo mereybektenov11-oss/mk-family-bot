@@ -568,6 +568,12 @@ class _Turn:
             self.events.append(
                 Event(kind="request", restaurant=i.restaurant, cuisine=i.cuisine, word=_word(i.dish_query))
             )
+        if a == "halal":
+            r.data["halal"] = [rest.name for rest in self.menu.restaurants if "халал" in rest.cuisine_text.lower()]
+            return self.finish("info")
+        if a == "identity":
+            r.data["identity"] = True
+            return self.finish("info")
         if a == "restaurants":
             r.data["directory"] = True
             return self.finish("info")
