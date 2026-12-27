@@ -1,5 +1,6 @@
 """Folded vocabulary and menu-derived dish tokens."""
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -98,12 +99,14 @@ NUMBERS.update({"пара": 2, "пару": 2, "парочку": 2, "парочк
 for forms in (
     "двое трое четверо пятеро шестеро семеро восьмеро девятеро десятеро",
     "двоих троих четверых пятерых шестерых семерых восьмерых девятерых десятерых",
+    "екеуин ушеуин тортеуин бесеуин алтауын жетеуин",
     "екеу ушеу тортеу бесеу алтау жетеу",
     "екеуи ушеуи тортеуи бесеуи алтауи жетеуи",
     "екеумиз ушеумиз тортеумиз бесеумиз алтауымыз жетеумиз",
 ):
     NUMBERS.update({word: i for i, word in enumerate(forms.split(), 2)})
 
+NUMBERS.update({"биреу": 1, "биреуин": 1})
 for tens, base, units in (("он", 10, KK), ("жиырма", 20, KK), ("двадцать", 20, RU)):
     NUMBERS.update({f"{tens} {unit}": base + i for i, unit in enumerate(units[:9], 1)})
 
@@ -153,7 +156,7 @@ INGREDIENTS = {
 PREFERENCE = r"легк\w*|легче|(?:по)?сытн\w*|вкусн\w*|романтич\w*|детск\w*|офисн\w*|семья|семейн\w*"
 FOOD = (
     r"(?:хочу|хотим|хочется) есть|не усын\w*|усын\w*|чем накормить|проголода\w*|перекус\w*|покушать|на ваш вкус|порекоменд\w*|карн\w* аш\w*|"
-    r"что[ -]?(?:нибудь|то)|бирдене|тамак|еда|еду|поесть|кушать|обед\w*|ужин\w*|завтрак\w*|"
+    r"поужина\w*|тагамдар\w*|что[ -]?(?:нибудь|то)|бирдене|тамак|еда|еду|поесть|кушать|обед\w*|ужин\w*|завтрак\w*|"
     r"(?:по)?грызть|(?:по|со)?жрать|жор|пожевать|слопать|посидеть|самое дорог\w*|чем кормите|меню|"
     r"набор\w*|накорм\w*|кухн\w*|голод\w*|посоветуй\w*|предложи\w*"
 )
@@ -225,6 +228,9 @@ STOP = set(
 )
 
 
+MENU_PAIRS: set[tuple[str, str]] = set()
+
+
 def menu_words() -> set[str]:
     data = json.loads((Path(__file__).resolve().parents[2] / "data/menu.json").read_text(encoding="utf-8"))
     words = {w for row in data["menu"] for w in re.findall(r"[а-яa-z]{3,}", fold(row["name"]))}
@@ -262,6 +268,8 @@ def menu_words() -> set[str]:
             "суши",
         ]
     )
+    for row in data["menu"]:
+        MENU_PAIRS.update(itertools.pairwise(fold(row["name"]).split()))
     return {w for w in words - STOP if not re.fullmatch(f"{FOOD}|{PREFERENCE}", w)}
 
 

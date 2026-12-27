@@ -400,6 +400,17 @@ class _Text:
 
     def info(self) -> None:
         d, tr = self.d, self.tr
+        if d.get("privacy"):
+            self.block(tr("Данные других клиентов не выдаём.", "Басқа клиенттердің жеке деректерін бермейміз."))
+        if d.get("documents"):
+            self.block(
+                tr(
+                    "По поводу чека или накладной поможет оператор.",
+                    "Чек немесе жүкқұжат бойынша оператор көмектеседі.",
+                )
+            )
+        if d.get("saved_details"):
+            self.block(tr("Данные заказа записал.", "Тапсырыс мәліметтерін жазып алдым."))
         if d.get("directory"):
             self.block(*(f"*{name}*: {about}" for name, about in self.cuisines.items()))
         hours = [

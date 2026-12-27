@@ -14,6 +14,7 @@ from app.domain import (
     UNNAMED,
     Button,
     CartLine,
+    DishWish,
     Event,
     Intent,
     MenuItem,
@@ -134,6 +135,7 @@ class _Turn:
 
     def add(self, item_id: str, qty: int) -> None:
         """The same dish added twice is one line; a line holds at most 100."""
+        self.s.last_item = item_id
         for line in self.s.cart:
             if line.item_id == item_id and line.qty < 100:
                 taken = min(qty, 100 - line.qty)
@@ -161,28 +163,105 @@ class _Turn:
         ]
         return removed
 
-    def correct(self, query: str, quantity: int) -> bool:
-        """ "не три, а четыре": the new number replaces the one in the cart."""
-        in_cart = Menu((self.menu.get(line.item_id) for line in self.s.cart), self.menu.restaurants)
-        ids = {item.id for item in _search(in_cart, query)}
-        if len(ids) != 1:
-            return False
-        lines = [line for line in self.s.cart if line.item_id not in ids]
-        self.s.cart = [*lines, self.s.cart[0].model_copy(update={"item_id": ids.pop(), "qty": quantity})]
-        return True
+    def matches(self, query: str) -> list[CartLine]:
+        return [line for line in self.s.cart if self.menu.named(self.menu.get(line.item_id), query)]
+
+    def cart_request(self, i: Intent, selected: str | None = None) -> StepResult | None:
+        s = self.s
+        assert i.dish_query
+        wishes = [DishWish(query=i.replace or i.dish_query, quantity=i.quantity, additive=i.additive), *i.also]
+        new: list[DishWish] = []
+        kept: list[CartLine] = []
+        for index, wish in enumerate(wishes):
+            matches = self.matches(wish.query)
+            if selected and index == 0:
+                matches = [line for line in matches if line.item_id == selected]
+            if len(matches) > 1:
+                s.cart_edit = Intent(
+                    action=i.action,
+                    dish_query=i.dish_query if i.replace else wish.query,
+                    quantity=wish.quantity,
+                    replace=i.replace,
+                    additive=wish.additive,
+                    corrected=i.corrected,
+                    keep_only=i.keep_only,
+                    also=[
+                        *new,
+                        *([DishWish(query=self.menu.get(k.item_id).name) for k in kept] if i.keep_only else []),
+                        *wishes[index + 1 :],
+                    ],
+                )
+                options = [_choices([self.menu.get(line.item_id)], self.menu, line.qty)[0] for line in matches[:3]]
+                return self.offer(options, "dish_choice", "dish_choice")
+            if not matches:
+                if i.action == "remove" or i.replace:
+                    if s.cart != self.cart_before:
+                        return self.details()
+                    self.r.data["absent"] = True
+                    self.cart()
+                    return self.finish("cart")
+                new.append(wish)
+                continue
+            line = matches[0]
+            if i.action == "remove":
+                if wish.quantity and wish.quantity < line.qty:
+                    line.qty -= wish.quantity
+                    s.last_item = line.item_id
+                else:
+                    s.cart.remove(line)
+                if not s.cart:
+                    s.quote = None
+                    s.stage = "collecting"
+                    s.pending = []
+                    return self.finish("cart")
+                continue
+            if i.replace:
+                self.i.action = "add"
+                self.i.quantity = i.quantity or line.qty
+                noun = self.menu.get(line.item_id).name.split()[0]
+                specific = f"{noun} {i.dish_query}"
+                if not roots(noun) & roots(i.dish_query) and _search(self.menu, specific, self.x.restaurant):
+                    return self.dish(specific, line.item_id)
+                return self.dish(i.dish_query, line.item_id)
+            kept.append(line)
+            if wish.additive and not i.corrected:
+                self.add(line.item_id, wish.quantity or 1)
+            elif wish.quantity and line.qty != wish.quantity:
+                line.qty = wish.quantity
+                s.last_item = line.item_id
+        if i.keep_only:
+            s.cart = [line for line in s.cart if line in kept]
+            s.options = []
+            s.pending = []
+            s.deferred_choices = []
+            s.dish_queue = []
+        if new:
+            self.i.dish_query, self.i.quantity = new[0].query, new[0].quantity
+            self.i.also = new[1:]
+            if selected:
+                s.dish_queue = new[1:]
+                return self.dish(new[0].query)
+            return None
+        if (
+            i.consent
+            and s.pending == ["confirm"]
+            and s.quote
+            and s.cart == self.cart_before
+            and not (i.corrected or i.keep_only or i.allergies or i.exclude or i.kitchen or i.additive)
+        ):
+            return self.confirm(s.quote)
+        if s.pending == ["dish_choice"] and i.yes_no != "no":
+            self.cart()
+            return self.offer(s.options, "dish_choice", "dish_choice")
+        return self.details()
 
     def merge(self) -> None:
         x, i = self.x, self.i
         for key in Slots.model_fields:
             value = getattr(i, key)
-            if key in ("exclude", "allergies"):
-                words = [word[:MAX_WORD] for word in value]
-                too_many = "Аллергенов названо больше, чем помещается в заказ: уточнить у гостя"
-                overflow = key == "allergies" and len({*x.allergies, *words}) > MAX_WORDS
-                if overflow and too_many not in self.s.operator_notes:
-                    self.s.operator_notes.append(too_many)
-                setattr(x, key, list(dict.fromkeys(getattr(x, key) + words))[:MAX_WORDS])
-            elif key == "time" and value and value.at and not value.day and x.time and x.time.day:
+            if key in ("exclude", "allergies", "vegetarian", "spicy"):
+                continue
+            if key == "time" and value and value.at and not value.day and x.time and x.time.day:
                 x.time = value.model_copy(update={"day": x.time.day})  # "tomorrow", then "better at 13:00"
             elif key == "time" and value and value.day and not (value.at or value.asap) and x.time and x.time.at:
                 x.time = x.time.model_copy(update={"day": value.day})  # "at 18:00", then "no, tomorrow"
@@ -197,6 +276,24 @@ class _Turn:
                 x.cuisine = None
             else:
                 x.restaurant = None
+        if i.payment:
+            self.note("payment_simulated")
+
+    def remember_diet(self) -> None:
+        """A quick answer (halal, hours, refusal) must not lose an allergy named in the same message."""
+        i, x, s = self.i, self.x, self.s
+        old = x.model_copy(deep=True)
+        if i.spicy != "unknown":
+            x.spicy = i.spicy
+        if i.vegetarian is not None:
+            x.vegetarian = i.vegetarian
+        for key, value in (("exclude", i.exclude), ("allergies", i.allergies)):
+            words = [word[:MAX_WORD] for word in value]
+            too_many = "Аллергенов названо больше, чем помещается в заказ: уточнить у гостя"
+            overflow = key == "allergies" and len({*x.allergies, *words}) > MAX_WORDS
+            if overflow and too_many not in self.s.operator_notes:
+                self.s.operator_notes.append(too_many)
+            setattr(x, key, list(dict.fromkeys(getattr(x, key) + words))[:MAX_WORDS])
         if len(x.allergies) > 1 and UNNAMED in x.allergies:
             x.allergies.remove(UNNAMED)
             self.s.operator_notes = [note for note in self.s.operator_notes if UNNAMED not in note]
@@ -205,18 +302,7 @@ class _Turn:
             if msg not in self.s.operator_notes and len(self.s.operator_notes) < MAX_NOTES:
                 self.s.operator_notes.append(msg)
             self.note("allergy_operator", word=word)
-        if i.payment:
-            self.note("payment_simulated")
-
-    def remember_diet(self) -> None:
-        """A quick answer (halal, hours, refusal) must not lose an allergy named in the same message."""
-        i, x, s = self.i, self.x, self.s
-        old = x.model_copy(deep=True)
-        only_diet = Intent(allergies=i.allergies, exclude=i.exclude, vegetarian=i.vegetarian, spicy=i.spicy)
-        self.i = only_diet
-        self.merge()
-        self.i = i
-        if old != x and s.quote:
+        if old != x and s.quote and s.stage == "quote":
             s.quote = None
             s.pending = []
             s.stage = "details"
@@ -340,6 +426,10 @@ class _Turn:
         if s.cart and self.x.restaurant != o.restaurant and not replace:
             self.note("one_restaurant")
             return self.offer([o], "dish_choice", "switch_restaurant")
+        if o.replacing:
+            old = roots(self.menu.get(o.replacing).name)
+            s.operator_notes = [n for n in s.operator_notes if ": без " not in n or not old & roots(n)]
+            s.cart = [line for line in s.cart if line.item_id != o.replacing]
         if replace:
             s.cart = []
         self.x.restaurant = o.restaurant
@@ -394,7 +484,7 @@ class _Turn:
         self.s.stage = "details" if self.s.cart else "collecting"
         return self.finish("not_found")
 
-    def dish(self, q: str) -> StepResult:
+    def dish(self, q: str, replacing: str | None = None) -> StepResult:
         i, x = self.i, self.x
         wanted = None if i.unknown_restaurant else i.restaurant or x.restaurant
         if self.s.deferred_choices and not i.restaurant:
@@ -404,6 +494,10 @@ class _Turn:
                 if _search(self.menu, q, local):
                     wanted = local
         found = _search(self.menu, q, wanted)
+        if replacing and not found:
+            self.missing(q, wanted)
+            self.cart()
+            return self.finish("not_found")
         if not found and wanted and self.s.cart and not i.restaurant:
             found = _search(self.menu, q)
         missing = not found
@@ -419,6 +513,8 @@ class _Turn:
             self.r.options = _choices(found[:2], self.menu, 1)
             return self.finish("info")
         opts = _choices(allowed[:2] if missing else allowed, self.menu, i.quantity or 1)
+        for option in opts:
+            option.replacing = replacing
         self.r.data["choosing"] = _shown(q)
         self.r.data["found"] = len(allowed)
         if self.s.cart and opts and all(o.restaurant != x.restaurant for o in opts):
@@ -610,8 +706,8 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
-        quick = a in ("off_topic", "manipulation", "operator", "halal", "identity", "restaurants", "info")
-        if quick and s.stage not in ("handed_off", "cancelled") and (i.allergies or i.exclude or i.vegetarian):
+        old = x.model_copy(deep=True)
+        if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if a == "off_topic":
             r.data["off_topic"] = True
@@ -623,7 +719,14 @@ class _Turn:
             r.data["popular"] = True  # an honest answer next to the options the guest asked for
         elif i.inquiry:
             r.data[i.inquiry] = True
-            if i.inquiry == "popular":
+            if i.inquiry == "privacy":
+                return self.finish("refusal")
+            if i.inquiry == "branches":
+                place = i.restaurant or x.restaurant
+                r.data["hours"] = [
+                    rest.model_dump() for rest in self.menu.restaurants if not place or rest.name == place
+                ]
+            if i.inquiry == "popular" and not s.pending:
                 r.questions = ["people", "spicy"] if not x.people else ["cuisine", "budget"]
                 if not s.pending and not s.cart and s.stage == "collecting":
                     s.pending = list(r.questions)
@@ -638,7 +741,8 @@ class _Turn:
             s.pending = []
             s.options = []
             s.quote = None
-            s.slots = Slots()
+            s.slots = Slots(allergies=x.allergies, exclude=x.exclude, vegetarian=x.vegetarian, spicy=x.spicy)
+            s.cart_edit = None
             s.stage = "cancelled"
             return self.finish("cancelled")
         if a in ("greet", "thanks"):
@@ -677,7 +781,6 @@ class _Turn:
             r.order_number = s.last_order_number
             return self.finish("already_confirmed" if s.stage == "handed_off" else "cancelled")
 
-        old = x.model_copy()
         if i.time and i.time.date:
             day = _day(i.time.date, self.now)
             if day:
@@ -702,6 +805,27 @@ class _Turn:
             s.stage = "details"
             if a not in ("remove", "add", "info") and not i.unknown_restaurant:
                 return self.details()
+        if s.cart_edit and s.pending == ["dish_choice"]:
+            selected = [
+                o
+                for n, o in enumerate(s.options, 1)
+                if n == i.option or (i.dish_query and self.menu.named(self.menu.get(o.lines[0].item_id), i.dish_query))
+            ]
+            if len(selected) == 1:
+                edit = s.cart_edit
+                s.cart_edit = None
+                s.pending = []
+                s.options = []
+                return self.cart_request(edit, selected[0].lines[0].item_id) or self.details()
+            if i.yes_no == "no":
+                s.cart_edit = None
+            else:
+                return self.offer(s.options, "dish_choice", "dish_choice")
+        if i.corrected and i.quantity and not i.dish_query and s.cart:
+            for target in s.cart:
+                if len(s.cart) == 1 or target.item_id == s.last_item:
+                    target.qty = i.quantity
+                    return self.details()
         if s.pending == ["upsell"]:
             accept = bool(
                 i.yes_no == "yes"
@@ -709,13 +833,16 @@ class _Turn:
                 or (
                     a == "add"
                     and i.dish_query
+                    and not i.also
+                    and not i.replace
+                    and not self.matches(i.dish_query)
                     and any(item.id in s.upsell_items for item in _search(self.menu, i.dish_query, x.restaurant))
                 )
             )
             if accept and all(planner.allowed(self.menu, self.menu.get(k), x) for k in s.upsell_items):
                 self.events.append(Event(kind="upsell_accepted", item_ids=s.upsell_items))
                 for k in s.upsell_items:
-                    self.add(k, 1)
+                    self.add(k, i.quantity or 1)
                 s.pending = []
                 return self.details()
             s.upsell_declined = True
@@ -728,6 +855,23 @@ class _Turn:
             if not i.dish_query:
                 r.data["directory"] = True
                 return self.finish("info")
+        if i.dish_query and a == "add":
+            for word in i.kitchen:
+                wish_text = f"{_shown(i.dish_query)}: без {word}"
+                self.note("kitchen_note", word=word)
+                if wish_text not in s.operator_notes and len(s.operator_notes) < MAX_NOTES:
+                    s.operator_notes.append(wish_text)
+        if (
+            s.cart
+            and i.dish_query
+            and a in ("add", "remove")
+            and not i.unknown_restaurant
+            and (result := self.cart_request(i))
+        ):
+            return result
+        if a == "info" and i.dish_query and (priced := self.matches(i.dish_query)):
+            r.lines = [self.menu.line(item.item_id, 1) for item in priced]
+            return self.finish("info")
         if i.dish_query and (a in ("add", "info") or i.unknown_restaurant):
             if s.pending == ["dish_choice"] and a == "add" and not i.also and not i.replace and i.yes_no != "no":
                 words = roots(" ".join(i.choice_words) or i.dish_query)
@@ -742,7 +886,9 @@ class _Turn:
                     return self.offer(s.options, "dish_choice", "dish_choice")
                 if named:
                     picked = named[0].lines[0]
-                    return self.put(_choices([self.menu.get(picked.item_id)], self.menu, i.quantity or picked.qty)[0])
+                    chosen_option = _choices([self.menu.get(picked.item_id)], self.menu, i.quantity or picked.qty)[0]
+                    chosen_option.replacing = named[0].replacing
+                    return self.put(chosen_option)
             if s.pending == ["dish_choice"] and not i.replace and i.yes_no != "no":
                 if len(s.deferred_choices) >= 8:
                     return self.offer(s.options, "dish_choice", "dish_choice")
@@ -755,17 +901,6 @@ class _Turn:
                 asked = s.options[0].lines[0].qty if s.pending == ["dish_choice"] and s.options else None
                 removed = self.take_out(i.replace)
                 i.quantity = i.quantity or removed or asked
-            for word in i.kitchen:
-                wish_text = f"{_shown(i.dish_query)}: без {word}"
-                self.note("kitchen_note", word=word)
-                if wish_text not in s.operator_notes and len(s.operator_notes) < MAX_NOTES:
-                    s.operator_notes.append(wish_text)
-            if i.corrected and i.quantity and self.correct(i.dish_query, i.quantity):
-                if not i.also:
-                    s.options = []
-                    return self.details()
-                i.dish_query, i.quantity = i.also[0].query, i.also[0].quantity
-                i.also = i.also[1:]
             s.dish_queue = [*(wish.model_copy() for wish in i.also), *s.dish_queue][:8]
             return self.dish(i.dish_query)
         if a == "remove":
@@ -801,6 +936,7 @@ class _Turn:
             and i.yes_no is None
             and a in ("recommend", "answer", "checkout", "another", "cheaper")
         ):
+            r.data["saved_details"] = bool(i.address or i.payment or i.time)
             if i.time or i.fulfilment:
                 names = {o.restaurant for o in s.options}
                 if len(names) == 1 or x.fulfilment != "pickup":
@@ -813,6 +949,9 @@ class _Turn:
             and s.quote
             and i.yes_no == "yes"
             and not changed
+            and not i.allergies
+            and not i.exclude
+            and not i.kitchen
             and a in ("answer", "checkout")
         ):
             return self.confirm(s.quote)
