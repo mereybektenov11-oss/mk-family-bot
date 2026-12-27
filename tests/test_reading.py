@@ -196,7 +196,7 @@ def test_an_open_question_about_a_dish_cancels_the_old_quote() -> None:
 
 
 def test_model_cannot_spoil_a_clear_consent() -> None:
-    said = read("верно, забираю сам, подтверждаю", ["confirm"], action="checkout", yes_no="yes", change=["address"])
+    said = read("всё так, подтверждаю самовывоз", ["confirm"], action="checkout", yes_no="yes", change=["address"])
     assert not said.change and said.yes_no == "yes"
 
 
