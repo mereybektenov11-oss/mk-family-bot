@@ -25,6 +25,7 @@ def read(text: str) -> Intent:
         ("хочу рыбу и от орехов опухаю", ["орехи"]),
         ("у сына непереносимость", [UNNAMED]),
         ("непереносимость киви", ["киви"]),
+        ("я от такого опухаю", [UNNAMED]),
         ("у меня непереносимость сильная", [UNNAMED]),
         ("целиакия и ещё непереносимость", ["глютен"]),
         ("хочу плов а от орехов и рыбы опухаю", ["орехи", "рыба"]),
@@ -154,3 +155,9 @@ def test_dishes_of_two_restaurants_are_both_found() -> None:
     chat = Chat()
     reply = chat.say("хочу филадельфию из Friday и донер из курицы из Taksim")
     assert "нет" not in reply.text.lower().split() and reply.options
+
+
+def test_the_same_address_is_not_a_new_one() -> None:
+    chat = quoted()
+    chat.say("адрес тот же")
+    assert chat.state.slots.address == "ул. Примерная 5"

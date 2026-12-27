@@ -862,11 +862,13 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
             foods_here = unwanted(foods_here, s, part)
             if foods_here:
                 found += [(m[0], m) for m in foods_here]
-            elif after and part.start() <= hurt.start() < part.end() and after[1] not in lex.STOP:
+            elif after and part.start() <= hurt.start() < part.end() and lex.dish_word(after[1]):
                 found.append((after[1], after))
             if found:
                 s = mask(s, hurt)
                 break
+        if not found and find(r"(?:о|рас)пух\w*|отек|отека\w*|задых\w*|задохн\w*|чешусь|чешется|диатез\w*", s):
+            intent.allergies = intent.allergies or [UNNAMED]  # no food is named: ask instead of guessing
         if not found and (named := find(r"непереносимост\w*(?: (на )?(\w{4,}))?", s)):
             if named[2] and (named[1] or lex.dish_word(named[2])) and named[2] not in lex.STOP:
                 found.append((named[2], named))
@@ -1216,6 +1218,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     intent = Intent(lang=ctx.lang)
     if ctx.has_cart:
         s = changes(s, intent)
+        if m := find(r"адрес\w* (?:тот же|тот самый|прежн\w*|верн\w*|правильн\w*|не меня\w*)", s):
+            s = mask(s, m)  # the stored address stays
     count = len(re.findall(r"\b\w{3,}\b", s))
     # "что есть в Сарқыт" is Russian: the restaurant's own spelling does not count.
     plain = text.lower()
