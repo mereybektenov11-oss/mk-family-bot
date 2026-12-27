@@ -912,8 +912,8 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
             elif unknown := re.compile(rf"(?<!\w)(?:от|после) (?!{PRONOUN})(\w{{4,}})").search(
                 s, part.start(), part.end()
             ):
-                if part.start() <= hurt.start() < part.end() and unknown[1] not in lex.STOP:
-                    found.append((unknown[1], unknown))  # a food we do not know still reaches the operator
+                here = part.start() <= hurt.start() < part.end()  # a food we do not know still reaches the operator
+                found += [(unknown[1], unknown)] if here and unknown[1] not in lex.STOP else []
             if found:
                 s = mask(s, hurt)
                 break

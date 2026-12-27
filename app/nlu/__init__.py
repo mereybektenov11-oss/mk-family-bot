@@ -82,7 +82,8 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     for number in re.finditer(r"\d+", s):  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15", "Ак-Су 15"
         before = s[max(0, number.start() - 60) : number.start()].rstrip(" ,.№#-").rsplit(None, 1)
         parts = re.findall(r"[^\W\d_]+", before[-1]) if before and "-" in before[-1] else []
-        if parts and not all(map(before_number, parts)) and not before_number("".join(parts)):
+        dish = any(map(dish_word, parts)) and all(len(part) < 3 or before_number(part) for part in parts)  # "том-ям 2"
+        if parts and not dish and not all(map(before_number, parts)):
             return True
     return False
 
