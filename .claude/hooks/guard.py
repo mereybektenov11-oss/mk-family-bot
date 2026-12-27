@@ -43,10 +43,6 @@ BASH_RULES: list[tuple[re.Pattern[str], str]] = [
         "--no-verify запрещён: почини проверку, а не обходи её",
     ),
     (
-        re.compile(r"\bgit\b[^|;&]*\bcommit\b[^|;&]*\s-[a-zA-Z]*n[a-zA-Z]*(\s|$)"),
-        "git commit -n обходит проверки: почини проверку, а не обходи её",
-    ),
-    (
         re.compile(r"core\.hooksPath(?!\s+\.githooks/?\s*($|[;&|]))", re.IGNORECASE),
         "подмена git-хуков запрещена",
     ),
@@ -75,6 +71,10 @@ BASH_RULES: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+COMMIT_MESSAGE = re.compile(r"""(-[a-zA-Z]*m|--message)[ =]?("(?:\\.|[^"\\$`])*"|'[^']*')""")
+COMMIT_SKIPS_HOOKS = re.compile(r"\bgit\b[^|;&]*\bcommit\b[^|;&]*\s-[a-zA-Z]*n[a-zA-Z]*(?=[\s;&|)<>\"'`]|$)")
+
+
 def block(reason: str) -> None:
     print(
         f"[hackathon-guard] Заблокировано: {reason}. Если это действительно нужно, пусть человек выполнит команду сам.",
@@ -93,11 +93,12 @@ def main() -> None:
 
     if tool in ("Bash", "PowerShell"):
         command = str(data.get("command", ""))
-        # Commit messages may mention flags; only quoted text with spaces is dropped, so "-n" is still seen.
-        unquoted = re.sub(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'", '""', command)
         for pattern, reason in BASH_RULES:
-            if pattern.search(unquoted):
+            if pattern.search(command):
                 block(reason)
+        # The message may mention "-n"; everything else is checked exactly as typed.
+        if COMMIT_SKIPS_HOOKS.search(COMMIT_MESSAGE.sub(r"\1 _", command)):
+            block("git commit -n обходит проверки: почини проверку, а не обходи её")
         if SECRET.search(command) and not re.search(r">>?\s*\S*\.env(?!\.example)(\.[\w.-]+)?\b", command):
             block("в команде есть ключ или токен: не передавай секреты в командах, храни их в .env")
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
