@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from typing import Any
 
+import sqlalchemy as sa
 from pydantic import BaseModel
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.pool import StaticPool
 
-from app.domain import Channel, Event, Lang, OrderStatus, Quote, Reply, SessionState
+from app.domain import TZ, Channel, Event, Lang, OrderStatus, Quote, Reply, SessionState
 
 
 class OrderRow(BaseModel):
@@ -41,17 +49,127 @@ class DeliveryStatus(BaseModel):
     at: datetime
 
 
+metadata = sa.MetaData()
+
+
+def session_columns() -> list[sa.Column[Any]]:
+    return [sa.Column("session_id", sa.Text, nullable=False), sa.Column("channel", sa.Text, nullable=False)]
+
+
+sessions = sa.Table(
+    "sessions",
+    metadata,
+    sa.Column("session_id", sa.Text, primary_key=True),
+    sa.Column("channel", sa.Text),
+    sa.Column("state", sa.Text),
+    sa.Column("updated_at", sa.DateTime),
+)
+messages = sa.Table(
+    "messages",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("message_id", sa.Text, unique=True),
+    *session_columns(),
+    sa.Column("direction", sa.Text),
+    sa.Column("kind", sa.Text),
+    sa.Column("text", sa.Text),
+    sa.Column("created_at", sa.DateTime),
+)
+orders = sa.Table(
+    "orders",
+    metadata,
+    sa.Column("number", sa.Integer, primary_key=True, autoincrement=True),
+    *session_columns(),
+    sa.Column("lang", sa.Text),
+    sa.Column("status", sa.Text),
+    sa.Column("quote_id", sa.Text, unique=True),
+    sa.Column("quote", sa.Text),
+    sa.Column("is_test", sa.Boolean),
+    sa.Column("created_at", sa.DateTime),
+    sa.Column("updated_at", sa.DateTime),
+    sqlite_autoincrement=True,
+)
+events_table = sa.Table(
+    "events",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    *session_columns(),
+    sa.Column("is_test", sa.Boolean),
+    sa.Column("kind", sa.Text),
+    sa.Column("payload", sa.Text),
+    sa.Column("at", sa.DateTime),
+)
+statuses = sa.Table(
+    "delivery_statuses",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("message_id", sa.Text),
+    sa.Column("status", sa.Text),
+    sa.Column("recipient_masked", sa.Text),
+    sa.Column("error_code", sa.Integer),
+    sa.Column("error_text", sa.Text),
+    sa.Column("at", sa.DateTime),
+)
+
+OFFSET = 1000
+
+
+def _utc(value: datetime) -> datetime:
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+def _local(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC).astimezone(TZ)
+
+
 class Store:
     def __init__(self, database_url: str) -> None:
         """Creates tables if missing. "sqlite://" is an in-memory database (tests)."""
-        raise NotImplementedError
+        try:
+            url = sa.make_url(database_url)
+            if url.drivername in ("postgres", "postgresql"):
+                url = url.set(drivername="postgresql+psycopg")
+            options: dict[str, Any] = {"hide_parameters": True}
+            is_sqlite = url.get_backend_name() == "sqlite"
+            memory = is_sqlite and url.database in (None, "", ":memory:")
+            self._lock = Lock() if memory else nullcontext()
+            if is_sqlite:
+                options["connect_args"] = {"check_same_thread": False, "timeout": 15}
+                if memory:
+                    options["poolclass"] = StaticPool
+                elif url.database:
+                    Path(url.database).parent.mkdir(parents=True, exist_ok=True)
+            self.engine = sa.create_engine(url, **options)
+            if is_sqlite and not memory:
+                with self.engine.connect() as conn:
+                    conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+            metadata.create_all(self.engine)
+        except Exception:
+            raise RuntimeError("Database initialization failed") from None
 
     def claim_message(self, message_id: str, session_id: str, channel: Channel, text: str, now: datetime) -> bool:
         """Save an inbound message. False when this message_id was already claimed (webhook retry)."""
-        raise NotImplementedError
+        try:
+            with self._lock, self.engine.begin() as conn:
+                conn.execute(
+                    messages.insert().values(
+                        message_id=message_id,
+                        session_id=session_id,
+                        channel=channel,
+                        direction="in",
+                        kind="text",
+                        text=text,
+                        created_at=_utc(now),
+                    )
+                )
+        except IntegrityError:
+            return False
+        return True
 
     def load_state(self, session_id: str) -> SessionState | None:
-        raise NotImplementedError
+        with self._lock, self.engine.connect() as conn:
+            data = conn.scalar(sa.select(sessions.c.state).where(sessions.c.session_id == session_id))
+            return SessionState.model_validate_json(data) if data else None
 
     def save_turn(
         self,
@@ -69,19 +187,95 @@ class Store:
         Returns the order number; a repeated quote id returns the existing number, no second order.
         The number is also written into the stored state (last_order_number).
         """
-        raise NotImplementedError
+        sid = state.session_id
+        is_test = ":test:" in sid
+        at = _utc(now)
+        number = None
+        with self._lock, self.engine.begin() as conn:
+            make_insert = sqlite.insert if conn.dialect.name == "sqlite" else postgresql.insert
+            repeated = False
+            if order:
+                insert = make_insert(orders).values(
+                    session_id=sid,
+                    channel=channel,
+                    lang=state.lang,
+                    status="new",
+                    quote_id=order.id,
+                    quote=order.model_dump_json(),
+                    is_test=is_test,
+                    created_at=at,
+                    updated_at=at,
+                )
+                result = conn.execute(insert.on_conflict_do_nothing(index_elements=["quote_id"]))
+                repeated = result.rowcount == 0
+                key = conn.execute(sa.select(orders.c.number).where(orders.c.quote_id == order.id)).scalar_one()
+                number = int(key) + OFFSET
+                state = state.model_copy(update={"last_order_number": number})
+            values = {"channel": channel, "state": state.model_dump_json(), "updated_at": at}
+            upsert = make_insert(sessions).values(session_id=sid, **values)
+            conn.execute(upsert.on_conflict_do_update(index_elements=["session_id"], set_=values))
+            conn.execute(
+                messages.insert().values(
+                    session_id=sid, channel=channel, direction="out", kind=reply.kind, text=reply.text, created_at=at
+                )
+            )
+            for event in events:
+                if repeated and event.kind == "order_confirmed":
+                    continue
+                conn.execute(
+                    events_table.insert().values(
+                        session_id=sid,
+                        channel=channel,
+                        is_test=is_test,
+                        kind=event.kind,
+                        payload=event.model_dump_json(),
+                        at=at,
+                    )
+                )
+        return number
 
     def orders(self, limit: int = 100) -> list[OrderRow]:
-        raise NotImplementedError
+        with self._lock, self.engine.connect() as conn:
+            rows = conn.execute(orders.select().order_by(orders.c.number.desc()).limit(limit))
+            return [
+                OrderRow.model_validate(
+                    dict(row._mapping)
+                    | {
+                        "number": row.number + OFFSET,
+                        "quote": Quote.model_validate_json(row.quote),
+                        "created_at": _local(row.created_at),
+                        "updated_at": _local(row.updated_at),
+                    }
+                )
+                for row in rows
+            ]
 
     def events(self, since: datetime | None = None, limit: int = 10_000) -> list[EventRow]:
-        raise NotImplementedError
+        query = events_table.select().order_by(events_table.c.at.desc(), events_table.c.id.desc()).limit(limit)
+        if since:
+            query = query.where(events_table.c.at >= _utc(since))
+        with self._lock, self.engine.connect() as conn:
+            return [
+                EventRow(
+                    session_id=row.session_id,
+                    channel=row.channel,
+                    is_test=row.is_test,
+                    event=Event.model_validate_json(row.payload),
+                    at=_local(row.at),
+                )
+                for row in conn.execute(query)
+            ]
 
     def set_order_status(self, number: int, status: OrderStatus) -> bool:
-        raise NotImplementedError
+        with self._lock, self.engine.begin() as conn:
+            update = orders.update().where(orders.c.number == number - OFFSET)
+            return conn.execute(update.values(status=status, updated_at=_utc(datetime.now(TZ)))).rowcount == 1
 
     def save_delivery_status(self, status: DeliveryStatus) -> None:
-        raise NotImplementedError
+        with self._lock, self.engine.begin() as conn:
+            conn.execute(statuses.insert().values(status.model_dump() | {"at": _utc(status.at)}))
 
     def delivery_statuses(self, limit: int = 100) -> list[DeliveryStatus]:
-        raise NotImplementedError
+        with self._lock, self.engine.connect() as conn:
+            rows = conn.execute(statuses.select().order_by(statuses.c.id.desc()).limit(limit))
+            return [DeliveryStatus.model_validate(dict(row._mapping) | {"at": _local(row.at)}) for row in rows]

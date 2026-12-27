@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>MK Family · Чат</title>
+<link rel="stylesheet" href="/static/theme.css">
+<style>
+main{max-width:720px;height:100dvh;margin:auto;padding:8px;display:grid;gap:16px;grid-template-rows:auto minmax(0,1fr) auto}
+h1,h2,p{margin:0}
+h1{font-size:26px;line-height:1.2}
+h2{font-size:18px;font-weight:600}
+header{display:grid;gap:8px}
+header .row{gap:8px}
+header button{margin-left:auto;padding:8px;font-size:14px}
+.note,textarea::placeholder{color:var(--muted)}
+.note{font-size:14px}
+.chip{color:var(--sun-1);border-radius:var(--r-sm);padding:4px 8px}
+#log{overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere}
+#log>*{flex:none}
+#examples{margin-block:auto;display:grid;gap:12px;justify-items:start}
+#log button{text-align:left;padding:8px 12px;overflow-wrap:anywhere}
+.message{align-self:flex-start;max-width:94%;white-space:pre-wrap;padding:12px 16px;animation:land var(--slow) var(--ease)}
+.guest{align-self:flex-end;background:var(--sun);color:var(--on-sun);border-radius:var(--r-md)}
+.message svg{width:24px;height:24px;vertical-align:middle;margin-right:8px;stroke:var(--done);fill:none;stroke-width:2;
+stroke-dasharray:32;animation:draw var(--base) var(--ease)}
+@keyframes draw{from{stroke-dashoffset:32}}
+form.glass{position:sticky;bottom:0;display:flex;gap:8px;align-items:end;padding:12px}
+textarea{background:var(--glass-inner);border:1px solid var(--edge);border-radius:var(--r-sm);font:inherit;
+color:inherit;flex:1;min-height:44px;max-height:20dvh;padding:8px 12px;resize:none;field-sizing:content}
+form button{padding:8px 12px}
+button:disabled{cursor:wait;filter:saturate(0)}
+@media(min-width:768px){main{padding:24px 0}form.glass{padding:20px;gap:16px}}
+@media(max-height:560px){main{gap:8px}header.glass{max-height:32dvh;overflow:auto;padding:8px 12px}}
+@media(prefers-reduced-motion:reduce){button:active{transform:none}}
+</style>
+</head>
+<body>
+<div class="field" aria-hidden="true"><i></i><i></i><i></i></div>
+<main>
+<header class="glass">
+  <div class="row">
+    <h1>MK Family</h1><span hidden class="chip" id="test">тест</span>
+    <button class="ghost" id="reset">Новый диалог</button>
+  </div>
+  <p><span id="count"></span>Пишите на русском или <span lang="kk">қазақша</span></p>
+  <p class="note">Это прототип: оплата имитируется, заказ на кухню не уходит. Адрес пишите вымышленный.</p>
+</header>
+<section class="glass" id="log" role="log" aria-label="Переписка" aria-live="polite" tabindex="0">
+  <div id="examples">
+    <h2>Что хотите заказать?</h2>
+    <button class="ghost">Нас двое, азиатское, до 7 000 ₸</button>
+    <button class="ghost">Нас 6, хотим казахскую кухню</button>
+    <button class="ghost" lang="kk">Маған екі адамға бірдеңе</button>
+    <button class="ghost">Донер из курицы</button>
+  </div>
+</section>
+<form class="glass">
+  <textarea rows="1" aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" required></textarea>
+  <button class="sun" type="submit">Отправить</button>
+</form>
+</main>
+<template id="tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12l6 6L21 5"/></svg></template>
+<script>
+const $ = selector => document.querySelector(selector);
+const log = $('#log'), form = $('form'), input = $('textarea'), reset = $('#reset');
+const examples = $('#examples');
+const test = new URLSearchParams(location.search).get('test') === '1';
+$('#test').hidden = !test;
+const key = test ? 'mk-test-session' : 'mk-session';
+function session(fresh = false) {
+  const id = crypto.randomUUID();
+  try {
+    const saved = sessionStorage.getItem(key);
+    if (!fresh && saved) return saved;
+    sessionStorage.setItem(key, id);
+  } catch {}
+  return id;
+}
+let sid = session();
+fetch('/api/meta').then(response => response.ok ? response.json() : null).then(data => {
+  const n = data?.restaurants;
+  if (!Number.isInteger(n)) return;
+  const word = {one:'ресторан', few:'ресторана', many:'ресторанов'}[new Intl.PluralRules('ru').select(n)];
+  $('#count').textContent = n + ' ' + word + ' Актобе. ';
+}).catch(() => {});
+
+function append(text, className) {
+  const row = document.createElement('div');
+  row.className = className;
+  row.textContent = text;
+  log.append(row);
+  return row;
+}
+function choice(row, title, action) {
+  const button = document.createElement('button');
+  button.textContent = title;
+  button.className = 'ghost';
+  button.onclick = action;
+  row.append(button);
+}
+function start(text, label = text) {
+  if (!text || reset.disabled) return;
+  examples.remove();
+  log.querySelectorAll('.row').forEach(row => row.remove());
+  append(label, 'message guest');
+  send({session_id:sid, message_id:crypto.randomUUID(), text, test});
+}
+async function send(payload) {
+  reset.disabled = form.querySelector('button').disabled = true;
+  const typing = append('Печатает…', 'note');
+  log.scrollTop = log.scrollHeight;
+  let error = 'Не удалось получить ответ.';
+  try {
+    const response = await fetch('/api/chat', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+    });
+    if (response.status === 429) error = 'Слишком много сообщений. Попробуйте через минуту.';
+    if (!response.ok) throw new Error();
+    const {reply} = await response.json();
+    if (!reply) return;
+    const bubble = append(reply.text, 'message inner');
+    bubble.lang = reply.lang;
+    if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));
+    if (reply.buttons?.length) {
+      const row = append('', 'row');
+      for (const {id, title} of reply.buttons) choice(row, title, () => start(id, title));
+    }
+  } catch {
+    const row = append(error, 'row');
+    choice(row, 'Повторить', () => { row.remove(); send(payload); });
+  } finally {
+    typing.remove();
+    reset.disabled = form.querySelector('button').disabled = false;
+    log.scrollTop = log.scrollHeight;
+  }
+}
+for (const button of examples.querySelectorAll('button')) button.onclick = () => start(button.textContent);
+reset.onclick = () => {
+  sid = session(true);
+  input.value = '';
+  log.replaceChildren(examples);
+  input.focus();
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text || reset.disabled) return;
+  input.value = '';
+  start(text);
+  input.focus();
+};
+input.onkeydown = event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+};
+if (window.visualViewport) {
+  const fit = () => {
+    $('main').style.height = Math.min(innerHeight, visualViewport.height) + 'px';
+    log.scrollTop = log.scrollHeight;
+  };
+  visualViewport.addEventListener('resize', fit);
+}
+</script>
+</body>
+</html>

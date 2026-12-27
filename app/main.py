@@ -1,0 +1,84 @@
+"""Application wiring."""
+
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import datetime
+from importlib import import_module
+from typing import Protocol
+
+from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
+
+from app.channels import web, whatsapp
+from app.config import ROOT, Settings, get_settings
+from app.domain import Channel, Reply
+from app.menu import load_menu
+from app.service import Bot
+from app.store import Store
+
+
+class ChatBot(Protocol):
+    async def handle_message(
+        self, channel: Channel, session_id: str, text: str, now: datetime, message_id: str | None = None
+    ) -> Reply | None: ...
+
+
+def create_app(settings: Settings | None = None, bot: ChatBot | None = None, store: Store | None = None) -> FastAPI:
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:
+            state = application.state
+            config = settings or get_settings()
+            state.settings = config
+            db = store if store is not None else Store(config.database_url)
+            if store is None:
+                stack.callback(db.engine.dispose)
+            state.store = db
+            state.rate_limit = web.RateLimit()
+            state.whatsapp = None
+            if config.whatsapp_token and config.whatsapp_phone_number_id:
+                state.whatsapp = whatsapp.WhatsAppClient(
+                    config.whatsapp_token.get_secret_value(),
+                    config.whatsapp_phone_number_id,
+                    config.whatsapp_api_version,
+                )
+            if bot is None:
+                provider = None
+                if config.llm_enabled and config.llm_api_key:
+                    provider = import_module("app.nlu.gemini").GeminiProvider(
+                        api_key=config.llm_api_key.get_secret_value(),
+                        model=config.llm_model,
+                        timeout_s=config.llm_timeout_s,
+                    )
+                    stack.push_async_callback(provider.aclose)
+                state.bot = Bot(load_menu(), db, provider)
+            else:
+                state.bot = bot
+            yield
+
+    application = FastAPI(lifespan=lifespan)
+    application.include_router(web.router)
+    application.include_router(whatsapp.router)
+    application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
+
+    @application.get("/health")
+    async def health() -> dict[str, str | bool]:
+        config: Settings = application.state.settings
+        return {"status": "ok", "llm": config.llm_enabled, "whatsapp": config.whatsapp_enabled}
+
+    @application.middleware("http")
+    async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+        return response
+
+    return application
+
+
+app = create_app()
