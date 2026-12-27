@@ -24,7 +24,7 @@ python -m tests.smoke https://АДРЕС
 
 ## WhatsApp
 Meta for Developers → приложение → WhatsApp → Configuration:
-1. Callback URL: `https://АДРЕС/webhooks/whatsapp`, Verify token: значение `WHATSAPP_VERIFY_TOKEN` из `.env`. Сервис в этот момент не должен спать: сначала открыть `/health`.
+1. Callback URL: `https://АДРЕС/webhook/whatsapp`, Verify token: значение `WHATSAPP_VERIFY_TOKEN` из `.env`. Сервис в этот момент не должен спать: сначала открыть `/health`.
 2. Подписаться на поле `messages`.
 3. Подписать приложение на аккаунт WhatsApp Business (`subscribed_apps`).
 4. С тестового номера можно писать только тем, кто добавлен в список получателей (API Setup → To).
