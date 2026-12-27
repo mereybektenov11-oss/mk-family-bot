@@ -153,7 +153,7 @@ class _Turn:
             elif value is not None and value != "unknown":
                 setattr(x, key, value)
         if i.address and not x.zone:
-            x.zone = "city"  # suburbs are recognized by name
+            x.zone = "city"  # `parse` finds suburb names even inside an address; the quote states the zone
         if self.s.cart:
             x.restaurant = self.menu.get(self.s.cart[0].item_id).restaurant
         elif x.restaurant and x.cuisine and x.restaurant not in planner._CUISINES[x.cuisine]:

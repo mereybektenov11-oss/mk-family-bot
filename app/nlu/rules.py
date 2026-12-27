@@ -593,6 +593,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     elif m := find(r"самовывоз\w*|(?:сам[аи]? )?забер(?:у|ем)(?: сам[аи]?)?|алып кет\w*|озим алам", s):
         intent.fulfilment = "pickup"
         s = mask(s, m)
+    if address and find(ZONE, fold(text)) and not find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", fold(text)):
+        intent.zone = "suburb"  # the name may sit inside the address, which is masked by now
     if m := find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", s):
         intent.zone = "city"
         s = mask(s, m)
@@ -600,7 +602,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         intent.zone = "suburb"
         s = mask(s, m)
     elif m := find(CITY, s):
-        intent.zone = "city"
+        intent.zone = intent.zone or "city"
         s = mask(s, m)
     if m := find(r"налич\w*|нал|налом|колма[- ]кол|карт(?:[аыуе]|ой|очк\w*|амен)|каспи|kaspi", s):
         intent.payment = "cash" if m[0].startswith(("нал", "кол")) else "card" if m[0].startswith("карт") else "kaspi"

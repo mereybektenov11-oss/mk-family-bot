@@ -241,3 +241,10 @@ def test_long_input_is_parsed_quickly(chunk: str) -> None:
     for text in (chunk * 4000, "замени " + chunk * 4000, chunk * 4000 + "!"):
         parse(text, NluContext())
     assert time.perf_counter() - started < 1.5
+
+
+@pytest.mark.parametrize("pending", [[], ["fulfilment"], ["address"]])
+@pytest.mark.parametrize("text", ["улица Садовая 5, Заречный", "мкр Келешек, Абая 10, кв 5", "Нур-Сити, Абая 10, кв 5"])
+def test_suburb_inside_an_address(text: str, pending: list[Pending]) -> None:
+    intent = parse(text, NluContext(pending=pending, has_cart=True)).intent
+    assert intent.address and intent.zone == "suburb"

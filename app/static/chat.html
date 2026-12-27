@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>MK Family · Чат</title>
+<link rel="icon" href="/static/avatar.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/theme.css">
@@ -13,7 +14,8 @@ h1,h2,p{margin:0}
 h1{font-size:26px;line-height:1.2}
 h2{font-size:18px;font-weight:600}
 header{display:grid;gap:8px}
-header .row{gap:8px}
+header .row{gap:12px}
+header img{width:44px;height:44px;border-radius:50%;flex:none}
 header button{margin-left:auto;padding:8px;font-size:14px}
 .note,textarea::placeholder{color:var(--muted)}
 .note{font-size:14px}
@@ -33,7 +35,7 @@ color:inherit;flex:1;min-height:44px;max-height:20dvh;padding:8px 12px;resize:no
 form button{padding:8px 12px}
 button:disabled{cursor:wait;filter:saturate(0)}
 @media(min-width:768px){main{padding:24px 0}form.glass{padding:20px;gap:16px}}
-@media(max-width:600px){main:has(.message) header p:first-of-type{display:none}}
+@media(max-width:600px){h1{font-size:22px}header .row{flex-wrap:nowrap}header button{white-space:nowrap}main:has(.message) header .note{display:none}}
 @media(max-height:560px){main{gap:8px}header.glass{max-height:32dvh;overflow:auto;padding:8px 12px}}
 @media(prefers-reduced-motion:reduce){button:active{transform:none}}
 </style>
@@ -43,11 +45,11 @@ button:disabled{cursor:wait;filter:saturate(0)}
 <main>
 <header class="glass">
   <div class="row">
-    <h1>MK Family</h1><span hidden class="chip" id="test">тест</span>
+    <img src="/static/avatar.svg" width="44" height="44" alt=""><h1>MK Family</h1><span hidden class="chip" id="test">тест</span>
     <button class="ghost" id="reset">Новый диалог</button>
   </div>
-  <p><span id="count"></span>Пишите на русском или <span lang="kk">қазақша</span></p>
-  <p class="note">Это прототип: оплата имитируется, заказ на кухню не уходит. Адрес пишите вымышленный.</p>
+  <p id="about">AI-гид по ресторанам Актобе. Учебный прототип для хакатона, не официальный аккаунт.</p>
+  <p class="note">Напишите, чего хочется, на русском или казахском: кухня, сколько вас, бюджет. Подберу ресторан и блюда и оформлю тестовый заказ. Оплата имитируется, адреса нужны вымышленные.</p>
 </header>
 <section class="glass" id="log" role="log" aria-label="Переписка" aria-live="polite" tabindex="0">
   <div id="examples">
@@ -84,14 +86,19 @@ let sid = session();
 fetch('/api/meta').then(response => response.ok ? response.json() : null).then(data => {
   const n = data?.restaurants;
   if (!Number.isInteger(n)) return;
-  const word = {one:'ресторан', few:'ресторана', many:'ресторанов'}[new Intl.PluralRules('ru').select(n)];
-  $('#count').textContent = n + ' ' + word + ' Актобе. ';
+  const word = new Intl.PluralRules('ru').select(n) === 'one' ? 'ресторану' : 'ресторанам';
+  $('#about').textContent = $('#about').textContent.replace('ресторанам', n + ' ' + word);
 }).catch(() => {});
 
 function append(text, className) {
   const row = document.createElement('div');
   row.className = className;
-  row.textContent = text;
+  // Replies use WhatsApp marks: *bold*. Text nodes only, so nothing in a message can become markup.
+  if (className.includes('guest')) row.textContent = text;
+  else text.split(/^\*([^*\n]+)\*$/m).forEach((part, i) => {
+    if (i % 2) row.append(Object.assign(document.createElement('b'), {textContent: part}));
+    else row.append(part);
+  });
   log.append(row);
   return row;
 }

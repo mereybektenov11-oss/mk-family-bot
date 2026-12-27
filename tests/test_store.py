@@ -1,3 +1,4 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -17,8 +18,16 @@ def test_claim() -> None:
     assert store.load_state("s") is None
 
 
-def test_turn(tmp_path: Path) -> None:
-    store = Store(f"sqlite:///{tmp_path.as_posix()}/sub/test.db")
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+def test_turn(tmp_path: Path, backend: str) -> None:
+    url = f"sqlite:///{tmp_path.as_posix()}/sub/test.db"
+    if backend == "postgres":
+        url = os.environ.get("TEST_POSTGRES_URL", "")
+        if not url:
+            pytest.skip("runs in CI, needs an empty database in TEST_POSTGRES_URL")
+    store = Store(url)
+    assert store.claim_message("m", "web:test:s", "web", "hi", NOW)
+    assert not store.claim_message("m", "web:test:s", "web", "hi", NOW)
     state = SessionState(session_id="web:test:s")
     quote = Quote(
         id="q",

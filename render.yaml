@@ -1,0 +1,38 @@
+# Render Blueprint, free plan only. Steps for the owner: docs/DEPLOY.md.
+# Secrets are typed in on Render (sync: false) and never stored here.
+services:
+  - type: web
+    name: mk-family-bot
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mk-family-db
+          property: connectionString
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: LLM_API_KEY
+        sync: false
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: DASHBOARD_PASSWORD
+        sync: false
+
+databases:
+  - name: mk-family-db
+    plan: free
+    region: frankfurt
+    ipAllowList: [] # only services inside Render

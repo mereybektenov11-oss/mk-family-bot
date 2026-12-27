@@ -449,9 +449,11 @@ class _Text:
             else:
                 self.block(tr("Сумма заказа: ", "Тапсырыс сомасы: ") + _money(r.total or 0) + ".")
         if q := r.quote:
+            suburb = bool(q.delivery and q.delivery.zone == "suburb")
+            zone = tr("пригород", "қала сырты") if suburb else tr("город", "қала іші")
             pay = {"cash": tr("наличными", "қолма-қол"), "card": tr("картой", "картамен"), "kaspi": "Kaspi"}
             self.block(
-                tr("Адрес: ", "Мекенжай: ") + q.address.replace("₸", "") if q.address else "",
+                tr("Адрес: ", "Мекенжай: ") + f"{q.address.replace('₸', '')} ({zone})" if q.address else "",
                 tr("Оплата: ", "Төлем: ") + pay[q.payment],
                 (tr("Для оператора: ", "Операторға: ") + "; ".join(q.operator_notes)) if q.operator_notes else "",
             )

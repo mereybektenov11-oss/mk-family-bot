@@ -129,7 +129,8 @@ class Store:
             url = sa.make_url(database_url)
             if url.drivername in ("postgres", "postgresql"):
                 url = url.set(drivername="postgresql+psycopg")
-            options: dict[str, Any] = {"hide_parameters": True}
+            # A free Postgres may restart: check a pooled connection before using it.
+            options: dict[str, Any] = {"hide_parameters": True, "pool_pre_ping": True}
             is_sqlite = url.get_backend_name() == "sqlite"
             memory = is_sqlite and url.database in (None, "", ":memory:")
             self._lock = Lock() if memory else nullcontext()
