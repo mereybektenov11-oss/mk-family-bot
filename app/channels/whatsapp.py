@@ -170,6 +170,7 @@ async def webhook(request: Request, tasks: BackgroundTasks) -> dict[str, bool]:
 
 
 def _status(state: State, item: Record) -> None:
+    app_secret = state.settings.whatsapp_app_secret.get_secret_value().encode()
     token = state.settings.whatsapp_token
     secret = token.get_secret_value() if token else ""
     errors = [_error(err, secret) for err in _records(item.get("errors"))]
@@ -190,9 +191,10 @@ def _status(state: State, item: Record) -> None:
     )
     state.store.save_delivery_status(status)
     log.info(
-        "WhatsApp status=%s wamid=%s recipient=%s code=%s details=%s",
+        "WhatsApp status=%s ref=%s recipient=%s code=%s details=%s",
         _safe(status.status, secret),
-        _safe(status.message_id, secret),
+        # A wamid contains the phone number in base64, so only a keyed digest is logged.
+        hmac.digest(app_secret, status.message_id.encode(), "sha256").hex()[:12],
         recipient,
         code,
         details,

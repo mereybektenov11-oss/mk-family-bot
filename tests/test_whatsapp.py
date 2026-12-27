@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -45,7 +46,8 @@ def test_sender() -> None:
     assert len(sent) == 5 and all(len(x["text"]["body"]) <= 4096 for x in sent[3:])
 
 
-def test_webhook() -> None:
+def test_webhook(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
     config = settings()
     config.whatsapp_app_secret = SecretStr("secret")
     config.whatsapp_verify_token = SecretStr("check")
@@ -72,7 +74,7 @@ def test_webhook() -> None:
                 {"id": "m", "from": PHONE, "type": "interactive", "interactive": {"button_reply": {"id": "yes"}}},
                 {"id": "n", "from": PHONE, "type": "audio"},
             ],
-            "statuses": [{"id": "out", "status": "failed", "errors": [{"code": 42, "title": "error"}]}],
+            "statuses": [{"id": "wamid.SECRET", "status": "failed", "errors": [{"code": 42, "title": "error"}]}],
         }
         raw = json.dumps({"entry": [None, {"changes": [{"value": value}]}]}).encode()
         headers = {"X-Hub-Signature-256": "sha256=" + hmac.digest(b"secret", raw, "sha256").hex()}
@@ -83,6 +85,7 @@ def test_webhook() -> None:
         assert len([item for item in sent if "to" in item]) == 2
         assert any(item.get("typing_indicator") == {"type": "text"} for item in sent)
         assert store.delivery_statuses()[0].error_code == 42
+        assert "status=failed" in caplog.text and "SECRET" not in caplog.text and PHONE not in caplog.text
 
 
 def test_missing_configuration_and_body_limit() -> None:
