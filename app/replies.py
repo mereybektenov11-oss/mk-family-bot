@@ -642,7 +642,7 @@ class _Text:
         elif r.kind == "cart" and d.get("absent"):
             self.block(tr("Такого блюда в заказе нет.", "Тапсырыста ондай тағам жоқ."))
         elif len(r.options) == 1 and "switch_restaurant" not in pending:
-            self.block(tr("Подойдёт?", "Жарай ма?"))
+            self.block(tr("Подойдёт?", "Қолайлы ма?"))
         elif pending:
             self.block(" ".join(QUESTIONS[q][self.kk] for q in pending))
         elif d.get("conflict"):

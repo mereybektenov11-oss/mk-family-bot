@@ -16,7 +16,7 @@ RESTAURANTS: dict[RestaurantName, str] = {
     "Friday": r"friday|фра[йи]д[еэ][ийяе]?",
     "NAN Cakes&Bakes": r"(?:nan|нан)\s+(?:cakes|ке[ий]кс)(?:\s*&\s*(?:bakes|бе[ий]кс))?|nan|(?<=в )нан|(?<=из )нан|^нан(?=\s*:)",
     "Sarqyt": r"sar[qk][yi]t|сарк[ыи]т[аеу]?",
-    "Traveler's Coffee": r"(?:travell?er['’]?s|тр[еэ]велл?[еэ]рс[аеу]?)(?:\s+(?:coffee|кофе))?",
+    "Traveler's Coffee": r"(?:travell?(?:er['’]?s)?|тр[еэ]велл?(?:[еэ]рс?[аеу]?)?)(?:\s+(?:coffee|кофе))?",
 }
 # Kazakh case endings after a name: "Friday-ден", "сарқыттан".
 CASE = r"(?:-?(?:дан|ден|тан|тен|нан|нен|да|де|та|те|га|ге|ка|ке))?"
@@ -106,6 +106,11 @@ for forms in (
 ):
     NUMBERS.update({word: i for i, word in enumerate(forms.split(), 2)})
 
+for index, word in enumerate(KK, 1):
+    ending = ("н" if word[-1] in "иаы" else "д" if word[-1] in "рзн" else "т") + ("ы" if index in (6, 9, 10) else "и")
+    NUMBERS[word + ending] = index
+
+NUMBERS.update({"одной": 1, "одним": 1, "одною": 1})
 NUMBERS.update({"биреу": 1, "биреуин": 1})
 for tens, base, units in (("он", 10, KK), ("жиырма", 20, KK), ("двадцать", 20, RU)):
     NUMBERS.update({f"{tens} {unit}": base + i for i, unit in enumerate(units[:9], 1)})

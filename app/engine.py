@@ -267,6 +267,8 @@ class _Turn:
                 x.time = x.time.model_copy(update={"day": value.day})  # "at 18:00", then "no, tomorrow"
             elif value is not None and value != "unknown":
                 setattr(x, key, value)
+        if i.address and not x.fulfilment:
+            x.fulfilment = "delivery"
         if i.address and not x.zone:
             x.zone = "city"  # `parse` finds suburb names even inside an address; the quote states the zone
         if self.s.cart:
@@ -321,7 +323,7 @@ class _Turn:
         p = rules.find_slot(self.pickup_place(rest), "pickup", self.now, self.x.time) if rest else None
         mode = self.x.fulfilment
         self.r.data["nearest"] = self.x.time is None
-        if mode != "pickup" or not p:
+        if mode != "pickup":
             self.r.slots.append(d)
         if p and (mode != "delivery" or (d.adjusted and p.at < d.at)):
             self.r.slots.append(p)
@@ -704,6 +706,21 @@ class _Turn:
             self.note("budget_total", amount=x.budget_total)
         return self.offer(opts, kind, "proposal")
 
+    def unique_repairs(self) -> bool:
+        """Resolve every guessed name locally before applying any part of a multi-dish edit."""
+        i = self.i
+        if not i.repaired_dish or not i.dish_query:
+            return True
+        place = self.x.restaurant or i.restaurant
+        if self.s.cart and i.restaurant and i.restaurant != place:
+            return False
+        for query in (i.dish_query, *(wish.query for wish in i.also)):
+            found = _search(self.menu, query, place)
+            if len(found) != 1:
+                return False
+            place = found[0].restaurant
+        return True
+
     def run(self) -> StepResult:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
@@ -751,6 +768,14 @@ class _Turn:
             r.data["thanks"] = a == "thanks"
             r.data["ordered"] = s.stage == "handed_off"
             return self.finish("greeting")
+        choosing = s.pending == ["dish_choice"]
+        missed = choosing and not (i.dish_query or i.yes_no or i.option)
+        drop = missed and s.choice_missed and bool(s.cart)
+        s.choice_missed = missed and not drop
+        if drop:
+            s.pending, s.options, s.cart_edit = [], [], None
+            if a == "unknown":
+                return self.details()
         if a == "unknown":
             return self.finish("fallback")
         if a == "operator":
@@ -791,6 +816,21 @@ class _Turn:
                 r.data["other_day"] = True
                 i.time = x.time = None
         self.merge()
+        if a in ("add", "info", "remove") and not self.unique_repairs():
+            if i.unknown_restaurant:
+                self.note("no_such_restaurant", word=i.unknown_restaurant)
+                return self.finish("info")
+            if a == "info":
+                return self.finish("info")
+            if not s.pending:
+                r.questions = ["cuisine"]
+                s.pending = ["cuisine"]
+            return self.finish("question")
+        if i.last_quantity and s.cart:
+            for line in s.cart:
+                if len(s.cart) == 1 or line.item_id == s.last_item:
+                    line.qty = i.last_quantity
+                    s.quote = None
         if i.quantity_each and s.cart:
             for line in s.cart:
                 line.qty = i.quantity_each
@@ -807,6 +847,15 @@ class _Turn:
             s.stage = "details"
             if a not in ("remove", "add", "info") and not i.unknown_restaurant:
                 return self.details()
+        if (
+            s.pending == ["dish_choice"]
+            and not s.cart
+            and i.yes_no == "no"
+            and not i.dish_query
+            and not s.dish_queue
+            and not s.deferred_choices
+        ):
+            return self.finish("question")
         if s.cart_edit and s.pending == ["dish_choice"]:
             selected = [
                 o

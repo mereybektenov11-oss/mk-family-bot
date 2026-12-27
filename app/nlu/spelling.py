@@ -20,6 +20,10 @@ _SERVICE = [
     "доставку",
     "самовывоз",
     "наличными",
+    *("налич" + ending for ending in ("кой", "ка", "ные")),
+    *("карт" + ending for ending in ("ой", "очкой", "е")),
+    *("жеткиз" + ending for ending in ("иниз", "иниздер", "ип")),
+    *("привез" + ending for ending in ("ите", "ти", "ут")),
     "острое",
     "острого",
     "неострое",
@@ -728,7 +732,7 @@ def _vocabulary() -> dict[str, str]:
 
 
 @lru_cache(maxsize=4096)
-def _repair(word: str, exact: bool) -> str:
+def _repair(word: str, exact: bool, food: bool = True) -> str:
     if (
         len(word) < 4
         or word in _KEEP
@@ -745,7 +749,8 @@ def _repair(word: str, exact: bool) -> str:
         (
             (_distance(sound, other, limit), _distance(word, known, 3), known)
             for known, other in _vocabulary().items()
-            if other[:1] == sound[:1]
+            if (food or known in _SERVICE or known in lex.NUMBERS)
+            and other[:1] == sound[:1]
             and stem(known) != stem(word)
             # A short word has too many neighbours: only a dropped letter counts, "дурм".
             and (len(sound) > 4 or other == sound or len(other) > len(sound))
@@ -774,7 +779,7 @@ def cyrillic(text: str, familiar: Callable[[str], object]) -> str:
     return result if any(familiar(w) or lex.dish_word(w) for w in re.findall("[а-я]{3,}", fold(result))) else text
 
 
-def repair(text: str, familiar: Callable[[str], object], exact: bool = False) -> str:
+def repair(text: str, familiar: Callable[[str], object], exact: bool = False, food: bool = True) -> str:
     """Fix misspelled food and service words; familiar and unknown words stay. `exact`: only sound-alikes."""
 
     def word(match: re.Match[str]) -> str:
@@ -784,11 +789,15 @@ def repair(text: str, familiar: Callable[[str], object], exact: bool = False) ->
             "",
             plain,
         )
+        if familiar(plain):
+            return match[0]
         if base != plain and len(base) > 2 and base in lex.DISHES and plain not in lex.DISHES:
             return base  # Kazakh case endings: "борщты"
-        if re.search("[әғқңөұүһі]", match[0].lower()) or familiar(plain):
+        if re.search("[әғқңөұүһі]", match[0].lower()):
             return match[0]
-        fixed = _repair(plain, exact)
+        fixed = _repair(plain, exact, False)
+        if fixed == plain and food:
+            fixed = _repair(plain, exact)
         return match[0] if fixed == plain else fixed
 
     return re.sub("[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]+", word, text)
