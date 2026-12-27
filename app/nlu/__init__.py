@@ -79,11 +79,12 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
             word = piece
         elif not re.fullmatch(r"[\s,.№#-]+", piece):
             word = ""
-    return any(  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15"
-        not before_number(part)
-        for name in re.findall(r"(\S*-\S*)[\s,.№#]*\d", s)
-        for part in re.findall(r"[^\W\d_]{3,}", name)
-    )
+    for number in re.finditer(r"\d+", s):  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15", "Ак-Су 15"
+        before = s[max(0, number.start() - 60) : number.start()].rstrip(" ,.№#-").rsplit(None, 1)
+        parts = re.findall(r"[^\W\d_]+", before[-1]) if before and "-" in before[-1] else []
+        if parts and not all(map(before_number, parts)) and not before_number("".join(parts)):
+            return True
+    return False
 
 
 def trivial(text: str, base: Intent, ctx: NluContext) -> bool:

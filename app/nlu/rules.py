@@ -779,7 +779,11 @@ def objects(text: str) -> bool:
 def ingredient(word: str) -> str | None:
     """The food named by a word, with Kazakh endings: "сутке", "жангакты"."""
     return next(
-        (name for name, p in lex.INGREDIENTS.items() if re.fullmatch(f"(?:{p})(?:[кг][еа]|[тднд][иы]|м?ен)?", word)),
+        (
+            name
+            for name, p in lex.INGREDIENTS.items()
+            if re.fullmatch(f"(?:{p})(?:[кг][еа]|[тдн][иы]|[тдн][ае]н|м?ен)?", word)
+        ),
         None,
     )
 
@@ -802,12 +806,17 @@ def near_ingredient(word: str) -> str | None:
 ALLERGY = r"ал+ер(?:г|рг)\w*|ал+егри\w*|анафила\w*"
 # What happens to the guest after the food. Without a food next to it, it says nothing about allergies.
 REACTION = (
-    r"об+сып\w*|сып(?:ь|ью|и)|(?:о|рас)пух\w*|отека\w*|отек|задых\w*|задохн\w*|чешусь|чешется|диатез\w*|"
+    r"об+сып\w*|сып(?:ь|ью|и)|(?:о|рас)пух\w*|отека\w*|отек|задых\w*|задохн\w*|чешусь|чешется|чеса\w*|диатез\w*|"
+    r"сып(?:ет|ало|лет)|высып\w*|раздува\w*|разд(?:уло|ует)|реакци\w*|пятна\w*|красне\w*|покрасне\w*|зуд\w*|волдыр\w*|"
+    r"(?:живот|желудок|горло|голова) (?:\w+ )?(?:бол\w*|крут\w*|щип\w*|першит)|бол(?:ит|ел) (?:живот|желудок|горло|голова)|"
+    r"рвот\w*|рв[её]т|скор(?:ая|ую)|кашля\w*|кыш[иы]\w*|иси[пк]\w*|кусамын|кускым|ауыр(?:ады|ып)|"
     r"непереносимост\w*|не перен[оа]\w+|противопоказан\w*|бортп\w*|борти\w*|тунш\w*|исин\w*"
 )
+PRONOUN = r"(?:так|эт|нег|чег|них)\w*"
 BAN = (
     r"нельзя(?! ли)|жей алма\w*|жеуге болмай\w*|болмайды|жарамай\w*|котер(?:е )?(?:мей|алма)\w*|"
-    r"(?:становится )?(?:плохо|дурно|тошнит)"
+    r"(?:становится )?(?:плохо|дурно|тошнит|хреново)|"
+    r"не (?:принима|усваива)\w*|не (?:подходит|ид[её]т)|запре[тщ]\w*|вредно|жакпай\w*|(?:ише|жей) алмай\w*|тыйым\w*"
 )
 # "No" must end the thought: "аллергия на орехи, нет ли" and "аллергия бар, ет жоқ" are not denials.
 HEALTHY = (
@@ -900,6 +909,11 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
                 found += [(m[0], m) for m in foods_here]
             elif after and part.start() <= hurt.start() < part.end() and lex.dish_word(after[1]):
                 found.append((after[1], after))
+            elif unknown := re.compile(rf"(?<!\w)(?:от|после) (?!{PRONOUN})(\w{{4,}})").search(
+                s, part.start(), part.end()
+            ):
+                if part.start() <= hurt.start() < part.end() and unknown[1] not in lex.STOP:
+                    found.append((unknown[1], unknown))  # a food we do not know still reaches the operator
             if found:
                 s = mask(s, hurt)
                 break
@@ -1397,6 +1411,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         ):
             intent.inquiry = "composition"
             s = mask(s, m)
+            diet(s, intent, ctx.allergy_open)  # "what is in it? I can not have nuts": the second half must not be lost
             asked = [w for w in re.findall(r"\w+", s) if ingredient(w)]
             intent.asks_about = list(dict.fromkeys(ingredient(w) or w for w in asked))
             s = re.sub(r"\w+", lambda w: " " * len(w[0]) if w[0] in asked else w[0], s)
