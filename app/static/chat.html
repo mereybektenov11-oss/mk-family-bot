@@ -118,7 +118,10 @@ async function send(payload) {
     if (response.status === 429) error = 'Слишком много сообщений. Попробуйте через минуту.';
     if (!response.ok) throw new Error();
     const {reply} = await response.json();
-    if (!reply) return;
+    if (!reply) {  // the first attempt reached the server, only its answer was lost
+      append('Это сообщение уже принято. Чтобы увидеть заказ, напишите «что в заказе».', 'note');
+      return;
+    }
     const bubble = append(reply.text, 'message inner');
     bubble.lang = reply.lang;
     if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));

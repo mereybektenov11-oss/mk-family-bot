@@ -144,8 +144,8 @@ class Store:
                 with self.engine.connect() as conn:
                     conn.exec_driver_sql("PRAGMA journal_mode=WAL")
             metadata.create_all(self.engine)
-        except Exception:
-            raise RuntimeError("Database initialization failed") from None
+        except Exception as exc:  # the driver's message may contain the URL with its password
+            raise RuntimeError(f"Database initialization failed: {type(exc).__name__}") from None
 
     def claim_message(self, message_id: str, session_id: str, channel: Channel, text: str, now: datetime) -> bool:
         """Save an inbound message. False when this message_id was already claimed (webhook retry)."""

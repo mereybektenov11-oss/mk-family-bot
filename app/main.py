@@ -25,6 +25,10 @@ class ChatBot(Protocol):
 
 
 def create_app(settings: Settings | None = None, bot: ChatBot | None = None, store: Store | None = None) -> FastAPI:
+    # Without this the INFO lines with WhatsApp delivery statuses would be lost under uvicorn.
+    logging.basicConfig(
+        level=(settings or get_settings()).log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
