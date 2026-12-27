@@ -29,6 +29,16 @@ Meta for Developers → приложение → WhatsApp → Configuration:
 3. Подписать приложение на аккаунт WhatsApp Business (`subscribed_apps`).
 4. С тестового номера можно писать только тем, кто добавлен в список получателей (API Setup → To).
 
+## WhatsApp через Twilio Sandbox
+Запасной путь, если аккаунт Meta ограничен. Это песочница Twilio, а не Cloud API: общий номер `+1 415 523 8886`.
+
+1. Зарегистрироваться на twilio.com и открыть Messaging → Try it out → Send a WhatsApp message.
+2. С телефона отправить на номер песочницы `join <код из консоли>`. Писать боту могут только те, кто это сделал. Подписка действует 3 дня, потом `join` повторить.
+3. В Render → сервис → Environment добавить `TWILIO_ACCOUNT_SID` и `TWILIO_AUTH_TOKEN` (Account Info в консоли Twilio). Уже созданный Blueprint сам их не спросит.
+4. В настройках песочницы, поле «When a message comes in»: `https://АДРЕС/webhook/twilio`, метод POST.
+
+Ограничения: одно сообщение в 3 секунды, в пробном аккаунте около 100 сообщений WhatsApp, кнопок нет (только текст).
+
 ## Обновления
 Новый коммит в `main` выкатывается, когда прошли проверки GitHub. Перед показом автообновление лучше выключить: Settings → Auto-Deploy → Off.
 Откат: Events → нужная версия → Rollback.

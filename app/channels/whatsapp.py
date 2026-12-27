@@ -53,11 +53,11 @@ def _error(error: Record, token: str) -> tuple[int | None, str]:
     return (code if isinstance(code, int) else None, _safe(" | ".join(str(x) for x in fields if x), token))
 
 
-def _chunks(body: str) -> Iterator[str]:
-    while len(body) > 4096:
-        end = body.rfind("\n", 1, 4097)
+def _chunks(body: str, limit: int = 4096) -> Iterator[str]:
+    while len(body) > limit:
+        end = body.rfind("\n", 1, limit + 1)
         if end < 0:
-            end = 4096
+            end = limit
             yield body[:end]
             body = body[end:]
         else:

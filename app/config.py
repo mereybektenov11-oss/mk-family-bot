@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     whatsapp_app_secret: SecretStr | None = None
     whatsapp_api_version: str = "v27.0"
 
+    twilio_account_sid: str | None = None
+    twilio_auth_token: SecretStr | None = None
+    twilio_from: str = "whatsapp:+14155238886"  # the shared Sandbox number
+    # The address Twilio calls; Render sets RENDER_EXTERNAL_URL by itself.
+    public_url: str | None = Field(default=None, validation_alias=AliasChoices("public_url", "render_external_url"))
+
     dashboard_password: SecretStr | None = None
     database_url: str = f"sqlite:///{(ROOT / 'data' / 'local' / 'bot.db').as_posix()}"
     log_level: str = "INFO"
@@ -37,6 +43,10 @@ class Settings(BaseSettings):
     @property
     def whatsapp_enabled(self) -> bool:
         return all((self.whatsapp_token, self.whatsapp_phone_number_id, self.whatsapp_app_secret))
+
+    @property
+    def twilio_enabled(self) -> bool:
+        return all((self.twilio_account_sid, self.twilio_auth_token, self.public_url))
 
 
 @lru_cache

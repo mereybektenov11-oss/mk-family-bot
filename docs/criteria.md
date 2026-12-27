@@ -10,7 +10,7 @@
 
 | Требование кейса | Где в коде | Чем доказано | Статус |
 |---|---|---|---|
-| Работает в WhatsApp, есть запасной вариант | `app/channels/whatsapp.py`, `app/channels/web.py` | `tests/test_whatsapp.py`, `tests/test_web.py`, живая проверка с тестовым номером | частично: код и веб-чат готовы, живой WhatsApp не проверен |
+| Работает в WhatsApp, есть запасной вариант | `app/channels/whatsapp.py`, `app/channels/twilio.py`, `app/channels/web.py` | `tests/test_whatsapp.py`, `tests/test_twilio.py`, `tests/test_web.py`, живая проверка | частично: аккаунт Meta ограничен (ошибка 131031), добавлен Twilio Sandbox (не Cloud API), живая переписка не проверена |
 | Свободный текст на русском и казахском, в том числе без ә, ғ, қ, ң, ө, ұ, ү, і | `app/nlu/` | 1, 3, 4, 30, `tests/test_nlu.py` | частично: числа ниже |
 | Подбор ресторана по кухне и пожеланиям, короткое объяснение | `app/planner.py`, `app/replies.py` | 1, 6, 29 | готово |
 | Блюда в рамках бюджета и числа людей | `app/planner.py` | 1, 5, 8, 25, 30 | готово |

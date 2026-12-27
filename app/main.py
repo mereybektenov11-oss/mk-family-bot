@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.channels import web, whatsapp
+from app.channels import twilio, web, whatsapp
 from app.config import ROOT, Settings, get_settings
 from app.domain import Channel, Reply
 from app.menu import load_menu
@@ -68,6 +68,11 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                     config.whatsapp_phone_number_id,
                     config.whatsapp_api_version,
                 )
+            state.twilio = None
+            if config.twilio_account_sid and config.twilio_auth_token:
+                state.twilio = twilio.TwilioClient(
+                    config.twilio_account_sid, config.twilio_auth_token.get_secret_value(), config.twilio_from
+                )
             if bot is None:
                 provider = None
                 if config.llm_enabled and config.llm_api_key:
@@ -85,12 +90,13 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     application = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     application.include_router(web.router)
     application.include_router(whatsapp.router)
+    application.include_router(twilio.router)
     application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
 
     @application.get("/health")
     async def health() -> dict[str, str | bool]:
         config: Settings = application.state.settings
-        return {"status": "ok", "llm": config.llm_enabled, "whatsapp": config.whatsapp_enabled}
+        return {"status": "ok", "llm": config.llm_enabled, "whatsapp": config.whatsapp_enabled or config.twilio_enabled}
 
     @application.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

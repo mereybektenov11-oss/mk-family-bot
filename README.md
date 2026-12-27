@@ -47,6 +47,7 @@ docker run --rm -p 8000:8000 --env-file .env mk-family-bot
 |---|---|
 | `LLM_API_KEY` | Ключ Gemini для сложных фраз |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | WhatsApp Cloud API, тестовый номер Meta |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | WhatsApp через Twilio Sandbox, см. `docs/DEPLOY.md` |
 | `DATABASE_URL` | Пусто: файл SQLite. На сервере: адрес Postgres |
 
 Размещение на Render по шагам: [docs/DEPLOY.md](docs/DEPLOY.md).
