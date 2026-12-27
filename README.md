@@ -49,6 +49,8 @@ docker run --rm -p 8000:8000 --env-file .env mk-family-bot
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | WhatsApp Cloud API, тестовый номер Meta |
 | `DATABASE_URL` | Пусто: файл SQLite. На сервере: адрес Postgres |
 
+Размещение на Render по шагам: [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ### WhatsApp
 
 1. В Meta for Developers создайте приложение с продуктом WhatsApp, возьмите тестовый номер и добавьте получателя.
@@ -57,6 +59,15 @@ docker run --rm -p 8000:8000 --env-file .env mk-family-bot
    на поле `messages`.
 
 ## Проверка
+
+Понимание незнакомых фраз и один полный заказ на запущенном сервере:
+
+```powershell
+.venv\Scripts\python -X utf8 -m tests.heldout heldout4.json
+.venv\Scripts\python -m tests.smoke http://localhost:8000
+```
+
+Результаты наборов до и после правок: [критерии и статусы](docs/criteria.md).
 
 ```powershell
 .venv\Scripts\python -m pytest
