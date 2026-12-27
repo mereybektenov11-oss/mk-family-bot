@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     public_url: str | None = Field(default=None, validation_alias=AliasChoices("public_url", "render_external_url"))
 
     dashboard_password: SecretStr | None = None
+    commit: str | None = Field(default=None, validation_alias=AliasChoices("render_git_commit", "git_commit"))
     database_url: str = f"sqlite:///{(ROOT / 'data' / 'local' / 'bot.db').as_posix()}"
     log_level: str = "INFO"
 
@@ -45,8 +46,18 @@ class Settings(BaseSettings):
         return all((self.whatsapp_token, self.whatsapp_phone_number_id, self.whatsapp_app_secret))
 
     @property
+    def twilio_missing(self) -> list[str]:
+        """Names of the empty variables, never their values."""
+        values = {
+            "TWILIO_ACCOUNT_SID": self.twilio_account_sid,
+            "TWILIO_AUTH_TOKEN": self.twilio_auth_token,
+            "PUBLIC_URL": self.public_url,
+        }
+        return [name for name, value in values.items() if not value]
+
+    @property
     def twilio_enabled(self) -> bool:
-        return all((self.twilio_account_sid, self.twilio_auth_token, self.public_url))
+        return not self.twilio_missing
 
 
 @lru_cache

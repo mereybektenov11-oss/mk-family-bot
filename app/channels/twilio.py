@@ -13,6 +13,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from starlette.datastructures import State
 
+from app.channels.limits import SLOW_DOWN
 from app.channels.whatsapp import TEXT_ONLY, _chunks, _safe
 from app.config import Settings
 from app.domain import TZ
@@ -90,7 +91,9 @@ async def webhook(request: Request, tasks: BackgroundTasks) -> Response:
     config: Settings = request.app.state.settings
     token, base = config.twilio_auth_token, config.public_url
     if not (config.twilio_account_sid and token and base):
-        raise HTTPException(503)
+        missing = ", ".join(config.twilio_missing)
+        log.warning("Twilio webhook called, but these variables are empty: %s", missing)
+        raise HTTPException(503, f"Twilio не настроен. Не заполнены переменные: {missing}.")
     raw = bytearray()
     async for chunk in request.stream():
         if len(raw) + len(chunk) > MAX_WEBHOOK:
@@ -114,6 +117,10 @@ async def _process(state: State, params: dict[str, str]) -> None:
     mid = params.get("MessageSid", "")
     client: TwilioClient | None = state.twilio
     if not sender.isdecimal() or not mid or client is None:
+        return
+    if (verdict := state.sender_limit.check(sender)) != "ok":
+        if verdict == "warn":
+            await client.send_text(sender, SLOW_DOWN)
         return
     sid = "wa:" + sender
     now = datetime.now(TZ)

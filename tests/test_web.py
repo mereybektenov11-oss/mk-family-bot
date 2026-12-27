@@ -35,7 +35,9 @@ def settings() -> Settings:
 def test_chat() -> None:
     bot = FakeBot()
     with TestClient(create_app(settings(), bot, Store("sqlite://"))) as client:
-        assert client.get("/health").json() == {"status": "ok", "llm": False, "whatsapp": False}
+        health = client.get("/health").json()
+        assert health["status"] == "ok" and not (health["llm"] or health["whatsapp"] or health["twilio"])
+        assert health["storage"] == "sqlite"
         assert client.get("/api/meta").json()["restaurants"] > 0
         page = client.get("/")
         assert "Новый диалог" in page.text and "innerHTML" not in page.text
