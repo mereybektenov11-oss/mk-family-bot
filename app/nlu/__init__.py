@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.domain import UNNAMED, Intent, Lang, Pending, SessionState
 from app.llm.errors import LLMError
 from app.menu import Menu
+from app.nlu.lexicon import dish_word
 
 
 class NluContext(BaseModel):
