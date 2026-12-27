@@ -101,6 +101,7 @@ Action = Literal[
     "cheaper",  # "а подешевле?"
     "another",  # "другой вариант"
     "thanks",
+    "restaurants",  # "какие у вас рестораны?"
 ]
 
 
