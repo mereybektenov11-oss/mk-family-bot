@@ -13,9 +13,10 @@ import json
 import re
 import sys
 
+# The last line (Google and Meta tokens) was added for this project.
 SECRET = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}"
-    r"|AQ\.[A-Za-z0-9_-]{30,}|AIza[0-9A-Za-z_-]{30,}|EAA[A-Za-z0-9]{40,}"  # Google and Meta tokens (added for this project)
+    r"|AQ\.[A-Za-z0-9_-]{30,}|AIza[0-9A-Za-z_-]{30,}|EAA[A-Za-z0-9]{40,}"
 )
 
 BASH_RULES: list[tuple[re.Pattern[str], str]] = [
@@ -40,6 +41,21 @@ BASH_RULES: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r"\bgit\b[^|;&]*\b(commit|push|merge)\b[^|;&]*--no-verify\b"),
         "--no-verify запрещён: почини проверку, а не обходи её",
+    ),
+    (
+        re.compile(r"\bgit\b[^|;&\"']*\bcommit\b[^|;&\"']*\s-[a-zA-Z]*n[a-zA-Z]*\b"),
+        "git commit -n обходит проверки: почини проверку, а не обходи её",
+    ),
+    (
+        re.compile(r"core\.hooksPath(?!\s+\.githooks\b)"),
+        "подмена git-хуков запрещена",
+    ),
+    (
+        re.compile(
+            r"\bRemove-Item\b(?=[^|;&]*-Recurse)[^|;&]*\s(/|~|\$HOME|\.|\.\.|\*|[A-Za-z]:\\?)(\s|$)",
+            re.IGNORECASE,
+        ),
+        "рекурсивное удаление корня, домашней папки или всего проекта запрещено",
     ),
     (
         re.compile(r"\bgit\b[^|;&]*\badd\b[^|;&]*(\s-f\b|\s--force\b)"),
@@ -68,18 +84,18 @@ def block(reason: str) -> None:
 
 def main() -> None:
     try:
-        event = json.load(sys.stdin)
-    except (json.JSONDecodeError, ValueError):
-        return
+        event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except ValueError:  # includes decoding errors: an unreadable command is not a safe one
+        block("не удалось прочитать команду")
     tool = event.get("tool_name", "")
     data = event.get("tool_input") or {}
 
-    if tool == "Bash":
+    if tool in ("Bash", "PowerShell"):
         command = str(data.get("command", ""))
         for pattern, reason in BASH_RULES:
             if pattern.search(command):
                 block(reason)
-        if SECRET.search(command) and not re.search(r">>?\s*\S*\.env(\.[\w.-]+)?\b", command):
+        if SECRET.search(command) and not re.search(r">>?\s*\S*\.env(?!\.example)(\.[\w.-]+)?\b", command):
             block("в команде есть ключ или токен: не передавай секреты в командах, храни их в .env")
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         path = str(data.get("file_path") or data.get("notebook_path") or "")

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Фронтенд: стекло и облепиха</title>
+<meta name="claude:search" content="Спецификация интерфейса панели и веб-чата ресторанной группы в стиле glassmorphism: тёмный сливовый фон, облепиховый градиент, живые образцы панелей, кнопок и статусов, точные размеры, анимации и формулы для каждой цифры.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:dark;
+--bg-1:#1C0D18;--bg-2:#3D1838;--bg-3:#7A3046;
+--sun-1:#FFC52E;--sun-2:#FFAB54;--sun-3:#FFA266;
+--sun:linear-gradient(100deg,var(--sun-1),var(--sun-2) 50%,var(--sun-3));
+--text:#FFF3E6;--muted:#E3C4BC;--on-sun:#1C0D18;
+--glass:rgba(42,21,38,.62);--glass-strong:rgba(42,21,38,.78);--glass-inner:rgba(255,243,230,.06);
+--edge:rgba(255,243,230,.18);--edge-top:rgba(255,243,230,.34);
+--blur:22px;--sat:150%;
+--shadow:0 18px 48px rgba(12,4,10,.42);
+--r-lg:24px;--r-md:16px;--r-sm:12px;
+--new:#FFC52E;--accepted:#8FD3FF;--cooking:#FFA266;--done:#8FE3B0;--cancelled:#FF9AA8;
+--fast:180ms;--base:320ms;--slow:620ms;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg-1);color:var(--text);font:16px/1.5 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+.field{position:fixed;inset:0;z-index:-1;overflow:hidden;background:linear-gradient(150deg,var(--bg-1),var(--bg-2) 52%,var(--bg-3))}
+.field i{position:absolute;border-radius:50%;filter:blur(60px);animation:drift 28s ease-in-out infinite alternate}
+.field i:nth-child(1){width:44vw;height:44vw;left:-8vw;top:-12vw;background:#FFC52E;opacity:.35}
+.field i:nth-child(2){width:36vw;height:36vw;right:-6vw;top:22vh;background:#FF6B6B;opacity:.34;animation-duration:34s}
+.field i:nth-child(3){width:40vw;height:40vw;left:28vw;bottom:-20vw;background:#B14BC4;opacity:.34;animation-duration:40s}
+@keyframes drift{to{transform:translate(6vw,5vh) scale(1.08)}}
+main{max-width:1240px;margin:auto;padding:32px 24px 72px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(30px,4.4vw,46px);line-height:1.08;font-weight:700;max-width:18ch}
+h2{font-size:26px;line-height:1.2;font-weight:700;margin:56px 0 16px}h3{font-size:18px;line-height:1.3;font-weight:600}
+.lead{max-width:62ch;margin:12px 0 28px;color:var(--text)}.m{color:var(--muted);font-size:14px}
+.glass{position:relative;background:var(--glass);border:1px solid var(--edge);border-top-color:var(--edge-top);border-radius:var(--r-lg);padding:20px;box-shadow:var(--shadow);-webkit-backdrop-filter:blur(var(--blur)) saturate(var(--sat));backdrop-filter:blur(var(--blur)) saturate(var(--sat))}
+@supports not (backdrop-filter:blur(1px)){.glass{background:#2A1526}}
+.inner{background:var(--glass-inner);border:1px solid rgba(255,243,230,.1);border-radius:var(--r-md);padding:14px 16px}
+.grid{display:grid;gap:16px;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr)}
+.col{display:grid;gap:16px;align-content:start}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between}
+button{font:inherit;font-weight:600;min-height:44px;border-radius:var(--r-sm);padding:10px 20px;border:1px solid transparent;color:inherit;cursor:pointer;transition:transform var(--fast) var(--ease),filter var(--fast)}
+button:active{transform:scale(.98)}button:hover{filter:brightness(1.07)}
+:focus-visible{outline:3px solid var(--sun-1);outline-offset:3px}
+.sun{background:var(--sun);color:var(--on-sun)}.ghost{background:var(--glass-inner);border-color:var(--edge)}
+.tabs{position:relative;display:flex;gap:4px;padding:6px;border-radius:20px;margin-bottom:16px;overflow-x:auto}
+.tabs button{position:relative;z-index:1;background:none;flex:none;border-radius:14px}.tabs [aria-selected=true]{color:var(--on-sun)}
+.pill{position:absolute;top:6px;bottom:6px;left:0;border-radius:14px;background:var(--sun);transition:transform var(--base) var(--ease),width var(--base) var(--ease)}
+.chip{font-size:14px;font-weight:600;padding:4px 12px;border-radius:10px;border:1.5px solid currentColor;white-space:nowrap}
+.empty{display:grid;place-items:center;text-align:center;gap:8px;min-height:220px}
+.empty svg{width:56px;height:56px;fill:none;stroke:var(--sun-2);stroke-width:2}
+.bar{display:grid;grid-template-columns:minmax(0,150px) 1fr 40px;gap:12px;align-items:center;min-height:34px}
+.bar b{height:12px;border-radius:8px;background:var(--sun);transform-origin:left;animation:grow var(--slow) var(--ease) backwards}
+.bar span:last-child{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+@keyframes grow{from{transform:scaleX(0)}}
+.fresh{overflow:hidden;animation:land var(--slow) var(--ease)}
+.fresh::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,#ffc52e66 50%,transparent 70%);transform:translateX(-100%);animation:sweep 900ms 100ms}
+@keyframes land{from{transform:translateY(-14px);opacity:0}}@keyframes sweep{to{transform:translateX(100%)}}
+.t{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid rgba(255,243,230,.12)}th{color:var(--sun-2);font-weight:600}
+tr:last-child td{border-bottom:0}td:first-child{font-weight:600}
+code{font-size:.92em;background:var(--glass-inner);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere}
+ul{margin:0;padding-left:20px;display:grid;gap:8px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}main{padding:24px 16px 56px}:root{--blur:14px}}
+@media(max-width:600px){.t table,.t tbody,.t tr,.t td{display:block}.t thead{display:none}.t tr{padding:10px 0;border-bottom:1px solid rgba(255,243,230,.12)}.t td{border:0;padding:3px 0}.bar{grid-template-columns:minmax(0,118px) 1fr 36px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.fresh::after{display:none}}
+</style></head><body><div class="field" aria-hidden="true"><i></i><i></i><i></i></div>
+<main>
+<h1>Панель из тёмного стекла с облепиховым светом</h1>
+<p class="lead">Живой образец и точное задание для Codex. Здесь нет придуманных чисел: заказов ещё не было, поэтому очередь пустая. График показывает настоящее число позиций в базе меню.</p>
+
+<div class="glass tabs" role="tablist" id="tabs"><i class="pill"></i><button role="tab" aria-selected="true">Заказы</button><button role="tab" aria-selected="false">Аналитика с ИИ</button><button role="tab" aria-selected="false">Товары</button></div>
+<div class="grid"><div class="col">
+<div class="glass empty" id="queue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM8 7c0-1.500 1.500-1.500 1.500-3M12.500 7c0-1.500 1.500-1.500 1.500-3M8 20h8"/></svg><h3>Заказов пока нет</h3><p class="m">Первый заказ из WhatsApp или веб-чата появится здесь сам.</p><button class="ghost" id="play">Показать анимацию появления</button></div>
+<div class="glass"><h3>Позиций в меню по ресторанам</h3><p class="m" style="margin-bottom:10px">Источник: база меню от 27.12.2026, всего 763</p><div id="bars"></div></div>
+</div><div class="col">
+<div class="glass"><h3>Кнопки</h3><div class="row" style="margin-top:12px"><button class="sun">Принять заказ</button><button class="ghost">Отменить</button></div></div>
+<div class="glass"><h3>Статусы заказа</h3><div class="row" style="margin-top:12px"><span class="chip" style="color:var(--new)">Новый</span><span class="chip" style="color:var(--accepted)">Принят</span><span class="chip" style="color:var(--cooking)">Готовится</span><span class="chip" style="color:var(--done)">Передан</span><span class="chip" style="color:var(--cancelled)">Отменён</span></div></div>
+<div class="glass"><h3>Вывод ИИ</h3><div class="inner" style="margin-top:12px"><p>Данных пока мало. Выводы появятся после 10 подтверждённых заказов.</p><p class="m" style="margin-top:6px">Под каждым выводом: период, число заказов и формула.</p></div></div>
+</div></div>
+
+<h2>Стекло и размеры</h2><div class="glass t"><table><thead><tr><th>Что</th><th>Значение</th><th>Правило</th></tr></thead><tbody>
+<tr><td>Стекло</td><td><code>rgba(42,21,38,.62)</code>, blur 22px, saturate 150%</td><td>На экранах до 900px blur 14px. Без поддержки blur фон <code>#2A1526</code></td></tr>
+<tr><td>Край стекла</td><td>1px, 18% кремового, сверху 34%</td><td>Верхний край светлее, как блик</td></tr>
+<tr><td>Вложенный блок</td><td>6% кремового, без blur</td><td>Стекло в стекло не вкладывать. Одновременно не больше 8 размытых панелей</td></tr>
+<tr><td>Строка очереди</td><td>Вложенный блок</td><td>Размывается только общая панель, строки нет: список не тормозит</td></tr>
+<tr><td>Скругления</td><td>24 панель, 20 меню, 16 блок, 12 кнопка</td><td>Других значений нет</td></tr>
+<tr><td>Отступы</td><td>4, 8, 12, 16, 20, 24, 32, 56px</td><td>Между панелями 16, внутри панели 20</td></tr>
+<tr><td>Сетка</td><td>до 1240px, колонки 1.9 : 1</td><td>До 900px одна колонка</td></tr>
+<tr><td>Шрифт</td><td>Golos Text: 46/26/18/16/14px</td><td>Жирность 700/700/600/400/400. Главное число 64px, <code>tabular-nums</code>. Меньше 14px не ставить</td></tr>
+<tr><td>Облепиховый градиент</td><td><code>#FFC52E → #FFAB54 → #FFA266</code>, 100°</td><td>Главная кнопка, активный раздел, полосы графика, главное число. Текст на нём <code>#1C0D18</code></td></tr>
+<tr><td>Цветные пятна фона</td><td>непрозрачность до 35%, blur 60px</td><td>Не ярче. Расчётный контраст на самом светлом месте: основной текст 8.3, второстепенный 5.6</td></tr>
+</tbody></table></div>
+
+<h2>Анимации</h2><div class="glass t"><table><thead><tr><th>Событие</th><th>Движение</th><th>Время</th></tr></thead><tbody>
+<tr><td>Фон</td><td>Пятна медленно плывут, только <code>transform</code></td><td>28, 34 и 40 с</td></tr>
+<tr><td>Новый заказ</td><td>Строка опускается на 14px, по ней один раз проходит свет</td><td>620 мс, свет 900 мс</td></tr>
+<tr><td>Смена раздела</td><td>Облепиховая плашка переезжает под название</td><td>320 мс</td></tr>
+<tr><td>Карточка заказа</td><td>Въезжает справа на 24px</td><td>320 мс</td></tr>
+<tr><td>График</td><td>Полосы растут от нуля один раз</td><td>620 мс</td></tr>
+<tr><td>Подтверждение</td><td>Рисуется галочка</td><td>320 мс</td></tr>
+<tr><td>Нажатие</td><td>Кнопка сжимается до 0.98</td><td>180 мс</td></tr>
+</tbody></table><p class="m" style="padding:12px">Кривая <code>cubic-bezier(.2,.8,.2,1)</code>. При <code>prefers-reduced-motion</code> движения нет. Обновление данных не запускает анимацию всего экрана.</p></div>
+
+<h2>Откуда берётся каждая цифра</h2><div class="glass t"><table><thead><tr><th>Показатель</th><th>Формула</th><th>Если данных нет</th></tr></thead><tbody>
+<tr><td>Новые заказы</td><td>Число заказов со статусом «новый»</td><td>0 и «Заказов пока нет»</td></tr>
+<tr><td>Сумма заказов</td><td>Сумма итогов подтверждённых заказов без отменённых. Курьер отдельно: его цену называет оператор</td><td>«Нет заказов за период»</td></tr>
+<tr><td>Средний чек</td><td>Сумма заказов ÷ их число</td><td>Прочерк</td></tr>
+<tr><td>Ожидание</td><td>Сейчас минус время подтверждения гостем</td><td>Прочерк</td></tr>
+<tr><td>Допродажи</td><td>Согласились ÷ предложили, рядом оба числа</td><td>«Ещё не предлагали»</td></tr>
+<tr><td>Дошли до заказа</td><td>Диалоги с заказом ÷ диалоги с подбором</td><td>Прочерк</td></tr>
+<tr><td>Часто ищут</td><td>Сохранённые запросы по кухне и блюду</td><td>«Запросов пока нет»</td></tr>
+<tr><td>Искали и не нашли</td><td>Запросы, на которые в базе нет блюда</td><td>«Таких запросов нет»</td></tr>
+<tr><td>Часто продаются</td><td>Количество по <code>id</code> блюда в неотменённых заказах</td><td>«Продаж пока нет»</td></tr>
+<tr><td>Не продаются</td><td>Блюда базы с нулём продаж за период. Рядом: сколько раз бот их предлагал</td><td>До 10 заказов: «Мало данных для вывода»</td></tr>
+</tbody></table></div>
+
+<h2>Правила для кода</h2><div class="glass"><ul>
+<li>В интерфейсе нет чисел, названий и цен, записанных прямо в коде. Всё приходит из API: <code>/api/orders</code>, <code>/api/analytics</code>, <code>/api/products</code>.</li>
+<li>Каждый ответ API содержит период, время расчёта и размер выборки. Они видны под графиком.</li>
+<li>Выводы ИИ: числа считает код, модель только формулирует. Если в её тексте есть число, которого нет в расчёте, показываем шаблонный вывод.</li>
+<li>Тестовые заказы оформляются через самого бота и помечаются «тест». Их можно скрыть переключателем.</li>
+<li>У каждого экрана четыре состояния: загрузка, пусто, данные, ошибка с кнопкой «Повторить».</li>
+<li>Телефон скрыт, кроме последних двух цифр. Текст гостя выводится через <code>textContent</code>.</li>
+<li>Веб-чат берёт те же переменные. Сообщение гостя на облепиховом градиенте, ответ бота на стекле, поле ввода закреплено снизу.</li>
+<li>Проверка: ширина 360, 768 и 1440px, все кнопки от 44px, видимый фокус, контраст текста от 4.5.</li>
+</ul></div>
+</main><script>{
+const $=i=>document.getElementById(i);
+const R=[['NAN Cakes&Bakes',147],['AFSONA',145],["Traveler's Coffee",137],['Afsona Family',112],['Sarqyt',109],['Wok Point',52],['Taksim Fast Food',50],['Friday',11]];
+for(const[n,v]of R){const d=document.createElement('div');d.className='bar';const a=document.createElement('span'),b=document.createElement('b'),c=document.createElement('span');a.textContent=n;b.style.width=v/147*100+'%';c.textContent=v;d.append(a,b,c);$('bars').append(d)}
+const t=$('tabs'),p=t.querySelector('.pill'),mv=()=>{const b=t.querySelector('[aria-selected=true]');p.style.width=b.offsetWidth+'px';p.style.transform=`translateX(${b.offsetLeft}px)`};
+t.onclick=e=>{const b=e.target.closest('button');if(!b)return;t.querySelectorAll('button').forEach(x=>x.setAttribute('aria-selected',x===b));mv()};
+const ro=new ResizeObserver(mv);ro.observe(t);document.fonts?.ready.then(mv);
+$('play').onclick=()=>{const q=$('queue');q.classList.remove('fresh');void q.offsetWidth;q.classList.add('fresh')};
+}</script></body></html>

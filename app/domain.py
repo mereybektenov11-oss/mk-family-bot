@@ -289,6 +289,8 @@ NoteCode = Literal[
     "payment_simulated",
     "fake_address",
     "one_restaurant",
+    "restaurant_closed",  # word: cannot serve at the wanted time, the nearest one is in Reply.slots
+    "drink_replaced",  # word: the usual pairing (tea with plov) is not on this menu
     "same_text_operator",  # name and description disagree, operator clarifies
 ]
 
@@ -325,7 +327,29 @@ class Reply(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
+EventKind = Literal[
+    "request",  # a wish was understood: cuisine, restaurant, word = dish query
+    "not_found",  # word = what the menu does not have
+    "proposed",  # item_ids of the shown options
+    "upsell_offered",
+    "upsell_accepted",
+    "upsell_declined",
+    "order_confirmed",
+]
+
+
+class Event(BaseModel):
+    """A fact for the owner's analytics (formulas: docs/frontend-spec.html). No phone, address or raw text."""
+
+    kind: EventKind
+    restaurant: RestaurantName | None = None
+    cuisine: Cuisine | None = None
+    item_ids: list[str] = Field(default_factory=list)
+    word: str | None = Field(default=None, max_length=120)
+
+
 class StepResult(BaseModel):
     state: SessionState
     reply: Reply
     order: Quote | None = Field(default=None, description="Set once, when the guest confirms the current quote.")
+    events: list[Event] = Field(default_factory=list)
