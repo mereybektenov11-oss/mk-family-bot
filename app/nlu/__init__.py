@@ -53,6 +53,8 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
             raise TypeError
         patch = model.model_dump(exclude_defaults=True, exclude={"lang", "yes_no", "address", "payment", "option"})
         known = base.model_dump(exclude_defaults=True)
+        if model.action == "recommend" and model.dish_query and not real_dish(model.dish_query):
+            patch.pop("dish_query")  # "мягкое блюдо" is a wish, not a name to look up
         if base.dish_query and not real_dish(base.dish_query) and model.action != "unknown":
             for key in ("action", "dish_query", "quantity"):  # a guess of the rules, the model has read the phrase
                 known.pop(key, None)

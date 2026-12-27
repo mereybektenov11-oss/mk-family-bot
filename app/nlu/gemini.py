@@ -36,7 +36,7 @@ dish_query: the dish in Russian as a menu would name it, 1-4 words, without the 
 cuisine: only if the guest names a cuisine or an unmistakable dish type of it. unknown_restaurant: a named place
 that is not in the list. people counts everyone, children included. budget_kzt in tenge ("пятёрка" = 5000).
 spicy "no" = must not be spicy. exclude: ingredients not wanted. allergies: only if an allergy is stated.
-time.at is 24-hour HH:MM. zone suburb = outside the city.
+time.at is 24-hour HH:MM, time.day only if the guest says "today" or "tomorrow", not for a weekday. zone suburb = outside the city.
 
 Examples:
 нас трое -> {"action":"answer","people":3}

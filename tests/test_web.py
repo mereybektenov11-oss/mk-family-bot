@@ -2,8 +2,11 @@ import logging
 from datetime import datetime
 from uuid import uuid4
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.channels.web import RateLimit
 from app.config import Settings
 from app.domain import Channel, Reply
 from app.main import HideQuery, create_app
@@ -78,3 +81,13 @@ def test_access_log_hides_the_query() -> None:
     record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', args, None)
     assert HideQuery().filter(record)
     assert "secret" not in record.getMessage() and "/webhook/whatsapp" in record.getMessage()
+
+
+def test_flood_of_new_sessions_keeps_known_guests() -> None:
+    limit = RateLimit()
+    limit.check("guest", "a")
+    for i in range(299):
+        limit.check(f"new{i}", f"b{i}")
+    with pytest.raises(HTTPException):
+        limit.check("one more", "c")
+    limit.check("guest", "a")

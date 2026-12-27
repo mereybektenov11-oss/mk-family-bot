@@ -100,7 +100,11 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     @application.middleware("http")
     async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         size = request.headers.get("content-length", "")
-        if request.method == "POST" and request.url.path.startswith("/api/") and not size.isdecimal():
+        if (
+            request.method == "POST"
+            and request.url.path.startswith("/api/")
+            and (not size.isdecimal() or "transfer-encoding" in request.headers)
+        ):
             response: Response = JSONResponse({"detail": "Нужен заголовок Content-Length."}, 411)
         elif request.url.path.startswith("/api/") and size.isdecimal() and int(size) > MAX_BODY:
             response = JSONResponse({"detail": "Слишком большой запрос."}, 413)
