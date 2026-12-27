@@ -116,6 +116,8 @@ class TimeWish(BaseModel):
     in_minutes: int | None = Field(default=None, ge=0, le=7 * 24 * 60)
     at: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     day: Literal["today", "tomorrow"] | None = None
+    vague: bool = Field(default=False, description=""" "в 8": the evening is meant once the morning has passed.""")
+    date: str | None = Field(default=None, max_length=5, description="31-12, or wd1..wd7, or +2 for послезавтра.")
 
 
 class DishWish(BaseModel):
@@ -295,6 +297,8 @@ ReplyKind = Literal[
     "fallback",
 ]
 
+UNNAMED = "аллерген не назван"
+"""Stands in `allergies` until the guest says what the allergy is to."""
 NoteCode = Literal[
     "spicy_dish",  # item: a dish is spicy
     "spicy_warning",  # item: not spicy, but the site text warns (pepper on the side, "пикантный")

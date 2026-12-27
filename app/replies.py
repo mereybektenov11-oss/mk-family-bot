@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 
-from app.domain import Note, ProposedSet, Reply, ReplyLine, SlotInfo
+from app.domain import UNNAMED, Note, ProposedSet, Reply, ReplyLine, SlotInfo
 
 MONTHS_RU = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября"]
 MONTHS_RU += ["ноября", "декабря"]
@@ -250,6 +250,13 @@ class _Text:
                 tr(
                     "С этим не помогу, я занимаюсь только заказами еды в MK Family.",
                     "Бұған көмектесе алмаймын, мен тек MK Family мейрамханаларынан тапсырыс қабылдаймын.",
+                )
+            )
+        if d.get("other_day"):
+            self.block(
+                tr(
+                    "Заказы принимаю только на сегодня и завтра.",
+                    "Тапсырысты тек бүгінге және ертеңге қабылдаймын.",
                 )
             )
         if d.get("identity"):
@@ -549,9 +556,14 @@ class _Text:
                 )
             )
         if found := self.notes("allergy_operator"):
-            words = ", ".join(dict.fromkeys(n.word or "" for n in found))
+            words = ", ".join(dict.fromkeys(n.word or "" for n in found if n.word != UNNAMED))
             out.append(
                 tr(
+                    "На что именно аллергия? Напишите, я передам оператору.",
+                    "Нақты неге аллергия? Жазыңыз, операторға беремін.",
+                )
+                if not words
+                else tr(
                     f"Аллергию ({words}) записал для оператора. Обещать, что аллергена точно нет, не могу.",
                     f"Аллергияны ({words}) операторға жазып қойдым. Аллерген мүлде жоқ деп уәде бере алмаймын.",
                 )

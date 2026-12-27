@@ -1,8 +1,9 @@
 """Deterministic intent extraction with position-preserving masking."""
 
 import re
+from collections.abc import Callable
 
-from app.domain import Action, DishWish, Intent, Lang, TimeWish
+from app.domain import UNNAMED, Action, DishWish, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import lexicon as lex
 from app.text import fold
@@ -39,7 +40,7 @@ COMMANDS: dict[Action, str] = {
         r"переведи\w* (?:\w+ ){0,3}(?:на|текст)|(?:какая|кандай) (?:\w+ )?(?:погода|ауа райы)|курс (?:доллар|валют|рубл)\w*|такси|"
         r"(?:вызов\w*|вызвать|вызови\w*) (?!оператор)\w+"
     ),
-    "cancel": r"отмена|ничего не (?:надо|нужно|хочу)|керек емес(?: болды)?|отменить(?: заказ)?|отмени(?: заказ)?|бас тарту\w*|отменя\w*",
+    "cancel": r"отмена|ничего не (?:надо|нужно|хочу)|керек емес(?: болды)?|отмени(?:те|ть)?(?: (?:мой|весь|этот|наш))?(?: заказ)?|токтат\w*|бас тарту\w*|отменя\w*",
     "operator": (
         r"оператор\w*|менеджер\w*|жив\w* человек\w*|с человеком|позовите \w*|жалоб\w*|пожаловаться|"
         r"тири адам\w*|адаммен сойлес\w*"
@@ -169,7 +170,7 @@ RU_WORDS = (
 )
 GREETING = r"ты кто|кто ты|вы кто|что (?:ты |вы )?умее\w*|привет\w*|здравствуй\w*|добрый (?:день|вечер)|салем\w*"
 KK_WORDS = (
-    r"маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
+    r"палау|кешк[еи]|маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
     r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен\w*|бола ма|болсын|бер(?:уге|ейин|есиз\w*)|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
     r"бар|тауык\w*|балык\w*|кос(?:ыныз|а салы\w*)|бер(?:иниз|ши)|кайда|кашан|калайсыз\w*|бизге|ушин|"
@@ -187,7 +188,7 @@ HOURS = {
 }
 KK_HOURS = {word: i for i, word in enumerate(lex.KK, 1)} | {"он бир": 11, "он еки": 12}
 KK_CLOCK = (
-    r"(сагат|кешки|туски|танги|танертенги|тунги)(?: (?:сагат|кешки|туски|танги|тунги))?\s+("
+    r"(сагат|кешк[еи]|туски|танги|танертенги|тунги)(?: (?:сагат|кешк[еи]|туски|танги|тунги))?\s+("
     + "|".join(sorted(KK_HOURS, key=len, reverse=True))
     + r"|\d{1,2})(?:-?(?:ге|ке|га|ка|де|да|те|та|лерге|ларга))?(?: жарым\w*)?"
 )
@@ -207,7 +208,34 @@ SWAP = r"(?:замени|поменяй|смени|ауыстыр)\w*"
 PREPOSITIONS = ("с", "со", "из", "под")
 DATE = (
     r"\d{1,2} (?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр|"
-    r"желтоксан|кантар)\w*"
+    r"кантар|акпан|наурыз|сауир|мамыр|маусым|шилде|тамыз|кыркуйек|казан|караша|желтоксан)\w*"
+)
+MONTHS = (
+    "январ|кантар",
+    "феврал|акпан",
+    "март|наурыз",
+    "апрел|сауир",
+    "ма[йя]|мамыр",
+    "июн|маусым",
+    "июл|шилде",
+    "август|тамыз",
+    "сентябр|кыркуйек",
+    "октябр|казан",
+    "ноябр|караша",
+    "декабр|желтоксан",
+)
+WEEKDAYS = (
+    "понедельник|дуйсенби",
+    "вторник|сейсенби",
+    "сред[ау]|сарсенби",
+    "четверг|бейсенби",
+    "пятниц|жума",
+    "суббот|(?<!\\w)сенби",
+    "воскресень|жексенби",
+)
+WEEKDAY = (
+    r"(?:в|во|на|к) (?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)|"
+    r"(?:дуйсенби|сейсенби|сарсенби|бейсенби|жума|сенби|жексенби)(?:де|да|ге|га)?(?: куни)?"
 )
 INDIFFERENT = (
     r"все равно|что угодно|что хотите|на ваше усмотрение|бари ?бир|манызды емес|без разницы|не ?важно|"
@@ -255,7 +283,10 @@ OBJECT = (
 
 # Pieces of longer phrases, "алып таста", are not typos either.
 FRAGMENTS = frozenset(
-    re.findall("[а-я]{4,}", "|".join((FAMILIAR, HALF_PAST, KK_CLOCK, DONE, AGREE, OBJECT)) + " половина половине")
+    re.findall(
+        "[а-я]{4,}",
+        "|".join((FAMILIAR, HALF_PAST, KK_CLOCK, DONE, AGREE, OBJECT)) + " половина половине " + " ".join(HOURS),
+    )
 )
 MAX_CHARS = 1000
 
@@ -300,6 +331,23 @@ def swapped(s: str) -> tuple[tuple[int, int], tuple[int, int]] | None:
 
 def timing(s: str, intent: Intent, ctx: NluContext) -> str:
     wish = TimeWish()
+    pattern = (
+        r"(?<![\w.])((?:в|к|сагат|кешк[еи]) (?:[01]?\d|2[0-3]))[.-]([0-5]\d)(?![\d.]| ?(?:человек|адам|порци|тыс))"
+    )
+    s = re.sub(pattern, r"\1:\2", s)  # "в 18.30", "к 19-45"
+    if "time" in ctx.pending and re.fullmatch(r"\W*(?:[01]?\d|2[0-3])[.-][0-5]\d\W*", s):
+        s = re.sub(r"(\d)[.-](\d)", r"\1:\2", s)
+    # 7: other days are read only to say honestly that they are not taken.
+    if m := find("послезавтра|бурсигуни|арги куни", s):
+        wish.date = "+2"
+        s = mask(s, m)
+    elif m := find(DATE, s):
+        month = next(i for i, root in enumerate(MONTHS, 1) if re.match(root, m[0].split()[1]))
+        wish.date = f"{int(m[0].split()[0])}-{month}"
+        s = mask(s, m)
+    elif m := find(WEEKDAY, s):
+        wish.date = f"wd{next(i for i, root in enumerate(WEEKDAYS, 1) if re.search(root, m[0]))}"
+        s = mask(s, m)
     if m := find("завтра|ертен(?:ге|ги)?|сегодня|бугин(?:ге)?", s):
         wish.day = "tomorrow" if m[0].startswith(("завтра", "ертен")) else "today"
         s = mask(s, m)
@@ -315,10 +363,11 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
     if not wish.at and (m := find(KK_CLOCK, s)):
         hour = int(m[2]) if m[2].isdecimal() else KK_HOURS[m[2]]
         night = re.search("танги|танертенги|тунги", m[0])
-        if 1 <= hour <= 11 and ("кешки" in m[0] or ("туски" in m[0] and hour <= 6) or (hour <= 7 and not night)):
+        if 1 <= hour <= 11 and ("кешк" in m[0] or ("туски" in m[0] and hour <= 6) or (hour <= 7 and not night)):
             hour += 12
         if hour < 24:
             wish.at = f"{hour:02}:{30 if 'жарым' in m[0] else 0:02}"
+            wish.vague = 8 <= hour <= 11 and not night
             s = mask(s, m)
     # "к двум часам дня", "в семь вечера": words become digits of the same length.
     spoken = (
@@ -342,12 +391,10 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
             hour = 0
         if hour < 24:
             wish.at = f"{hour:02}:{m[2] or '00'}"
+            wish.vague = not part and not m[2] and 8 <= hour <= 11
         s = mask(s, m)
     elif m := find("к обеду", s):
         wish.at = "13:00"
-        s = mask(s, m)
-    # A calendar date is not supported: it must not become the number of guests.
-    if m := find(DATE, s):
         s = mask(s, m)
     if m := find(r"(?:через )?(полтора|жарты|\d{1,5})?\s*(час\w*|минут\w*|мин|сагаттан|минуттан)(?: кейин)?", s):
         n = m[1] or "1"
@@ -356,7 +403,7 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
             wish.in_minutes = minutes
         s = mask(s, m)
     clock = (
-        r"(?:(в|к|на|сагат|(?:кешки|танги|тунги)(?: сагат)?) )?([01]?\d|2[0-3])(?::([0-5]\d))?"
+        r"(?:(в|к|на|сагат|(?:кешк[еи]|танги|тунги)(?: сагат)?) )?([01]?\d|2[0-3])(?::([0-5]\d))?"
         r"( вечера| утра|-?(?:да|де|та|те|га|ге|ка|ке))?"
     )
     for m in () if wish.at else re.finditer(r"(?<!\w)" + clock + r"(?![\w:])", s):
@@ -364,11 +411,12 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
             continue
         hour = int(m[2])
         prefix = m[1] or ""
-        evening = m[4] == " вечера" or prefix.startswith("кешки")
+        evening = m[4] == " вечера" or prefix.startswith("кешк")
         morning = m[4] == " утра" or prefix.startswith(("танги", "тунги"))
         if 1 <= hour <= 11 and (evening or (not m[3] and hour <= 7 and not morning)):
             hour += 12
         wish.at = f"{hour:02}:{m[3] or '00'}"
+        wish.vague = 8 <= hour <= 11 and not m[3] and not morning
         s = mask(s, m)
         break
     if wish.model_fields_set:
@@ -498,7 +546,9 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
             intent.budget_kzt = n
             intent.budget_scope = "total"
         s = mask(s, m)
-    if intent.children is None and find("с ребенком|для ребенка|детск\\w*|балалар\\w*", s):
+    if intent.children is None and find(
+        "(?:с|и|плюс|для|на) (?:одн\\w+ )?(?:ребен\\w+|малыш\\w*)|детск\\w*|балалар\\w*|(?:бир )?баламен", s
+    ):
         intent.children = 2 if find(r"балалар\w*", s) else 1
     if adults and adults + (intent.children or 0) <= 500:
         intent.people = adults + (intent.children or 0)
@@ -509,7 +559,47 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
     return s
 
 
-def diet(s: str, intent: Intent) -> str:
+def ingredient(word: str) -> str | None:
+    """The food named by a word, with Kazakh endings: "сутке", "жангакты"."""
+    return next(
+        (name for name, p in lex.INGREDIENTS.items() if re.fullmatch(f"(?:{p})(?:[кг][еа]|[тднд][иы]|м?ен)?", word)),
+        None,
+    )
+
+
+def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, open_question: bool) -> str:
+    """Any clear way to say that some food is not possible. The operator is told about each one."""
+    found = []
+    ban = r"нельзя|не перен[оа]\w+|непереносимост\w+|жей алма\w*|жеуге болмай\w*|болмайды"
+    for pattern in (rf"\b(\w+)(?: \w+)? (?:{ban})\b", rf"\b(?:{ban}) (?:на )?(\w+)"):
+        found += [(m[1], m) for m in re.finditer(pattern, s) if ingredient(m[1])]
+    denied = find(r"(?:нет|без|жок) (?:\w+ )?аллерги\w*|аллерги\w* (?:\w+ )?(?:нет|жок)", s)
+    mention = None if denied else find(r"аллерги\w*", s)
+    if denied:
+        s = mask(s, denied)
+    if mention and not re.match(r"\W*на \w", s[mention.end() :]):
+        start = max(s.rfind(mark, 0, mention.start()) for mark in ".!?") + 1
+        wish = re.search(
+            r"[.!?]|(?<!\w)(?:хо(?:чу|тим|чется)|дай\w*|закаж\w*|можно|посовет\w*|что|бер(?:ин|ш)\w*|керек)(?!\w)",
+            s[mention.end() :],
+        )
+        end = mention.end() + wish.start() if wish else len(s)
+        found += [(m[0], m) for m in re.compile(r"\w+").finditer(s, start, end) if ingredient(m[0])]
+        dative = re.search(r"(\w{4,})(?:ке|ге|ка|га) $", s[start : mention.start()])
+        if not found and dative:  # an unknown food: "кулпынайга аллергиям бар"
+            found.append((dative[1], mention))
+        s = mask(s, mention)
+        if not found:
+            intent.allergies = [UNNAMED]
+    if open_question and not found and not mention and not denied and len(s.split()) <= 6:
+        found += [(m[0], m) for m in re.finditer(r"\w+", s) if ingredient(m[0])]
+    for word, m in found:
+        record(word, intent.allergies)
+        s = mask(s, m)
+    return s
+
+
+def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     if m := find(
         NOT_SPICY,
         s,
@@ -526,13 +616,22 @@ def diet(s: str, intent: Intent) -> str:
     ):
         intent.vegetarian = True
 
+    if find(r"веган\w*", s):
+        intent.vegetarian = True
+        intent.exclude = ["молоко", "сыр", "яйца"]
+
     def record(word: str, target: list[str]) -> None:
-        name = next((name for name, pattern in lex.INGREDIENTS.items() if re.fullmatch(pattern, word)), word)
+        name = ingredient(word) or word
         if name not in target and len(target) < 10 and name not in ("разницы", "острого"):
             target.append(name)
 
+    s = allergy(s, record, intent, open_question)
+    for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
+        if ingredient(m[1]) or lex.dish_word(m[1]):
+            record(m[1], intent.exclude)
+            s = mask(s, m)
     for m in re.finditer(r"\b(\w+) не (?:ем|едим|люблю|любим)\b(?: (?:совсем|вообще))?", s):
-        if any(re.fullmatch(p, m[1]) for p in lex.INGREDIENTS.values()):
+        if ingredient(m[1]):
             record(m[1], intent.exclude)
             s = mask(s, m)
     for m in re.finditer(r"\b(аллерги\w* на|без|кроме|не люблю|не ем) (\w+)", s):
@@ -549,10 +648,10 @@ def diet(s: str, intent: Intent) -> str:
             record(extra[1], target)
             end = extra.end()
             s = mask(s, extra)
-    for m in re.finditer(r"\b(\w+)( не ем| жемей\w*| аллергия\w*|сыз|сиз)\b", s):
+    for m in re.finditer(r"\b(\w+)( не ем| жемей\w*|сыз|сиз)\b", s):
         if m[2] in ("сыз", "сиз") and not any(re.fullmatch(p, m[1]) for p in lex.INGREDIENTS.values()):
             continue  # a polite verb ending, "аласыз"
-        record(m[1], intent.allergies if "аллерг" in m[2] else intent.exclude)
+        record(m[1], intent.exclude)
         s = mask(s, m)
     return s
 
@@ -694,11 +793,15 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         intent.lang = "ru"
     said = re.findall(r"\w+", s)
     whole = s
+    asks_back = False
     done = "upsell" in ctx.pending and said == ["болды"]  # "that is all", not "agreed"
     if (short == "керек" and ctx.pending) or (
         not done and ((find(YES, short) and re.fullmatch(YES, short)) or only(said, YES_STRONG, YES_FILL))
     ):
-        intent.yes_no = "yes"
+        if "confirm" in ctx.pending and "?" in s:
+            asks_back = True  # "всё верно?" is a question, not a consent
+        else:
+            intent.yes_no = "yes"
     elif done or only(said, NO_STRONG, NO_FILL) or re.match(r"^(нет|жок)[,\s]+(?:лучше |без )", short):
         intent.yes_no = "no"
     for i, ordinal in enumerate(
@@ -709,9 +812,13 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if m := re.fullmatch(r"(?:вариант|номер|№|нуска)\s*(\d{1,2})|(\d{1,2})\s*(?:вариант|номер|нуска)", short):
         n = int(m[1] or m[2])
         intent.option = n if 1 <= n <= 10 else None
+    if "confirm" in ctx.pending and "?" in s and intent.yes_no != "no" and find(AGREE, s) and len(said) <= 4:
+        asks_back = True
     if find(DONE, s) and "upsell" in ctx.pending:
         intent.yes_no = "no"
     commands = {action for action, pattern in COMMANDS.items() if find(pattern, s)}
+    if asks_back:
+        commands.add("show_cart")
     if intent.yes_no == "no" and (ctx.pending or ctx.has_cart):
         commands.discard("cancel")  # "больше ничего не надо" ends the choice, not the order
     indifferent = bool(ctx.pending and find(INDIFFERENT, s))
@@ -766,7 +873,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         intent.payment = "cash" if m[0].startswith(("нал", "кол")) else "card" if m[0].startswith("карт") else "kaspi"
         s = mask(s, m)
     s = timing(s, intent, ctx)
-    s = diet(s, intent)
+    s = diet(s, intent, ctx.allergy_open)
     if re.search("доставк|жеткиз|курьер", fold(text)) and find("бесплатно|тегин", s) and "manipulation" in commands:
         rest = re.sub(r"(?<!\w)(?:бесплатно|тегин)(?!\w)", " ", s)
         if not find(COMMANDS["manipulation"], rest):  # "доставка платная или бесплатно?" asks about the terms

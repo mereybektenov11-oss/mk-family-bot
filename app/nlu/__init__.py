@@ -18,6 +18,7 @@ class NluContext(BaseModel):
     lang: Lang = "ru"
     pending: list[Pending] = Field(default_factory=list)
     has_cart: bool = False
+    allergy_open: bool = Field(default=False, description="An allergy was mentioned, but not to what.")
 
 
 class Parsed(BaseModel):

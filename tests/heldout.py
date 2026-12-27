@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.domain import TZ, Intent, Reply, SessionState
+from app.domain import TZ, UNNAMED, Intent, Reply, SessionState
 from app.engine import step
 from app.nlu import NluContext
 from app.nlu.rules import parse
@@ -104,7 +104,12 @@ async def play(understand: Any, turns: list[dict[str, Any]], now: datetime) -> l
     state = SessionState(session_id="heldout")
     result = []
     for turn in turns:
-        ctx = NluContext(lang=state.lang, pending=state.pending, has_cart=bool(state.cart))
+        ctx = NluContext(
+            lang=state.lang,
+            pending=state.pending,
+            has_cart=bool(state.cart),
+            allergy_open=UNNAMED in state.slots.allergies,
+        )
         after = step(menu(), state, await understand(turn["text"], ctx), now)
         result.append((turn["text"], after.reply, problems(turn.get("expect", {}), after.reply, state, after.state)))
         state = after.state

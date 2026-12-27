@@ -38,7 +38,7 @@ class RateLimit:
             self.cleanup = now + 60
         # The shared limit stops only new sessions, so a flood does not cut off guests who are already ordering.
         shared = [] if self.hits.get(session) else [("new", 300)]
-        keys = [(session, 30), ("ip:" + address, 120), *shared]
+        keys = [(session, 30), ("ip:" + address, 120), ("all", 1200), *shared]
         for key, limit in keys:
             bucket = self.hits.get(key)
             if bucket:

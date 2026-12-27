@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Any
 
 from app.config import ROOT
-from app.domain import TZ, CartLine, ProposedSet, Quote, Reply, ReplyLine, SessionState, SlotInfo, Stage
+from app.domain import TZ, UNNAMED, CartLine, ProposedSet, Quote, Reply, ReplyLine, SessionState, SlotInfo, Stage
 from app.engine import step
 from app.menu import Menu, load_menu
 from app.nlu import NluContext
@@ -75,7 +75,12 @@ class Chat:
         self.orders: list[Quote] = []
 
     def say(self, text: str, now: datetime | None = None) -> Reply:
-        ctx = NluContext(lang=self.state.lang, pending=self.state.pending, has_cart=bool(self.state.cart))
+        ctx = NluContext(
+            lang=self.state.lang,
+            pending=self.state.pending,
+            has_cart=bool(self.state.cart),
+            allergy_open=UNNAMED in self.state.slots.allergies,
+        )
         before = self.state.model_copy(deep=True)
         previous = self.state
         result = step(menu(), self.state, parse(text, ctx).intent, now or self.now)

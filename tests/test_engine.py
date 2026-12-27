@@ -1,5 +1,5 @@
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -190,3 +190,102 @@ def test_session_does_not_grow_without_end() -> None:
         chat.say(f"аллергия на {words}")
     assert len(chat.state.slots.allergies) <= 20 and len(chat.state.operator_notes) <= 31
     assert any("больше" in note for note in chat.state.operator_notes)
+
+
+# Found by an independent review that talked to the bot.
+
+
+@pytest.mark.parametrize("text", ["правильно?", "все верно?", "Подтверждаю?", "дұрыс па?"])
+def test_a_question_does_not_confirm(text: str) -> None:
+    chat = cart_chat(("MK009", 1), fulfilment="pickup", time={"asap": True}, payment="card")
+    chat.say("дальше")
+    chat.say(text)
+    assert not chat.orders and chat.state.pending == ["confirm"]
+    chat.say("да")
+    assert len(chat.orders) == 1
+
+
+@pytest.mark.parametrize(("text", "hour"), [("к семи", 19), ("в 8", 20), ("сағат 8-де", 20), ("кешке 8-де", 20)])
+def test_spoken_hours_in_the_afternoon(text: str, hour: int) -> None:
+    chat = cart_chat(("MK009", 1), fulfilment="pickup", payment="card")
+    chat.say("дальше")
+    slot = slot_of(chat.say(text, at(15, 0)), "pickup")
+    assert slot.at == at(hour, 0) and len(chat.state.cart) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "moment"), [("в 18.30", at(18, 30)), ("в 18-30", at(18, 30)), ("к 19.45", at(19, 45))]
+)
+def test_minutes_after_a_dot(text: str, moment: datetime) -> None:
+    chat = cart_chat(("MK009", 1), fulfilment="pickup", payment="card")
+    chat.say("дальше")
+    assert slot_of(chat.say(text), "pickup").at == moment
+
+
+@pytest.mark.parametrize("text", ["31 декабря в 20:00", "послезавтра в 15:00", "в пятницу в 19:00", "жұмада 19:00-де"])
+def test_far_days_are_refused_honestly(text: str) -> None:
+    chat = cart_chat(("MK009", 1), fulfilment="pickup", payment="card")
+    chat.say("дальше")
+    reply = chat.say(text)
+    assert not chat.state.slots.time and reply.data.get("other_day") and "time" in chat.state.pending
+
+
+def test_day_change_keeps_the_hour() -> None:
+    chat = cart_chat(("MK009", 1), fulfilment="pickup", payment="card")
+    chat.say("дальше")
+    chat.say("в 18:00")
+    chat.say("жоқ, ертең болсын")
+    wish = chat.state.slots.time
+    assert wish and wish.day == "tomorrow" and wish.at == "18:00"
+
+
+@pytest.mark.parametrize("text", ["отмените мой заказ пожалуйста", "тапсырысты тоқтатыңыз"])
+def test_cancel_in_other_words(text: str) -> None:
+    chat = cart_chat(("MK009", 1))
+    chat.say(text)
+    assert not chat.state.cart and chat.state.stage == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("text", "food"),
+    [
+        ("у ребенка аллергия, молоко нельзя", "молоко"),
+        ("аллергия орехи", "орехи"),
+        ("аллергия: орехи. хочу пахлаву", "орехи"),
+        ("орехи мне нельзя, хочу десерт", "орехи"),
+        ("мне нельзя глютен", "глютен"),
+        ("не переношу лактозу", "лактоза"),
+        ("жаңғақ жей алмаймын", "орехи"),
+        ("сүтке аллергиям бар", "молоко"),
+    ],
+)
+def test_every_way_to_name_an_allergy(text: str, food: str) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert chat.state.slots.allergies == [food]
+
+
+def test_allergy_without_a_food_is_asked_about() -> None:
+    chat = Chat()
+    assert "На что именно" in chat.say("у меня аллергия").text
+    chat.say("на орехи")
+    assert chat.state.slots.allergies == ["орехи"]
+    chat = Chat()
+    chat.say("аллергии нет, хочу плов")
+    assert not chat.state.slots.allergies
+
+
+def test_refused_food_is_not_offered() -> None:
+    reply = Chat().say("мы не едим говядину, хотим плов на 3")
+    assert all("говя" not in menu().get(line.item_id).description.lower() for o in reply.options for line in o.lines)
+    reply = Chat().say("не хочу плов")
+    assert not any("плов" in line.name.lower() for o in reply.options for line in o.lines)
+    chat = Chat()
+    chat.say("я веган")
+    assert chat.state.slots.vegetarian
+
+
+def test_one_child_counts() -> None:
+    chat = Chat()
+    chat.say("нас двое взрослых и ребенок")
+    assert (chat.state.slots.people, chat.state.slots.children) == (3, 1)

@@ -7,9 +7,11 @@ import json
 import re
 from datetime import datetime, timedelta
 from functools import lru_cache
+from typing import Literal, cast
 
 from app import planner, replies, rules
 from app.domain import (
+    UNNAMED,
     Button,
     CartLine,
     Event,
@@ -80,6 +82,14 @@ def _word(value: str | None) -> str | None:
         and not re.search(r"\d|\b(?:ул|улица|дом|адрес|кв|мкр|проспект|көше|үй|пәтер)\b", value, re.I)
     ):
         return value
+    return None
+
+
+def _day(date: str, now: datetime) -> Literal["today", "tomorrow"] | None:
+    """Orders are taken for today and tomorrow. A named date or weekday may be one of them."""
+    for name, day in (("today", now), ("tomorrow", now + timedelta(days=1))):
+        if date in (f"{day.day}-{day.month}", f"wd{day.isoweekday()}"):
+            return cast(Literal["today", "tomorrow"], name)
     return None
 
 
@@ -173,6 +183,8 @@ class _Turn:
                 setattr(x, key, list(dict.fromkeys(getattr(x, key) + words))[:MAX_WORDS])
             elif key == "time" and value and value.at and not value.day and x.time and x.time.day:
                 x.time = value.model_copy(update={"day": x.time.day})  # "tomorrow", then "better at 13:00"
+            elif key == "time" and value and value.day and not (value.at or value.asap) and x.time and x.time.at:
+                x.time = x.time.model_copy(update={"day": value.day})  # "at 18:00", then "no, tomorrow"
             elif value is not None and value != "unknown":
                 setattr(x, key, value)
         if i.address and not x.zone:
@@ -184,6 +196,9 @@ class _Turn:
                 x.cuisine = None
             else:
                 x.restaurant = None
+        if len(x.allergies) > 1 and UNNAMED in x.allergies:
+            x.allergies.remove(UNNAMED)
+            self.s.operator_notes = [note for note in self.s.operator_notes if UNNAMED not in note]
         for word in (allergy[:MAX_WORD] for allergy in i.allergies):
             msg = f"Аллергия: {word}"
             if msg not in self.s.operator_notes and len(self.s.operator_notes) < MAX_NOTES:
@@ -628,6 +643,13 @@ class _Turn:
             return self.finish("already_confirmed" if s.stage == "handed_off" else "cancelled")
 
         old = x.model_copy()
+        if i.time and i.time.date:
+            day = _day(i.time.date, self.now)
+            if day:
+                i.time = i.time.model_copy(update={"day": day, "date": None})
+            else:
+                r.data["other_day"] = True
+                i.time = x.time = None
         self.merge()
         changed = old != x
         if changed and s.quote:
@@ -720,7 +742,8 @@ class _Turn:
         ):
             if i.time or i.fulfilment:
                 names = {o.restaurant for o in s.options}
-                self.times(next(iter(names)) if len(names) == 1 else None)
+                if len(names) == 1 or x.fulfilment != "pickup":
+                    self.times(next(iter(names)) if len(names) == 1 else None)
                 return self.finish("time")
             return self.finish("question")
         if (

@@ -14,7 +14,7 @@ from threading import Lock
 from typing import ClassVar
 
 from app import engine, nlu, replies
-from app.domain import Channel, Intent, Reply, SessionState, StepResult
+from app.domain import UNNAMED, Channel, Intent, Reply, SessionState, StepResult
 from app.menu import Menu
 from app.nlu import IntentProvider, NluContext
 from app.store import Store
@@ -74,7 +74,12 @@ class Bot:
             ):
                 return None
             state = await asyncio.to_thread(self.store.load_state, session_id) or SessionState(session_id=session_id)
-            ctx = NluContext(lang=state.lang, pending=state.pending, has_cart=bool(state.cart))
+            ctx = NluContext(
+                lang=state.lang,
+                pending=state.pending,
+                has_cart=bool(state.cart),
+                allergy_open=UNNAMED in state.slots.allergies,
+            )
             lang = state.lang
             try:
                 intent = await nlu.understand(text, ctx, self.provider)
