@@ -270,6 +270,12 @@ class Menu:
             group=item.group,
         )
 
+    def named(self, item: MenuItem, query: str) -> bool:
+        """All meaningful terms must occur in this name, without fuzzy menu ranking."""
+        name = roots(fold(item.name))
+        terms = [w for w in tokens(fold(query)) if w not in _STOP]
+        return bool(terms) and all((_ALIASES.get(stem(w), roots(w)) | roots(w)) & name for w in terms)
+
     def mentions(self, item: MenuItem, word: str) -> bool:
         words = roots(f"{item.name} {item.composition} {item.description}")
         terms = roots(word)

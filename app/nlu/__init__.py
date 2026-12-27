@@ -52,7 +52,10 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         model = await provider.extract(text, ctx)
         if not isinstance(model, Intent):
             raise TypeError
-        patch = model.model_dump(exclude_defaults=True, exclude={"lang", "yes_no", "address", "payment", "option"})
+        patch = model.model_dump(
+            exclude_defaults=True,
+            exclude={"lang", "yes_no", "address", "payment", "option", "consent", "keep_only", "additive"},
+        )
         known = base.model_dump(exclude_defaults=True)
         if model.action == "recommend" and model.dish_query and not real_dish(model.dish_query):
             patch.pop("dish_query")  # "мягкое блюдо" is a wish, not a name to look up
