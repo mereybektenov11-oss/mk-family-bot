@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Protocol
 
 from pydantic import BaseModel, Field
 
 from app.domain import Intent, Lang, Pending
+from app.llm.errors import LLMError
 
 
 class NluContext(BaseModel):
@@ -29,4 +32,30 @@ class IntentProvider(Protocol):
 
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
-    raise NotImplementedError
+    from app.nlu.rules import parse
+
+    result = parse(text, ctx)
+    base = result.intent
+    if provider is None or result.confident or "address" in ctx.pending or base.address:
+        return base
+    if sum(ch.isdigit() for ch in text) >= 7 or re.search(
+        (
+            r"\b(?:ул|мкр|пр|д|дом|кв|подъезд|адрес|проспект|улица|көше|үй|пәтер)\b|"
+            r"\b[a-zа-яәғқңөұүіһ]{3,}\s*,?\s*\d"
+        ),
+        text,
+        re.I,
+    ):
+        return base
+    try:
+        model = await provider.extract(text, ctx)
+        if not isinstance(model, Intent):
+            raise TypeError
+        patch = model.model_dump(exclude_defaults=True, exclude={"lang", "yes_no", "address", "payment", "option"})
+        known = base.model_dump(exclude_defaults=True)
+        if base.time and "time" in patch:
+            known["time"] = patch["time"] | base.time.model_dump(exclude_defaults=True)
+        return Intent.model_validate(patch | known | {"lang": base.lang}, strict=True)
+    except (LLMError, ValueError, TypeError) as exc:
+        logging.getLogger(__name__).warning("%s", type(exc).__name__)
+        return base

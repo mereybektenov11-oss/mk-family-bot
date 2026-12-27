@@ -1,1 +1,10 @@
-{}
+{
+  "MK015": {"serves": 6, "serves_estimated": true, "why": "1450 g durum platter at about 235 g per person"},
+  "MK260": {"serves": 2, "serves_estimated": true, "why": "Company combo with two soups and two udon portions"},
+  "MK325": {"serves": 6, "serves_estimated": true, "why": "1500 g grill platter at about 235 g per person"},
+  "MK329": {"serves": 11, "serves_estimated": true, "why": "2600 g grill platter at about 235 g per person"},
+  "MK330": {"serves": 5, "serves_estimated": false, "why": "Description explicitly states 5-6 guests"},
+  "MK331": {"serves": 3, "serves_estimated": true, "why": "700 g company platter at about 235 g per person"},
+  "MK484": {"serves": 3, "serves_estimated": true, "why": "Company set containing three full rolls"},
+  "MK572": {"serves": 6, "serves_estimated": true, "why": "1400 g banquet platter at about 235 g per person"}
+}

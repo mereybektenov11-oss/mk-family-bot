@@ -98,6 +98,9 @@ Action = Literal[
     "info",  # hours, delivery terms, address of a restaurant
     "answer",  # answer to the pending question
     "unknown",
+    "cheaper",  # "а подешевле?"
+    "another",  # "другой вариант"
+    "thanks",
 ]
 
 
