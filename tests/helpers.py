@@ -9,10 +9,10 @@ from functools import lru_cache
 from typing import Any
 
 from app.config import ROOT
-from app.domain import TZ, UNNAMED, CartLine, ProposedSet, Quote, Reply, ReplyLine, SessionState, SlotInfo, Stage
+from app.domain import TZ, CartLine, ProposedSet, Quote, Reply, ReplyLine, SessionState, SlotInfo, Stage
 from app.engine import step
 from app.menu import Menu, load_menu
-from app.nlu import NluContext
+from app.nlu import context
 from app.nlu.rules import parse
 
 NOW = datetime(2026, 12, 28, 15, 0, tzinfo=TZ)
@@ -75,12 +75,7 @@ class Chat:
         self.orders: list[Quote] = []
 
     def say(self, text: str, now: datetime | None = None) -> Reply:
-        ctx = NluContext(
-            lang=self.state.lang,
-            pending=self.state.pending,
-            has_cart=bool(self.state.cart),
-            allergy_open=UNNAMED in self.state.slots.allergies,
-        )
+        ctx = context(menu(), self.state)
         before = self.state.model_copy(deep=True)
         previous = self.state
         result = step(menu(), self.state, parse(text, ctx).intent, now or self.now)

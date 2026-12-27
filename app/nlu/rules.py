@@ -331,6 +331,20 @@ PICKUP = (
     r"(?:сам[аи]? )?забер(?:у|ем)(?: сам[аи]?)?|забира?ть (?:буду|будем)|алып кет\w*|акет(?:ем\w*|у)"
 )
 ORDER_MARK = r"закаж\w*|заказат\w*|хоч\w*|хотим|добав\w*|дай(?:те)?|возьм\w*|бериниз\w*|косыныз\w*|керек|еще|тагы"
+PORTION = (
+    r"(?:на )?(?:сколько|скольких|скольки) (?:человек|чел|персон|людей|гостей)(?: \w+){0,2} (?:хватит|рассчитан\w*|хватает)|"
+    r"на (?:сколько|скольких) (?:человек|персон|людей)|(?:хватит|хватает)(?: ли)? (?:на|для|нам|одному|двоим|троим)[^?]*\?|"
+    r"(?:порци\w* (?:большая|маленькая|какая)|какая порци\w*|больш(?:ая|ие) порци\w*)|"
+    r"(?:неше|канша) (?:адамга|кисиге)(?: (?:жетеди|арналган|есептелген))|порция\w* (?:улкен|канша|кандай)|салмагы канша|"
+    r"сколько (?:грамм|весит|граммов)"
+)
+NAMED = r"(?:меня|нас|мое|мой|менин) (?:зовут|имя|атым|есимим)|атым|есимим|аты-жоним|имя|фио"
+COUNTED = (
+    r"через|время|около|примерно|количеств\w*|итого|всего|пусть|будет|номер|вариант\w*|саны|шт\w*|порци\w*|нужно|надо|"
+    r"нас|для|меня|чел\w*|гост\w*|адам\w*|киси\w*|персон\w*|после|максимум|бюджет\w*|сагат\w*|"
+    r"сегодня|завтра|бугин|ертен|кешке|кешки|цена|сумма|тагы|еще|плюс|добав\w*|давай\w*|можно|хочу|хотим|дайте|"
+    r"сделай\w*|биз|бизге|болды|или|там|уже|все|только|лучше|станет|стало|придут|приедут"
+)
 FAMILY = r"family|ф[аеэ]мил[иы]"
 FINISH = (
     r"(?:вс[еьо]+|усе)(?: (?:пока|что|вроде|спасибо)|$|[,.!])|весь заказ|"
@@ -365,6 +379,13 @@ SERVICE_WORD = (
 
 def familiar(word: str) -> bool:
     return word in FRAGMENTS or bool(re.fullmatch(SERVICE_WORD + "|" + OTHER_CITY + "|" + FAMILIAR, word))
+
+
+def before_number(word: str) -> bool:
+    """An ordinary word that people put before a number, so it is no street name."""
+    return bool(
+        familiar(word) or lex.dish_word(word) or word in lex.NUMBERS or re.fullmatch(COUNTED + "|" + CORRECTION, word)
+    )
 
 
 def real_dish(query: str) -> bool:
@@ -959,6 +980,7 @@ def restaurant(s: str, text: str, intent: Intent) -> str:
             for other, words in lex.RESTAURANTS.items():
                 if other != name and (second := find("(?:" + words + ")" + lex.CASE, s)):
                     intent.restaurant = None  # dishes of two places: each one is looked up on its own
+                    intent.places = [name, other]
                     s = mask(s, second)
             return s
     if m := find(lex.OTHER_PLACES, s):
@@ -1339,6 +1361,9 @@ def parse(text: str, ctx: NluContext) -> Parsed:
             r"по какому адресу|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*", s
         ):
             intent.inquiry = "branches"
+        elif m := find(PORTION, s):
+            intent.inquiry = "portion"
+            s = mask(s, m)
         elif m := find(
             r"как (?:\w+ ){0,4}(?:заказать|заказ|оформить заказ)|тапсырыс\w* (?:\w+ ){0,2}калай (?:бер|жаса|расимде)\w*|калай тапсырыс бер\w*",
             s,

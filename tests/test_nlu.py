@@ -272,7 +272,9 @@ def test_model_answers_only_the_question_that_was_asked() -> None:
     assert asked("ыыы", "time", action="answer", yes_no="yes").yes_no is None
     assert asked("ыыы", "switch_restaurant", action="answer", yes_no="yes").yes_no is None
     assert asked("ыыы", "payment", action="answer", payment="cash").payment == "cash"
-    assert asked("ыыы", "time", action="answer", payment="cash").payment is None
+    # A way to pay may be changed at any step of an order, but means nothing before it.
+    assert asked("ыыы", "time", action="answer", payment="cash").payment == "cash"
+    assert asyncio.run(understand("ыыы", NluContext(), Says(action="answer", payment="cash"))).payment is None
 
 
 @pytest.mark.parametrize("text", ["ыыы?", "ыыы но", "ыыы 5", "подожди ыыы", "ыыы не"])

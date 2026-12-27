@@ -24,10 +24,10 @@ def test_limit() -> None:
             return t
 
         bot = Bot(menu(), Store("sqlite://"), provider, llm_calls_per_minute=1, clock=clock)
-        other = Bot(menu(), Store("sqlite://"), provider, llm_calls_per_minute=1, clock=clock)
-        await bot.handle_message("web", "a", "донер из курицы", NOW)
+        await bot.handle_message("web", "a", "донер", NOW)
+        assert provider.calls == 0, "a plain dish needs no model"
         await bot.handle_message("web", "a", "ыыы", NOW)
-        reply = await other.handle_message("web", "b", "ыыы", NOW)
+        reply = await bot.handle_message("web", "b", "ыыы", NOW)
         assert reply and reply.kind == "fallback" and provider.calls == 1
         t = 60
         await bot.handle_message("web", "b", "ыыы", NOW)

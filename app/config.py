@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "none"] = "gemini"
     llm_api_key: SecretStr | None = None
     llm_model: str = "gemini-3.5-flash-lite"
+    # The free limit is counted per model, so the second one answers when the first is used up.
+    llm_spare_model: str | None = "gemini-3.1-flash-lite"
     llm_timeout_s: float = Field(default=6.0, gt=0)
 
     whatsapp_token: SecretStr | None = None

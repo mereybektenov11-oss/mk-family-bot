@@ -1,15 +1,20 @@
-"""Guest text -> Intent. Rules first; the model only fills what the rules did not understand. Task B."""
+"""Guest text -> Intent. The model reads almost every message, the rules check it and work alone without it.
+
+Whatever is trivial (a button, a bare yes, the number just asked for) or private (an address, a phone) never
+leaves the server. The rules always win on allergies, refusals and the consent to an order.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
-from app.domain import Intent, Lang, Pending
+from app.domain import UNNAMED, Intent, Lang, Pending, SessionState
 from app.llm.errors import LLMError
+from app.menu import Menu
 
 
 class NluContext(BaseModel):
@@ -19,6 +24,12 @@ class NluContext(BaseModel):
     pending: list[Pending] = Field(default_factory=list)
     has_cart: bool = False
     allergy_open: bool = Field(default=False, description="An allergy was mentioned, but not to what.")
+    # For the model only. Dish names come from the menu, guest messages have passed `private`.
+    cart: list[str] = Field(default_factory=list)
+    last_dish: str | None = None
+    options: list[str] = Field(default_factory=list)
+    recent: list[str] = Field(default_factory=list)
+    sure: bool = Field(default=False, description="The rules have an answer: do not wait long for the model.")
 
 
 class Parsed(BaseModel):
@@ -30,6 +41,55 @@ class IntentProvider(Protocol):
     async def extract(self, text: str, ctx: NluContext) -> Intent:
         """Raises app.llm.errors.LLMError on any failure (timeout, rate limit, invalid output)."""
         ...
+
+
+def context(menu: Menu, state: SessionState) -> NluContext:
+    return NluContext(
+        lang=state.lang,
+        pending=state.pending,
+        has_cart=bool(state.cart),
+        allergy_open=UNNAMED in state.slots.allergies,
+        cart=[f"{line.item_id} {menu.get(line.item_id).name} x{line.qty}" for line in state.cart[:12]],
+        last_dish=menu.get(state.last_item).name if state.last_item else None,
+        options=[" + ".join(line.name for line in option.lines) for option in state.options[:3]],
+        recent=state.recent,
+    )
+
+
+def private(text: str, ctx: NluContext, base: Intent) -> bool:
+    """True: the text may hold an address, a phone or a name, so it stays on the server."""
+    from app.nlu.rules import ADDRESS, HOUSE, NAMED, STREET, before_number, find
+    from app.text import fold
+
+    if "address" in ctx.pending or base.address or sum(ch.isdigit() for ch in text) >= 7:
+        return True
+    s = fold(text)
+    if find(ADDRESS, s) or find(STREET, s) or find(HOUSE, s) or find(NAMED, s):
+        return True
+    if re.search(
+        r"\b(?:ул|мкр|пр|пр-т|д|дом|кв|подъезд|подьезд|этаж|проспект|улица|көше\w*|үй|пәтер\w*)\b", text, re.I
+    ):
+        return True
+    # "Абая 15": an unknown word right before a number may be a street.
+    return any(not before_number(word) for word in re.findall(r"\b([a-zа-яәғқңөұүіһ-]{3,})\s*,?\s*\d", s))
+
+
+def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
+    """The rules read it with certainty: a button, a bare yes or no, the value that was just asked for."""
+    from app.nlu.rules import real_dish
+
+    if base.inquiry or base.action in ("cancel", "manipulation", "identity", "greet", "thanks", "halal", "restaurants"):
+        return True
+    said = base.model_dump(exclude_defaults=True).keys() - {"lang", "action", "choice_words", "budget_scope"}
+    if said and said <= {"yes_no", "option"}:
+        return True
+    words = len(re.findall(r"\w+", text))
+    if len(said) != 1 or words > 2:
+        return False
+    asked = {"budget": "budget_kzt", "dish_choice": "dish_query"}
+    return said <= {asked.get(slot, slot) for slot in ctx.pending} or (
+        said == {"dish_query"} and real_dish(base.dish_query or "")
+    )
 
 
 def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
@@ -46,53 +106,126 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
     return not said and not objects(text) and model.action in ("answer", "checkout", "thanks", "unknown")
 
 
-async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
-    from app.nlu.rules import parse, real_dish
+# What the model may add to a message that the rules have understood.
+ADDS = ("people", "children", "time", "payment", "fulfilment", "zone", "budget_kzt", "budget_scope", "change")
+CHANGES = {"quantity", "additive", "corrected", "replace", "dish_query", "time", "payment", "people", "change",
+           "exclude", "allergies"}  # fmt: skip
 
-    result = parse(text, ctx)
-    base = result.intent
-    if provider is None or result.confident or "address" in ctx.pending or base.address:
-        return base
-    if sum(ch.isdigit() for ch in text) >= 7 or re.search(
-        (
-            r"\b(?:ул|мкр|пр|д|дом|кв|подъезд|адрес|проспект|улица|көше|үй|пәтер)\b|"
-            r"\b[a-zа-яәғқңөұүіһ]{3,}\s*,?\s*\d"
-        ),
-        text,
-        re.I,
-    ):
-        return base
-    try:
-        model = await provider.extract(text, ctx)
-        if not isinstance(model, Intent):
-            raise TypeError
-        patch = model.model_dump(
-            exclude_defaults=True,
-            exclude={"lang", "address", "option", "consent", "keep_only"},
-        )
-        # The model answers only the question that was asked, and a yes to the order must pass the rules too.
-        if "payment" not in ctx.pending:
-            patch.pop("payment", None)
-        if model.yes_no and not may_answer(model, base, text, ctx):
-            patch.pop("yes_no")
-        if not ctx.has_cart:
-            patch.pop("additive", None)
-            patch.pop("corrected", None)
-        known = base.model_dump(exclude_defaults=True)
-        if model.action == "recommend" and model.dish_query and not real_dish(model.dish_query):
-            patch.pop("dish_query")  # "мягкое блюдо" is a wish, not a name to look up
+
+def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: bool) -> dict[str, Any]:
+    from app.nlu.rules import real_dish
+
+    known = base.model_dump(exclude_defaults=True)
+    patch = model.model_dump(exclude_defaults=True, exclude={"lang", "address", "option", "consent", "keep_only"})
+    if "payment" not in ctx.pending and not ctx.has_cart:
+        patch.pop("payment", None)
+    if model.yes_no and not may_answer(model, base, text, ctx):
+        patch.pop("yes_no")
+    if not ctx.has_cart:
+        for key in ("additive", "corrected", "replace", "change"):
+            patch.pop(key, None)
+    if model.dish_query and not real_dish(model.dish_query) and (confident or model.action == "recommend"):
+        patch.pop("dish_query", None)  # "мягкое блюдо" is a wish, not a name to look up
+        patch.pop("also", None)
+    if confident:
+        merged = {key: patch[key] for key in ADDS if key in patch} | known
+        if "dish_query" in patch and base.action in ("unknown", "answer", "recommend", "checkout") and (
+            model.action in ("add", "remove") and not base.dish_query
+        ):  # fmt: skip
+            merged |= {key: patch[key] for key in ("action", "dish_query", "quantity", "also") if key in patch}
+    else:
         if base.dish_query and not real_dish(base.dish_query) and model.action != "unknown":
             for key in ("action", "dish_query", "quantity"):  # a guess of the rules, the model has read the phrase
                 known.pop(key, None)
         elif base.dish_query:
             patch.pop("also", None)  # the rules have already split the dishes
-        for key in ("allergies", "exclude"):
-            merged = list(dict.fromkeys(known.get(key, []) + patch.get(key, [])))[:10]
-            if merged:
-                known[key] = merged
-        if base.time and "time" in patch:
-            known["time"] = patch["time"] | base.time.model_dump(exclude_defaults=True)
-        return Intent.model_validate(patch | known | {"lang": base.lang}, strict=True)
-    except (LLMError, ValueError, TypeError) as exc:
+        merged = patch | known
+    edits(merged, patch, base, model, ctx)
+    details(merged, patch, base, model, ctx)
+    for key in ("allergies", "exclude", "change"):
+        words = list(dict.fromkeys(known.get(key, []) + patch.get(key, [])))[:10]
+        if words:
+            merged[key] = words
+    if "confirm" in ctx.pending and merged.get("yes_no") == "yes" and (model.yes_no == "no" or CHANGES & patch.keys()):
+        merged.pop("yes_no")  # "да, но две порции" changes the order first
+    return merged
+
+
+def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: Intent, ctx: NluContext) -> None:
+    """The cart: the model reads what is done to the order, the rules know the names of the dishes."""
+    from app.nlu.rules import real_dish
+
+    if base.dish_query and model.dish_query and real_dish(base.dish_query):
+        if len(model.also) > len(base.also) and all(real_dish(wish.query) for wish in model.also):
+            merged |= {key: patch[key] for key in ("dish_query", "quantity", "also") if key in patch}
+        elif model.quantity and not base.also:
+            merged["quantity"] = model.quantity
+        if not base.also and not model.also and not base.replace and not model.replace:
+            merged["or_dish"] = model.dish_query
+        if ctx.has_cart and model.action == "remove" and base.action in ("add", "answer", "recommend"):
+            merged["action"] = "remove"
+        if ctx.has_cart and model.replace and not base.replace and real_dish(model.replace):
+            merged |= {"action": "add", "replace": model.replace, "dish_query": model.dish_query}
+            merged.pop("also", None)
+        elif ctx.has_cart and (model.corrected or model.additive):
+            merged |= {"corrected": model.corrected, "additive": model.additive and not model.corrected}
+    elif ctx.has_cart and not base.dish_query and not model.dish_query and (model.additive or model.corrected):
+        if model.corrected and not model.quantity:
+            return
+        merged |= {
+            "action": base.action if base.action != "unknown" else "answer",
+            "quantity": model.quantity or 1,
+            "corrected": model.corrected,
+            "additive": not model.corrected,
+        }
+        if base.people and not model.people:  # the same number, read as guests
+            merged.pop("people", None)
+
+
+def details(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: Intent, ctx: NluContext) -> None:
+    if model.people and (ctx.has_cart or not base.people):
+        merged["people"] = model.people
+        if base.quantity == model.people and not base.dish_query:
+            merged.pop("quantity", None)
+    if model.payment and "payment" in patch:
+        merged["payment"] = model.payment
+    if not model.time:
+        return
+    if not base.time:
+        merged["time"] = patch["time"]
+        return
+    ours, theirs = base.time.model_dump(exclude_defaults=True), patch["time"]
+    if base.time.at and model.time.at:
+        minutes = [int(at[:2]) * 60 + int(at[3:]) for at in (base.time.at, model.time.at)]
+        if (minutes[0] - minutes[1]) % 720 == 0:  # the rules know the opening hours: "в 6" is 18:00
+            theirs = {key: value for key, value in theirs.items() if key != "at"}
+        merged["time"] = ours | theirs
+    else:
+        merged["time"] = theirs | ours
+
+
+async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
+    from app.nlu.rules import parse
+
+    result = parse(text, ctx)
+    base = result.intent
+    if provider is None or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
+        return base
+    try:
+        model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))
+        if not isinstance(model, Intent):
+            raise TypeError
+        merged = combine(base, model, text, ctx, result.confident)
+        marks = {"or_dish": merged.pop("or_dish", None)} | {
+            key: getattr(base, key) for key in ("places", "choice_words", "repaired_dish")
+        }
+        if not (merged.get("corrected") or merged.get("additive")):
+            marks["last_quantity"] = base.last_quantity
+        merged = {key: value for key, value in merged.items() if key not in marks}
+        intent = Intent.model_validate(merged | {"lang": base.lang}, strict=True)
+        return intent.model_copy(update=marks)
+    except Exception as exc:
+        if not (result.confident or isinstance(exc, (LLMError, ValueError, TypeError))):
+            raise
         logging.getLogger(__name__).warning("%s", type(exc).__name__)
         return base

@@ -104,6 +104,10 @@ def _suffix(minute: int) -> str:
     return {3: "те", 4: "те", 5: "те", 6: "да", 9: "да"}.get(n % 10, "де")
 
 
+def _people(n: int | None) -> str:
+    return PEOPLE_RU.get(n or 0) or f"{n} человек"
+
+
 def _date(slot: SlotInfo, now: str | None, kk: bool) -> str:
     t = slot.at
     days = (t.date() - datetime.fromisoformat(now).date()).days if now else 0
@@ -220,6 +224,19 @@ class _Text:
                         self.block(tr(f"По запросу {word} в нашем меню ничего нет.", f"Мәзірден {word} таппадым."))
                 case "restaurant_closed":
                     self.block(tr(f"{n.word} в это время закрыт.", f"Бұл уақытта {n.word} жабық."))
+                case "recounted":
+                    self.block(
+                        tr(f"Пересчитал порции на {_people(n.amount)}.", f"Мөлшерін {n.amount} адамға қайта есептедім.")
+                    )
+                case "portions_kept":
+                    self.block(
+                        tr(
+                            f"Записал, что вас {n.amount}. Количество порций не менял, "
+                            "если нужно больше, напишите сколько.",
+                            f"{n.amount} адам екеніңізді жаздым. Порция санын өзгерткен жоқпын, "
+                            "көбірек керек болса, санын жазыңыз.",
+                        )
+                    )
                 case "one_restaurant":
                     self.block(
                         tr(
@@ -277,6 +294,8 @@ class _Text:
             )
         if d.get("popular"):
             self.block(tr("У меня пока нет статистики продаж.", "Менде әзірге сатылым статистикасы жоқ."))
+        if d.get("portion"):
+            self.block(tr("Назовите блюдо, и я напишу его вес.", "Тағамды атаңыз, салмағын жазамын."))
         if d.get("identity"):
             self.block(
                 tr(
@@ -573,8 +592,15 @@ class _Text:
         if (found := self.notes("serves_estimated")) and not repeated:
             out.append(
                 tr(
-                    f"{self.items(found)}: на сколько человек хватит, оценил по весу.",
-                    f"{self.items(found)}: неше адамға жететінін салмағына қарап шамаладым.",
+                    f"{self.items(found)}: на сколько человек хватит, в меню не указано, подскажет оператор.",
+                    f"{self.items(found)}: неше адамға жететіні мәзірде жазылмаған, оператор айтады.",
+                )
+            )
+        for n in self.notes("serves_stated"):
+            out.append(
+                tr(
+                    f"{self.items([n])}: по меню рассчитано на {_people(n.amount)}.",
+                    f"{self.items([n])}: мәзір бойынша {n.amount} адамға арналған.",
                 )
             )
         if (found := self.notes("same_text_operator")) and not repeated:
@@ -641,6 +667,11 @@ class _Text:
             self.block(tr("Что изменим: остроту, бюджет или кухню?", "Нені өзгертейік: ащылығын, бюджетті, ас түрін?"))
         elif r.kind == "cart" and d.get("absent"):
             self.block(tr("Такого блюда в заказе нет.", "Тапсырыста ондай тағам жоқ."))
+        elif d.get("which_first"):
+            self.block(tr("С какого начнём?", "Қайсысынан бастаймыз?"))
+        elif either := d.get("either"):
+            one, two = (_quoted([word]) for word in either)
+            self.block(tr(f"Уточните, пожалуйста: {one} или {two}?", f"Нақтылаңызшы: {one} ба, әлде {two} ба?"))
         elif len(r.options) == 1 and "switch_restaurant" not in pending:
             self.block(tr("Подойдёт?", "Қолайлы ма?"))
         elif pending:

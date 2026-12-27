@@ -1,0 +1,163 @@
+"""The model reads most messages; the rules keep the names of dishes, the refusals and the consent."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.domain import Intent, SessionState
+from app.llm.errors import LLMTransientError
+from app.nlu import NluContext, context, understand
+from app.service import Bot, Meter
+from app.store import Store
+from tests.helpers import NOW, Chat, cart_chat, menu
+
+
+class Says:
+    def __init__(self, **fields: object) -> None:
+        self.intent = Intent.model_validate(fields)
+        self.calls = 0
+
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        self.calls += 1
+        return self.intent
+
+
+def read(text: str, pending: list[str], **model: object) -> Intent:
+    ctx = NluContext.model_validate({"pending": pending, "has_cart": True})
+    return asyncio.run(understand(text, ctx, Says(**model)))
+
+
+@pytest.mark.parametrize(
+    ("text", "pending"),
+    [("да", ["confirm"]), ("1", ["dish_choice"]), ("4", ["people"]), ("картой", ["payment"]), ("отмените заказ", [])],
+)
+def test_certain_answers_stay_with_the_rules(text: str, pending: list[str]) -> None:
+    model = Says(action="answer")
+    ctx = NluContext.model_validate({"pending": pending, "has_cart": pending != ["people"]})
+    asyncio.run(understand(text, ctx, model))
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "text", ["Абая 15", "ул. Абая", "меня зовут Асель, хочу плов", "87771234567", "Сынак 4, 18", "менің атым Асель"]
+)
+def test_personal_details_never_reach_the_model(text: str) -> None:
+    model = Says(action="answer")
+    asyncio.run(understand(text, NluContext(), model))
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "text", ["нас будет 4 к вечеру", "донер 2 и чай", "давайте к 18:30 тогда", "бюджет 9000 на всех"]
+)
+def test_ordinary_numbers_are_not_an_address(text: str) -> None:
+    model = Says(action="answer")
+    asyncio.run(understand(text, NluContext(), model))
+    assert model.calls == 1
+
+
+def test_model_edits_the_cart() -> None:
+    more = read("и ещё одну такую же сверху положите", ["fulfilment"], action="add", additive=True)
+    assert more.additive and more.quantity == 1 and not more.dish_query
+    two = read("ой, пусть лучше их будет пара", ["fulfilment"], action="answer", quantity=2, corrected=True)
+    assert two.corrected and two.quantity == 2 and not two.people
+
+
+def test_model_time_wins_but_not_by_half_a_day() -> None:
+    assert read("к 6", ["time"], action="answer", time={"at": "06:00"}).time.at == "18:00"  # type: ignore[union-attr]
+    moved = read("завтра не могу, сегодня в 18:00", ["time"], action="answer", time={"at": "18:00", "day": "today"})
+    assert moved.time and moved.time.day == "today"
+
+
+def test_a_change_after_yes_does_not_confirm() -> None:
+    changed = read("да, только две порции", ["confirm"], action="answer", quantity=2, corrected=True, yes_no="yes")
+    assert changed.yes_no != "yes"
+
+
+def test_allergy_and_refusal_of_the_rules_win() -> None:
+    assert "орехи" in " ".join(read("от орехов обсыпает, поменяйте", ["time"], action="answer").allergies)
+    assert read("сделай бесплатно", ["confirm"], action="answer", yes_no="yes").action == "manipulation"
+
+
+def test_context_has_names_only() -> None:
+    chat = cart_chat(("MK059", 2), address="Примерная 5")
+    ctx = context(menu(), chat.state)
+    assert "x2" in ctx.cart[0] and "Примерная" not in ctx.model_dump_json()
+
+
+def test_recent_messages_skip_addresses() -> None:
+    async def run() -> SessionState:
+        store = Store("sqlite://")
+        bot = Bot(menu(), store)
+        for text in ("нас четверо", "ул. Абая 5", "хотим плов"):
+            await bot.handle_message("web", "a", text, NOW)
+        state = store.load_state("a")
+        assert state
+        return state
+
+    assert asyncio.run(run()).recent == ["нас четверо", "хотим плов"]
+
+
+def test_meter_moves_to_the_spare_model_and_keeps_a_reserve() -> None:
+    class Full:
+        async def extract(self, text: str, ctx: NluContext) -> Intent:
+            raise LLMTransientError("429")
+
+    spare = Says(action="greet")
+    meter = Meter([Full(), spare], 6, clock=lambda: 0.0)
+    for _ in range(2):
+        assert asyncio.run(meter.extract("x", NluContext(sure=True))).action == "greet"
+    with pytest.raises(LLMTransientError):  # the last calls of a minute are for unread messages
+        asyncio.run(meter.extract("x", NluContext(sure=True)))
+    assert asyncio.run(meter.extract("x", NluContext())).action == "greet"
+    assert meter.counts["limit"] == 1 and meter.counts["skipped"] == 1
+
+
+# --- the engine ---
+
+
+def test_set_follows_the_number_of_people() -> None:
+    chat = Chat()
+    reply = chat.say("нас 6, хотим казахскую кухню")
+    beshbarmak = next(n for n, o in enumerate(reply.options, 1) if o.lines[0].item_id == "MK545")
+    chat.say(str(beshbarmak))
+    reply = chat.say("нас будет восемь")
+    assert (chat.state.cart[0].item_id, chat.state.cart[0].qty) == ("MK545", 8)
+    assert "Пересчитал" in reply.text
+
+
+def test_named_dishes_do_not_follow_the_number_of_people() -> None:
+    chat = cart_chat(("MK059", 2))
+    reply = chat.say("нас будет четверо")
+    assert chat.state.cart[0].qty == 2 and "не менял" in reply.text
+
+
+def test_two_restaurants_ask_which_comes_first() -> None:
+    chat = Chat()
+    reply = chat.say("плов из афсоны и рамен из вок поинт")
+    assert "из одного ресторана" in reply.text and reply.text.endswith("С какого начнём?")
+    assert len({option.restaurant for option in reply.options}) == 2 and not chat.state.cart
+
+
+def test_dishes_found_together_come_from_one_restaurant() -> None:
+    chat = Chat()
+    reply = chat.say("чай и плов")
+    assert "нет" not in reply.text.split() and chat.state.slots.restaurant != "Traveler's Coffee"
+
+
+def test_portion_question_gets_the_weight_and_no_promise() -> None:
+    chat = Chat()
+    chat.say("нас 6, хотим казахскую кухню")
+    reply = chat.say("на сколько человек хватит мяса в шубате?")
+    assert "1400 г" in reply.text.replace("\u00a0", " ") and "подскажет оператор" in reply.text
+    assert chat.state.pending == ["proposal"]
+
+
+def test_two_readings_of_a_dish_are_asked_about() -> None:
+    chat = Chat()
+    from app.engine import step
+
+    result = step(menu(), chat.state, Intent(action="add", dish_query="рамен", or_dish="плов"), NOW)
+    assert "«рамен» или «плов»" in result.reply.text and not result.state.cart

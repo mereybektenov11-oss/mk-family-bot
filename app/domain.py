@@ -144,9 +144,11 @@ class Intent(BaseModel):
     last_quantity: int | None = Field(default=None, ge=1, le=100, exclude=True)
     repaired_dish: bool = Field(default=False, exclude=True)
     choice_words: list[str] = Field(default_factory=list, exclude=True)
-    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy"] | None = None
+    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy", "portion"] | None = None
     pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
+    places: list[RestaurantName] = Field(default_factory=list, exclude=True, description="Two restaurants at once.")
+    or_dish: str | None = Field(default=None, exclude=True, description="The model read another dish than the rules.")
     additive: bool = False
     keep_only: bool = False
     change: list[Literal["address", "time", "payment"]] = Field(
@@ -283,6 +285,8 @@ class SessionState(BaseModel):
     last_item: str | None = None
     cart_edit: Intent | None = None
     cart: list[CartLine] = Field(default_factory=list)
+    counted_for: int | None = Field(default=None, description="People the set in the cart was counted for.")
+    recent: list[str] = Field(default_factory=list, description="Last guest messages without personal details.")
     upsell_offered: bool = False
     upsell_declined: bool = False
     upsell_items: list[str] = Field(default_factory=list)
@@ -325,7 +329,10 @@ NoteCode = Literal[
     "composition_unknown",  # word: not mentioned, full composition unknown
     "diet_unknown",  # vegetarian: other dishes may fit, but texts do not say
     "budget_total",  # budget is read as the whole order
-    "serves_estimated",  # item: portion size is our estimate
+    "serves_estimated",  # item: a dish for company, the menu gives only its weight
+    "serves_stated",  # item, amount: the menu itself says how many people it is for
+    "recounted",  # amount: portions of the set now match this number of people
+    "portions_kept",  # amount: the number of people changed, dishes named by the guest did not
     "no_such_restaurant",  # word
     "no_such_dish",  # word
     "no_discount",
