@@ -33,10 +33,10 @@ def test_request(caplog: pytest.LogCaptureFixture) -> None:
         assert "маған" in body["contents"][0]["parts"][0]["text"]
         config = body["generationConfig"]
         assert config["temperature"] == 0 and config["responseMimeType"] == "application/json"
-        assert not {"address", "option", "payment", "yes_no"} & config["responseJsonSchema"]["properties"].keys()
+        assert not {"address", "option", "consent"} & config["responseJsonSchema"]["properties"].keys()
         parts = [
             {"text": '{"people":4,'},
-            {"text": '"quantity":-1,"payment":"cash","time":{"at":"28:00","asap":true}}'},
+            {"text": '"quantity":-1,"address":"x","payment":"gold","time":{"at":"28:00","asap":true}}'},
         ]
         return httpx.Response(200, json={"candidates": [{"finishReason": "STOP", "content": {"parts": parts}}]})
 

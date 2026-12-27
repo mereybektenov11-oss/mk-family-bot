@@ -668,6 +668,12 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
     return s
 
 
+def objects(text: str) -> bool:
+    """A question, an objection, a delay or a number: such a message never places an order."""
+    s = fold(text)
+    return bool(re.search(r"[?\d]", s) or find(OBJECT, s))
+
+
 def ingredient(word: str) -> str | None:
     """The food named by a word, with Kazakh endings: "сутке", "жангакты"."""
     return next(

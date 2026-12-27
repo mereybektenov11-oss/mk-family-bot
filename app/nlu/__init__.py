@@ -32,6 +32,20 @@ class IntentProvider(Protocol):
         ...
 
 
+def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
+    from app.nlu.rules import objects
+
+    asked = ctx.pending[0] if ctx.pending else ""
+    if model.yes_no == "no":
+        return asked in ("upsell", "proposal", "dish_choice", "switch_restaurant", "confirm")
+    if asked not in ("upsell", "confirm"):
+        return False
+    said = (model.model_dump(exclude_defaults=True).keys() | base.model_dump(exclude_defaults=True).keys()) - {
+        "lang", "action", "yes_no", "choice_words",
+    }  # fmt: skip
+    return not said and not objects(text) and model.action in ("answer", "checkout", "thanks", "unknown")
+
+
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse, real_dish
 
@@ -54,8 +68,16 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
             raise TypeError
         patch = model.model_dump(
             exclude_defaults=True,
-            exclude={"lang", "yes_no", "address", "payment", "option", "consent", "keep_only", "additive"},
+            exclude={"lang", "address", "option", "consent", "keep_only"},
         )
+        # The model answers only the question that was asked, and a yes to the order must pass the rules too.
+        if "payment" not in ctx.pending:
+            patch.pop("payment", None)
+        if model.yes_no and not may_answer(model, base, text, ctx):
+            patch.pop("yes_no")
+        if not ctx.has_cart:
+            patch.pop("additive", None)
+            patch.pop("corrected", None)
         known = base.model_dump(exclude_defaults=True)
         if model.action == "recommend" and model.dish_query and not real_dish(model.dish_query):
             patch.pop("dish_query")  # "мягкое блюдо" is a wish, not a name to look up

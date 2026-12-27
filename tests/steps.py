@@ -1,21 +1,26 @@
 """Every step of an order said in many ways, then random whole orders made of the same phrases.
 
 The phrases are written by someone who has not seen the code.
-Run: python -X utf8 -m tests.steps bank_dev.json [--quiet]
+Run: python -X utf8 -m tests.steps bank_dev.json [--quiet] [--llm]
+--llm asks the real model about the phrases that the rules alone get wrong.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import random
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from tests import helpers
 from tests.helpers import Chat, at, menu
 
 DATA = Path(__file__).parent / "data"
+LLM_SAMPLE = 5
 NOON = at(13, 0)
 # One dish with a plain name from several restaurants.
 DISHES = ["MK059", "MK033", "MK107", "MK544", "MK445"]
@@ -109,6 +114,27 @@ def whole_order(bank: dict[str, Any], lang: str, seed: int) -> tuple[bool, list[
     return good and (order.slot.fulfilment == "pickup") == pickup, said
 
 
+def with_model() -> None:
+    """The chat in tests.helpers reads phrases through the same function as the running bot."""
+    from app.config import Settings
+    from app.nlu import NluContext, Parsed, understand
+    from app.nlu.gemini import GeminiProvider
+
+    config = Settings()
+    assert config.llm_api_key, "LLM_API_KEY is empty"
+    provider = GeminiProvider(config.llm_api_key.get_secret_value(), config.llm_model, config.llm_timeout_s)
+    loop = asyncio.new_event_loop()
+
+    def read(text: str, ctx: NluContext) -> Parsed:
+        started = time.monotonic()
+        intent = loop.run_until_complete(understand(text, ctx, provider))
+        if time.monotonic() - started > 0.05:
+            time.sleep(4)  # stay under the free limit of the key
+        return Parsed(intent=intent, confident=True)
+
+    helpers.parse = read  # type: ignore[attr-defined]
+
+
 def main() -> None:
     bank = json.loads((DATA / sys.argv[1]).read_text(encoding="utf-8"))
     quiet = "--quiet" in sys.argv
@@ -116,10 +142,21 @@ def main() -> None:
     for category, languages in bank.items():
         for lang, phrases in languages.items():
             failed = [p for seed, p in enumerate(phrases) if not check(category, p, seed)]
+            if "--llm" in sys.argv and failed:
+                rules, tried = helpers.parse, failed[:LLM_SAMPLE]  # type: ignore[attr-defined]
+                with_model()
+                still = [p for p in tried if not check(category, p, phrases.index(p))]
+                helpers.parse = rules  # type: ignore[attr-defined]
+                print(f"{category:14} {lang} model fixed {len(tried) - len(still)} of {len(tried)}", flush=True)
+                for phrase in () if quiet else still:
+                    print("       still wrong:", phrase)
+                continue
             right, total = right + len(phrases) - len(failed), total + len(phrases)
             print(f"{category:14} {lang} {len(phrases) - len(failed)}/{len(phrases)}")
             for phrase in () if quiet else failed:
                 print("      ", phrase)
+    if "--llm" in sys.argv:
+        return
     print(f"phrases {right}/{total}")
     for lang in ("ru", "kk"):
         results = [whole_order(bank, lang, seed) for seed in range(100)]

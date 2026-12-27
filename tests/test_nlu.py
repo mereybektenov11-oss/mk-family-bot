@@ -251,3 +251,35 @@ def test_manipulation_wins() -> None:
 )
 def test_names(text: str, restaurant: str) -> None:
     assert parse(text, NluContext()).intent.restaurant == restaurant
+
+
+class Says:
+    def __init__(self, **fields: object) -> None:
+        self.intent = Intent.model_validate(fields)
+
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        return self.intent
+
+
+def asked(text: str, pending: str, **model: object) -> Intent:
+    ctx = NluContext.model_validate({"pending": [pending], "has_cart": True})
+    return asyncio.run(understand(text, ctx, Says(**model)))
+
+
+def test_model_answers_only_the_question_that_was_asked() -> None:
+    assert asked("ыыы", "confirm", action="answer", yes_no="yes").yes_no == "yes"
+    assert asked("ыыы", "upsell", action="answer", yes_no="no").yes_no == "no"
+    assert asked("ыыы", "time", action="answer", yes_no="yes").yes_no is None
+    assert asked("ыыы", "switch_restaurant", action="answer", yes_no="yes").yes_no is None
+    assert asked("ыыы", "payment", action="answer", payment="cash").payment == "cash"
+    assert asked("ыыы", "time", action="answer", payment="cash").payment is None
+
+
+@pytest.mark.parametrize("text", ["ыыы?", "ыыы но", "ыыы 5", "подожди ыыы", "ыыы не"])
+def test_rules_veto_a_yes_of_the_model(text: str) -> None:
+    assert asked(text, "confirm", action="answer", yes_no="yes").yes_no != "yes"
+
+
+def test_a_yes_with_news_does_not_place_the_order() -> None:
+    for news in ({"allergies": ["орехи"]}, {"people": 3}, {"dish_query": "чай"}, {"fulfilment": "pickup"}):
+        assert asked("ыыы", "confirm", action="answer", yes_no="yes", **news).yes_no != "yes"

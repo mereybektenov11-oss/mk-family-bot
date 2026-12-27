@@ -37,6 +37,11 @@ cuisine: only if the guest names a cuisine or an unmistakable dish type of it. u
 that is not in the list. people counts everyone, children included. budget_kzt in tenge ("пятёрка" = 5000).
 spicy "no" = must not be spicy. exclude: ingredients not wanted. allergies: only if an allergy is stated.
 time.at is 24-hour HH:MM, time.day only if the guest says "today" or "tomorrow", not for a weekday. zone suburb = outside the city.
+yes_no: only as the answer to bot_asked. confirm: "yes" only if the guest clearly agrees to place the order as it is;
+a doubt, a question, a delay or any change is not "yes". upsell or dish_choice: "no" if nothing more is wanted.
+"Nothing else, go on" about the order is action checkout with yes_no "no", it is never cancel. cancel: gives up the whole order.
+quantity without dish_query is about the last dish: additive true for "one more of the same", corrected true if the
+number replaces the old one ("let it be two"). payment: how the guest pays (Kaspi transfer or QR = kaspi).
 
 Examples:
 нас трое -> {"action":"answer","people":3}
@@ -89,6 +94,10 @@ FIELDS = {
     "allergies": WORDS,
     "fulfilment": choices(*get_args(Fulfilment)),
     "zone": choices(*get_args(Zone)),
+    "payment": choices("cash", "card", "kaspi"),
+    "yes_no": choices("yes", "no"),
+    "additive": BOOLEAN,
+    "corrected": BOOLEAN,
     "time": {"type": ["object", "null"], "properties": TIME_FIELDS, "additionalProperties": False},
 }
 SCHEMA = {"type": "object", "properties": FIELDS, "additionalProperties": False}
@@ -149,6 +158,9 @@ class GeminiProvider:
         try:
             async with asyncio.timeout(self.timeout_s):
                 response = await self.client.post(self.url, json=body)
+                if response.status_code == 503:  # overloaded for a moment
+                    await asyncio.sleep(0.4)
+                    response = await self.client.post(self.url, json=body)
         except (TimeoutError, httpx.RequestError, OSError):
             raise LLMTransientError("Transport error") from None
         status = response.status_code
