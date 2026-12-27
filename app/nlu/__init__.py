@@ -58,20 +58,17 @@ def context(menu: Menu, state: SessionState) -> NluContext:
 
 def private(text: str, ctx: NluContext, base: Intent) -> bool:
     """True: the text may hold an address, a phone or a name, so it stays on the server."""
-    from app.nlu.rules import ADDRESS, HOUSE, NAMED, STREET, before_number, find
+    from app.nlu.rules import ADDRESS, HOUSE, MAX_CHARS, NAMED, PLACE, STREET, before_number, find
     from app.text import fold
 
+    text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if "address" in ctx.pending or base.address or sum(ch.isdigit() for ch in text) >= 7:
         return True
     s = fold(text)
-    if find(ADDRESS, s) or find(STREET, s) or find(HOUSE, s) or find(NAMED, s):
+    if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
-    if re.search(
-        r"\b(?:ул|мкр|пр|пр-т|д|дом|кв|подъезд|подьезд|этаж|проспект|улица|көше\w*|үй|пәтер\w*)\b", text, re.I
-    ):
-        return True
-    # "Абая 15": an unknown word right before a number may be a street.
-    return any(not before_number(word) for word in re.findall(r"\b([a-zа-яәғқңөұүіһ-]{3,})\s*,?\s*\d", s))
+    # "Абая 15", "Абая-15", "Абая №15": an unknown word right before a number may be a street.
+    return any(not before_number(word) for word in re.findall(r"(?<![\w-])([a-zа-яәғқңөұүіһ-]{3,}?)[ ,.№#-]{0,3}\d", s))
 
 
 def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
@@ -107,7 +104,7 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
 
 
 # What the model may add to a message that the rules have understood.
-ADDS = ("people", "children", "time", "payment", "fulfilment", "zone", "budget_kzt", "budget_scope", "change")
+ADDS = ("people", "children", "time", "payment", "fulfilment", "zone", "budget_kzt", "budget_scope")
 CHANGES = {"quantity", "additive", "corrected", "replace", "dish_query", "time", "payment", "people", "change",
            "exclude", "allergies"}  # fmt: skip
 
@@ -117,6 +114,10 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
 
     known = base.model_dump(exclude_defaults=True)
     patch = model.model_dump(exclude_defaults=True, exclude={"lang", "address", "option", "consent", "keep_only"})
+    if not patch.get("time"):
+        patch.pop("time", None)
+    if "confirm" in ctx.pending and confident and model.yes_no == "yes" and (base.yes_no == "yes" or base.consent):
+        return known  # both read a consent
     if "payment" not in ctx.pending and not ctx.has_cart:
         patch.pop("payment", None)
     if model.yes_no and not may_answer(model, base, text, ctx):
@@ -133,6 +134,9 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
             model.action in ("add", "remove") and not base.dish_query
         ):  # fmt: skip
             merged |= {key: patch[key] for key in ("action", "dish_query", "quantity", "also") if key in patch}
+        if model.action == "info" and base.action == "add" and "?" in text:
+            merged["action"] = "info"
+        patch.pop("change", None)
     else:
         if base.dish_query and not real_dish(base.dish_query) and model.action != "unknown":
             for key in ("action", "dish_query", "quantity"):  # a guess of the rules, the model has read the phrase
@@ -189,13 +193,13 @@ def details(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: 
             merged.pop("quantity", None)
     if model.payment and "payment" in patch:
         merged["payment"] = model.payment
-    if not model.time:
+    if "time" not in patch:
         return
     if not base.time:
         merged["time"] = patch["time"]
         return
     ours, theirs = base.time.model_dump(exclude_defaults=True), patch["time"]
-    if base.time.at and model.time.at:
+    if base.time.at and model.time and model.time.at:
         minutes = [int(at[:2]) * 60 + int(at[3:]) for at in (base.time.at, model.time.at)]
         if (minutes[0] - minutes[1]) % 720 == 0:  # the rules know the opening hours: "в 6" is 18:00
             theirs = {key: value for key, value in theirs.items() if key != "at"}
@@ -219,7 +223,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         marks = {"or_dish": merged.pop("or_dish", None)} | {
             key: getattr(base, key) for key in ("places", "choice_words", "repaired_dish")
         }
-        if not (merged.get("corrected") or merged.get("additive")):
+        if base.dish_query or not (merged.get("corrected") or merged.get("additive")):
             marks["last_quantity"] = base.last_quantity
         merged = {key: value for key, value in merged.items() if key not in marks}
         intent = Intent.model_validate(merged | {"lang": base.lang}, strict=True)

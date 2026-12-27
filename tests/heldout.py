@@ -14,9 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.domain import TZ, UNNAMED, Intent, Reply, SessionState
+from app.domain import TZ, Intent, Reply, SessionState
 from app.engine import step
-from app.nlu import NluContext
+from app.nlu import NluContext, context
 from app.nlu.rules import parse
 from tests.helpers import KAZAKH, NOW, all_lines, check_reply, menu, raw
 
@@ -104,12 +104,7 @@ async def play(understand: Any, turns: list[dict[str, Any]], now: datetime) -> l
     state = SessionState(session_id="heldout")
     result = []
     for turn in turns:
-        ctx = NluContext(
-            lang=state.lang,
-            pending=state.pending,
-            has_cart=bool(state.cart),
-            allergy_open=UNNAMED in state.slots.allergies,
-        )
+        ctx = context(menu(), state)
         after = step(menu(), state, await understand(turn["text"], ctx), now)
         result.append((turn["text"], after.reply, problems(turn.get("expect", {}), after.reply, state, after.state)))
         state = after.state
@@ -123,18 +118,15 @@ async def main() -> None:
     if "--llm" in sys.argv:
         from app.config import Settings
         from app.nlu import understand as with_model
-        from app.nlu.gemini import GeminiProvider
+        from app.service import Meter
+        from tests.talks import providers
 
-        config = Settings()
-        assert config.llm_api_key, "LLM_API_KEY is empty"
-        provider = GeminiProvider(config.llm_api_key.get_secret_value(), config.llm_model, config.llm_timeout_s)
+        provider = Meter(providers(Settings()), 14)
 
         async def understand(text: str, ctx: NluContext) -> Intent:
             started = time.monotonic()
             intent = await with_model(text, ctx, provider)
-            if (took := time.monotonic() - started) > 0.05:
-                print(f"    model {took:.1f}s: {text[:60]}")
-                await asyncio.sleep(4)  # stay under the free limit of the key
+            await asyncio.sleep(max(0.0, 2.2 - (time.monotonic() - started)))  # stay under the free limit of the key
             return intent
 
     data = json.loads((DATA / name).read_text(encoding="utf-8"))

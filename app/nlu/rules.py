@@ -338,7 +338,14 @@ PORTION = (
     r"(?:неше|канша) (?:адамга|кисиге)(?: (?:жетеди|арналган|есептелген))|порция\w* (?:улкен|канша|кандай)|салмагы канша|"
     r"сколько (?:грамм|весит|граммов)"
 )
-NAMED = r"(?:меня|нас|мое|мой|менин) (?:зовут|имя|атым|есимим)|атым|есимим|аты-жоним|имя|фио"
+NAMED = (
+    r"(?:меня|нас|мое|мой|менин) (?:зовут|имя|атым|есимим)|атым|есимим|аты-жоним|имя|фио|"
+    r"(?:запиш\w*|оформ\w*) (?:заказ )?на (?:имя )?[а-я]{3,}|получател\w*|фамили\w*"
+)
+PLACE = (
+    r"ул|мкр|мкрн|пр|пр-т|д|дом|кв|этаж|под[ъь]?езд\w*|улиц\w*|микрорайон\w*|шагын аудан\w*|ыкшам аудан\w*|"
+    r"проспект\w*|переул\w*|квартир\w*|домофон\w*|коше\w*|уй|патер\w*|дангыл\w*"
+)
 COUNTED = (
     r"через|время|около|примерно|количеств\w*|итого|всего|пусть|будет|номер|вариант\w*|саны|шт\w*|порци\w*|нужно|надо|"
     r"нас|для|меня|чел\w*|гост\w*|адам\w*|киси\w*|персон\w*|после|максимум|бюджет\w*|сагат\w*|"
@@ -384,7 +391,10 @@ def familiar(word: str) -> bool:
 def before_number(word: str) -> bool:
     """An ordinary word that people put before a number, so it is no street name."""
     return bool(
-        familiar(word) or lex.dish_word(word) or word in lex.NUMBERS or re.fullmatch(COUNTED + "|" + CORRECTION, word)
+        (familiar(word) and not re.fullmatch(OTHER_CITY, word))
+        or lex.dish_word(word)
+        or word in lex.NUMBERS
+        or re.fullmatch(COUNTED + "|" + CORRECTION, word)
     )
 
 

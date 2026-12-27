@@ -41,7 +41,20 @@ def test_certain_answers_stay_with_the_rules(text: str, pending: list[str]) -> N
 
 
 @pytest.mark.parametrize(
-    "text", ["Абая 15", "ул. Абая", "меня зовут Асель, хочу плов", "87771234567", "Сынак 4, 18", "менің атым Асель"]
+    "text",
+    [
+        "Абая 15",
+        "ул. Абая",
+        "меня зовут Асель, хочу плов",
+        "87771234567",
+        "Сынак 4, 18",
+        "менің атым Асель",
+        "Абая-15",
+        "Абая №15",
+        "живу в микрорайоне",
+        "Алматы 15",
+        "запишите на Асель",
+    ],
 )
 def test_personal_details_never_reach_the_model(text: str) -> None:
     model = Says(action="answer")
@@ -161,3 +174,38 @@ def test_two_readings_of_a_dish_are_asked_about() -> None:
 
     result = step(menu(), chat.state, Intent(action="add", dish_query="рамен", or_dish="плов"), NOW)
     assert "«рамен» или «плов»" in result.reply.text and not result.state.cart
+
+
+def test_long_text_does_not_block_the_server() -> None:
+    import time
+
+    started = time.monotonic()
+    asyncio.run(understand("а" * 200_000 + " " * 200_000, NluContext(), Says(action="answer")))
+    assert time.monotonic() - started < 1
+
+
+def test_an_open_question_about_a_dish_cancels_the_old_quote() -> None:
+    from app.engine import step
+
+    chat = Chat()
+    for text in ("MK Wok Point: Том ям", "самовывоз", "в 18:00", "картой"):
+        chat.say(text)
+    state = chat.state.model_copy(update={"pending": ["confirm"], "stage": "quote"})
+    after = step(menu(), state, Intent(action="add", dish_query="рамен", or_dish="плов"), NOW).state
+    assert after.quote is None and "confirm" not in after.pending
+
+
+def test_model_cannot_spoil_a_clear_consent() -> None:
+    said = read("верно, забираю сам, подтверждаю", ["confirm"], action="checkout", yes_no="yes", change=["address"])
+    assert not said.change and said.yes_no == "yes"
+
+
+def test_price_question_is_not_an_order() -> None:
+    asked = read("скок стоит пица пеперони?", [], action="info", dish_query="пицца пепперони")
+    assert asked.action == "info"
+
+
+def test_edit_of_the_last_dish_survives_next_to_a_new_dish() -> None:
+    both = read("ой одну хватит. и салат чобан 1", ["upsell"], action="add", dish_query="салат чобан",
+                quantity=1, corrected=True)  # fmt: skip
+    assert both.last_quantity == 1 and both.dish_query

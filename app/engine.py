@@ -898,6 +898,8 @@ class _Turn:
             theirs = _search(self.menu, i.or_dish, x.restaurant)
             if ours and theirs and not {item.id for item in ours} & {item.id for item in theirs}:
                 r.data["either"] = [_shown(i.dish_query), _shown(i.or_dish)]
+                s.quote, s.options, s.pending = None, [], []  # an old "yes" must not confirm anything now
+                s.stage = "details" if s.cart else "collecting"
                 self.cart()
                 return self.finish("question")
             if theirs and not ours:
