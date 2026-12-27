@@ -245,6 +245,13 @@ class _Text:
                     f"{who_kk}{budget} жетпейді. Ең арзан нұсқа {minimum} тұрады.",
                 )
             )
+        if d.get("off_topic"):
+            self.block(
+                tr(
+                    "С этим не помогу, я занимаюсь только заказами еды в MK Family.",
+                    "Бұған көмектесе алмаймын, мен тек MK Family мейрамханаларынан тапсырыс қабылдаймын.",
+                )
+            )
         if d.get("conflict"):
             dish = _quoted([d["conflict"]])
             self.block(
@@ -524,6 +531,14 @@ class _Text:
                     f"Аллергияны ({words}) операторға жазып қойдым. Аллерген мүлде жоқ деп уәде бере алмаймын.",
                 )
             )
+        if found := self.notes("kitchen_note"):
+            words = ", ".join(n.word or "" for n in found)
+            out.append(
+                tr(
+                    f"Просьбу «без: {words}» записал для оператора, меню её не гарантирует.",
+                    f"«{words} салмау» деген өтінішті операторға жазып қойдым, мәзір бойынша уәде бере алмаймын.",
+                )
+            )
         for n in self.notes("composition_unknown"):
             out.append(
                 tr(
@@ -566,6 +581,8 @@ class _Text:
             self.block(" ".join(QUESTIONS[q][self.kk] for q in pending))
         elif d.get("conflict"):
             self.block(tr("Напишите, какое блюдо убрать.", "Қай тағамды алып тастайын?"))
+        elif r.kind == "refusal" and d.get("off_topic"):
+            self.block(tr("Что хотите заказать?", "Не тапсырыс бересіз?"))
         elif r.kind == "refusal":
             self.block(tr("Помочь подобрать заказ под ваш бюджет?", "Бюджетіңізге сай тағам таңдап берейін бе?"))
         elif r.kind in ("not_found", "question", "cart", "info") or (r.kind == "greeting" and not d.get("thanks")):

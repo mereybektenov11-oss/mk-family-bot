@@ -101,6 +101,7 @@ Action = Literal[
     "cheaper",  # "а подешевле?"
     "another",  # "другой вариант"
     "thanks",
+    "off_topic",  # a request that has nothing to do with food: homework, poems
     "restaurants",  # "какие у вас рестораны?"
 ]
 
@@ -135,6 +136,8 @@ class Intent(BaseModel):
     dish_query: str | None = Field(default=None, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
+    replace: str | None = Field(default=None, max_length=120, description="Dish to take out of the cart first.")
+    kitchen: list[str] = Field(default_factory=list, max_length=10, description='"без соуса" about a named dish.')
     option: int | None = Field(default=None, ge=1, le=10, description="Number of the offered option.")
     budget_kzt: int | None = Field(default=None, ge=1, le=10_000_000)
     budget_scope: Literal["total", "per_person"] | None = None
@@ -300,6 +303,7 @@ NoteCode = Literal[
     "no_such_restaurant",  # word
     "no_such_dish",  # word
     "no_discount",
+    "kitchen_note",  # word: what the guest wants left out of a named dish
     "over_budget",  # amount above the budget; saying "yes" to that very offer is the consent
     "payment_simulated",
     "fake_address",

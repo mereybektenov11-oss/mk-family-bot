@@ -30,7 +30,7 @@ from app.domain import (
     TimeWish,
 )
 from app.menu import Menu
-from app.text import tokens
+from app.text import roots, tokens
 
 
 @lru_cache(maxsize=256)
@@ -42,7 +42,19 @@ def _plan(menu: Menu, key: str, closed: frozenset[RestaurantName], cheap: bool, 
 
 @lru_cache(maxsize=512)
 def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[MenuItem]:
-    return menu.search(query, name, len(menu.items))
+    """ "обычный" asks for the plainest variant, "-темпура" rules a variant out."""
+    unwanted = roots(" ".join(re.findall(r"(?<!\S)-(\w+)", query)))
+    found = menu.search(_shown(query), name, len(menu.items))
+    found = [item for item in found if not unwanted & roots(item.name)]
+    if "обычный" in query.split() and found:
+        shortest = min(len(tokens(item.name)) for item in found)
+        found = [item for item in found if len(tokens(item.name)) == shortest]
+    return found
+
+
+def _shown(query: str) -> str:
+    """The guest's words without our own marks."""
+    return " ".join(word for word in query.split() if word != "обычный" and not word.startswith("-"))
 
 
 def _meats(text: str) -> set[int]:
@@ -111,6 +123,24 @@ class _Turn:
         while qty > 0:
             self.s.cart.append(CartLine(item_id=item_id, qty=min(100, qty)))
             qty -= 100
+
+    def take_out(self, query: str, quantity: int | None = None) -> int:
+        """Remove a dish, or only some portions of it. Returns how many portions went."""
+        in_cart = Menu((self.menu.get(line.item_id) for line in self.s.cart), self.menu.restaurants)
+        ids = {item.id for item in _search(in_cart, query)}
+        removed = 0
+        left: dict[str, int] = {}
+        for line in self.s.cart:
+            if line.item_id in ids and (quantity is None or removed < quantity):
+                taken = line.qty if quantity is None else min(line.qty, quantity - removed)
+                removed += taken
+                left[line.item_id] = line.qty - taken
+        self.s.cart = [
+            line.model_copy(update={"qty": left.get(line.item_id, line.qty)})
+            for line in self.s.cart
+            if left.get(line.item_id, line.qty) > 0
+        ]
+        return removed
 
     def merge(self) -> None:
         x, i = self.x, self.i
@@ -267,12 +297,13 @@ class _Turn:
                 self.add(fits[0].id, wish.quantity or 1)
             else:
                 self.cart()
-                self.r.data["choosing"] = wish.query
+                self.r.data["choosing"] = _shown(wish.query)
                 self.r.data["found"] = len(fits)
                 return self.offer(_choices(fits, self.menu, wish.quantity or 1), "dish_choice", "dish_choice")
         return self.details()
 
     def missing(self, query: str, wanted: RestaurantName | None) -> None:
+        query = _shown(query)
         self.note("no_such_dish", word=query)
         self.events.append(Event(kind="not_found", word=_word(query), restaurant=wanted))
         self.r.data["wanted"] = wanted
@@ -312,7 +343,7 @@ class _Turn:
             self.r.options = _choices(found[:2], self.menu, 1)
             return self.finish("info")
         opts = _choices(allowed[:2] if missing else allowed, self.menu, i.quantity or 1)
-        self.r.data["choosing"] = q
+        self.r.data["choosing"] = _shown(q)
         self.r.data["found"] = len(allowed)
         if self.s.cart and opts and all(o.restaurant != x.restaurant for o in opts):
             self.note("one_restaurant")
@@ -499,6 +530,9 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
+        if a == "off_topic":
+            r.data["off_topic"] = True
+            return self.finish("refusal")
         if a == "manipulation":
             self.note("no_discount")
             return self.finish("refusal")
@@ -579,21 +613,29 @@ class _Turn:
                 r.data["directory"] = True
                 return self.finish("info")
         if i.dish_query and (a in ("add", "info") or i.unknown_restaurant):
-            s.dish_queue = [wish.model_copy() for wish in i.also]
+            if s.pending == ["dish_choice"] and a == "add" and not i.also and not i.replace:
+                ids = {item.id for item in _search(self.menu, i.dish_query, i.restaurant)}
+                named = [o for o in s.options if o.lines[0].item_id in ids]
+                if len(named) == 1:
+                    return self.put(named[0])
+            if i.replace and (removed := self.take_out(i.replace)):
+                i.quantity = i.quantity or removed
+            for word in i.kitchen:
+                wish_text = f"{_shown(i.dish_query)}: без {word}"
+                self.note("kitchen_note", word=word)
+                if wish_text not in s.operator_notes:
+                    s.operator_notes.append(wish_text)
+            s.dish_queue = [*(wish.model_copy() for wish in i.also), *s.dish_queue][:8]
             return self.dish(i.dish_query)
         if a == "remove":
-            cart_menu = Menu((self.menu.get(c.item_id) for c in s.cart), self.menu.restaurants)
-            ids = {item.id for item in cart_menu.search(i.dish_query or "", limit=len(s.cart))}
-            kept = [line for line in s.cart if line.item_id not in ids]
-            if len(kept) == len(s.cart):
+            if not self.take_out(i.dish_query or "", i.quantity):
                 r.data["absent"] = True
                 self.cart()
                 return self.finish("cart")
-            s.cart = kept
             s.options = []
             s.pending = []
             s.quote = None
-            if not kept:
+            if not s.cart:
                 s.stage = "collecting"
                 return self.finish("cart")
         if a == "show_cart" and not changed:
