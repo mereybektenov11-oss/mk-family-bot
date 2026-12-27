@@ -24,6 +24,7 @@ from app.domain import (
     Quote,
     Reply,
     ReplyKind,
+    Restaurant,
     RestaurantName,
     SessionState,
     Slot,
@@ -32,7 +33,7 @@ from app.domain import (
     TimeWish,
 )
 from app.menu import Menu
-from app.text import roots, tokens
+from app.text import fold, roots, tokens
 
 
 @lru_cache(maxsize=256)
@@ -220,10 +221,18 @@ class _Turn:
             s.pending = []
             s.stage = "details"
 
+    def pickup_place(self, rest: Restaurant) -> Restaurant:
+        house = self.x.pickup_house
+        if house and len(rest.branches) > 1:
+            matches = tuple(b for b in rest.branches if house in tokens(fold(b.address)))
+            if len(matches) == 1:
+                return rest.model_copy(update={"branches": matches})
+        return rest
+
     def times(self, name: RestaurantName | None) -> None:
         rest = self.menu.restaurant(name) if name else None
         d = rules.find_slot(rest, "delivery", self.now, self.x.time)
-        p = rules.find_slot(rest, "pickup", self.now, self.x.time) if rest else None
+        p = rules.find_slot(self.pickup_place(rest), "pickup", self.now, self.x.time) if rest else None
         mode = self.x.fulfilment
         self.r.data["nearest"] = self.x.time is None
         if mode != "pickup" or not p:
@@ -262,6 +271,8 @@ class _Turn:
 
     def finish(self, kind: ReplyKind) -> StepResult:
         r, s, i, x = self.r, self.s, self.i, self.x
+        if s.deferred_choices and not s.options and kind in ("not_found", "cart", "question"):
+            return self.resume_choice()
         r.kind = kind
         names = {o.restaurant for o in r.options}
         name = next(iter(names)) if len(names) == 1 else x.restaurant
@@ -337,6 +348,10 @@ class _Turn:
         s.options = []
         return self.next_dish()
 
+    def resume_choice(self) -> StepResult:
+        self.cart()
+        return self.offer(self.s.deferred_choices.pop(), "dish_choice", "dish_choice")
+
     def next_dish(self) -> StepResult:
         """Resolve the other dishes of the same message inside the chosen restaurant."""
         s, x = self.s, self.x
@@ -382,6 +397,12 @@ class _Turn:
     def dish(self, q: str) -> StepResult:
         i, x = self.i, self.x
         wanted = None if i.unknown_restaurant else i.restaurant or x.restaurant
+        if self.s.deferred_choices and not i.restaurant:
+            places = {o.restaurant for o in self.s.deferred_choices[-1]}
+            if len(places) == 1:
+                local = next(iter(places))
+                if _search(self.menu, q, local):
+                    wanted = local
         found = _search(self.menu, q, wanted)
         if not found and wanted and self.s.cart and not i.restaurant:
             found = _search(self.menu, q)
@@ -417,6 +438,8 @@ class _Turn:
 
     def details(self) -> StepResult:
         s, r, x = self.s, self.r, self.x
+        if s.deferred_choices:
+            return self.resume_choice()
         self.cart()
         s.quote = None
         s.options = []
@@ -484,7 +507,9 @@ class _Turn:
         # Validate the absolute promise, allowing up to 15 minutes to respond.
         cutoff = q.slot.at - timedelta(hours=1)
         check = rules.find_slot(
-            self.menu.restaurant(q.restaurant),
+            self.pickup_place(self.menu.restaurant(q.restaurant))
+            if q.slot.fulfilment == "pickup"
+            else self.menu.restaurant(q.restaurant),
             q.slot.fulfilment,
             cutoff,
             TimeWish(at=q.slot.at.strftime("%H:%M"), day="today" if cutoff.date() == q.slot.at.date() else "tomorrow"),
@@ -594,7 +619,15 @@ class _Turn:
         if a == "manipulation":
             self.note("no_discount")
             return self.finish("refusal")
+        if i.inquiry:
+            r.data[i.inquiry] = True
+            if i.inquiry == "popular":
+                r.questions = ["people", "spicy"] if not x.people else ["cuisine", "budget"]
+                if not s.pending and not s.cart and s.stage == "collecting":
+                    s.pending = list(r.questions)
+            return self.finish("info")
         if a == "cancel":
+            s.deferred_choices = []
             if s.stage == "handed_off":
                 r.data["cancel_operator"] = True
                 return self.finish("operator")
@@ -651,6 +684,15 @@ class _Turn:
                 r.data["other_day"] = True
                 i.time = x.time = None
         self.merge()
+        if i.quantity_each and s.cart:
+            for line in s.cart:
+                line.qty = i.quantity_each
+            s.quote = None
+            if s.pending == ["dish_choice"]:
+                self.cart()
+                return self.offer(s.options, "dish_choice", "dish_choice")
+            if s.pending != ["upsell"]:
+                return self.details()
         changed = old != x
         if changed and s.quote:
             s.quote = None
@@ -685,11 +727,26 @@ class _Turn:
                 r.data["directory"] = True
                 return self.finish("info")
         if i.dish_query and (a in ("add", "info") or i.unknown_restaurant):
-            if s.pending == ["dish_choice"] and a == "add" and not i.also and not i.replace:
-                ids = {item.id for item in _search(self.menu, i.dish_query, i.restaurant)}
-                named = [o for o in s.options if o.lines[0].item_id in ids]
-                if len(named) == 1:
-                    return self.put(named[0])
+            if s.pending == ["dish_choice"] and a == "add" and not i.also and not i.replace and i.yes_no != "no":
+                words = roots(" ".join(i.choice_words) or i.dish_query)
+                matches = [o for o in s.options if roots(fold(o.lines[0].name)) <= words]
+                if matches:
+                    longest = max(len(tokens(o.lines[0].name)) for o in matches)
+                    named = [o for o in matches if len(tokens(o.lines[0].name)) == longest]
+                else:
+                    ids = {item.id for item in _search(self.menu, i.dish_query, i.restaurant)}
+                    named = [o for o in s.options if o.lines[0].item_id in ids]
+                if len(named) > 1:
+                    return self.offer(s.options, "dish_choice", "dish_choice")
+                if named:
+                    line = named[0].lines[0]
+                    return self.put(_choices([self.menu.get(line.item_id)], self.menu, i.quantity or line.qty)[0])
+            if s.pending == ["dish_choice"] and not i.replace and i.yes_no != "no":
+                if len(s.deferred_choices) >= 8:
+                    return self.offer(s.options, "dish_choice", "dish_choice")
+                s.deferred_choices.append(s.options)
+                s.options = []
+                s.pending = []
             if i.replace:
                 old_dish = roots(_shown(i.replace))
                 s.operator_notes = [n for n in s.operator_notes if ": без " not in n or not old_dish & roots(n)]
@@ -714,6 +771,9 @@ class _Turn:
                 r.data["absent"] = True
                 self.cart()
                 return self.finish("cart")
+            if s.pending == ["dish_choice"]:
+                self.cart()
+                return self.offer(s.options, "dish_choice", "dish_choice")
             s.options = []
             s.pending = []
             s.quote = None
@@ -723,7 +783,7 @@ class _Turn:
         if a == "show_cart" and not changed:
             self.cart()
             return self.finish("cart")
-        logistics = {"fulfilment", "zone", "address", "payment", "time"}
+        logistics = {"pickup_house", "fulfilment", "zone", "address", "payment", "time"}
         preferences_changed = old.model_dump(exclude=logistics) != x.model_dump(exclude=logistics)
         if s.options and s.pending and not preferences_changed and (i.option or i.yes_no == "yes"):
             index = (i.option or 1) - 1
@@ -736,9 +796,8 @@ class _Turn:
         if (
             s.pending in (["dish_choice"], ["switch_restaurant"])
             and s.options
-            and not preferences_changed
             and i.yes_no is None
-            and a in ("recommend", "answer")
+            and a in ("recommend", "answer", "checkout", "another", "cheaper")
         ):
             if i.time or i.fulfilment:
                 names = {o.restaurant for o in s.options}
@@ -755,7 +814,11 @@ class _Turn:
             and a in ("answer", "checkout")
         ):
             return self.confirm(s.quote)
-        if i.yes_no == "no" and not changed and (s.options or s.pending == ["confirm"]):
+        if (
+            i.yes_no == "no"
+            and (not changed or s.pending == ["dish_choice"])
+            and (s.options or s.pending == ["confirm"])
+        ):
             edit = not s.cart or s.pending == ["confirm"]
             switch = s.pending == ["switch_restaurant"]
             s.options = []
