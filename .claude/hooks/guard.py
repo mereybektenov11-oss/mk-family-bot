@@ -43,16 +43,17 @@ BASH_RULES: list[tuple[re.Pattern[str], str]] = [
         "--no-verify запрещён: почини проверку, а не обходи её",
     ),
     (
-        re.compile(r"\bgit\b[^|;&\"']*\bcommit\b[^|;&\"']*\s-[a-zA-Z]*n[a-zA-Z]*\b"),
+        re.compile(r"\bgit\b[^|;&]*\bcommit\b[^|;&]*\s-[a-zA-Z]*n[a-zA-Z]*(\s|$)"),
         "git commit -n обходит проверки: почини проверку, а не обходи её",
     ),
     (
-        re.compile(r"core\.hooksPath(?!\s+\.githooks\b)"),
+        re.compile(r"core\.hooksPath(?!\s+\.githooks/?\s*($|[;&|]))", re.IGNORECASE),
         "подмена git-хуков запрещена",
     ),
     (
         re.compile(
-            r"\bRemove-Item\b(?=[^|;&]*-Recurse)[^|;&]*\s(/|~|\$HOME|\.|\.\.|\*|[A-Za-z]:\\?)(\s|$)",
+            r"\b(Remove-Item|ri|rm|rmdir|rd|del|erase)\b(?=[^|;&]*\s-r[a-z]*\b)[^|;&]*"
+            r"\s[\"']?(/|~|\$HOME|\$env:USERPROFILE|\.|\.\.|\*|[A-Za-z]:)[\\/]?\*?[\"']?(\s|$)",
             re.IGNORECASE,
         ),
         "рекурсивное удаление корня, домашней папки или всего проекта запрещено",
@@ -92,8 +93,10 @@ def main() -> None:
 
     if tool in ("Bash", "PowerShell"):
         command = str(data.get("command", ""))
+        # Commit messages may mention flags; only quoted text with spaces is dropped, so "-n" is still seen.
+        unquoted = re.sub(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'", '""', command)
         for pattern, reason in BASH_RULES:
-            if pattern.search(command):
+            if pattern.search(unquoted):
                 block(reason)
         if SECRET.search(command) and not re.search(r">>?\s*\S*\.env(?!\.example)(\.[\w.-]+)?\b", command):
             block("в команде есть ключ или токен: не передавай секреты в командах, храни их в .env")
