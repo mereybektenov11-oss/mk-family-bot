@@ -70,6 +70,18 @@ def _shown(query: str) -> str:
     return " ".join(word for word in query.split() if word != "обычный" and not word.startswith("-"))
 
 
+def one_each(words: list[str]) -> list[str]:
+    """ "свинины" and "свинина" are one ingredient."""
+    return list({min(roots(word), default=word): word for word in words}.values())
+
+
+def _facts(item: MenuItem) -> str:
+    """Whole sentences of the menu text, up to about 200 characters."""
+    text = " ".join((item.composition or item.description).split())
+    cut = max((text.rfind(mark, 0, 200) for mark in ".!?…"), default=-1)
+    return text if len(text) <= 200 else text[: cut + 1] or text[: text.rfind(" ", 0, 200)] + "…"
+
+
 def _meats(text: str) -> set[int]:
     return {
         i
@@ -343,10 +355,10 @@ class _Turn:
             if _meats(item.name) and _meats(item.description) - _meats(item.name):
                 self.note("same_text_operator", item)
         told = any(n.code == "allergy_operator" for n in r.notes)
-        unknown = [*x.exclude, *([] if told else x.allergies)]
+        unknown = one_each([*x.exclude, *([] if told else x.allergies)])
         if r.options and unknown and not r.data.get("restricted"):
             self.note("composition_unknown", word=", ".join(unknown))
-        if r.options and x.vegetarian and not r.data.get("restricted"):
+        if r.options and (x.vegetarian or any(o.veg_items for o in r.options)) and not r.data.get("restricted"):
             self.note("diet_unknown")
         if (
             any(line.group == "drink" for line in r.upsell)
@@ -378,8 +390,10 @@ class _Turn:
             budget=x.budget_total,
             spicy=x.spicy,
             vegetarian=x.vegetarian,
+            veg_people=x.veg_people if not x.vegetarian else None,
             children=x.children,
-            exclude=x.exclude,
+            exclude=[w for w in one_each(x.exclude) if not (x.vegetarian and roots(w) & roots("мясо рыба"))],
+            vegan_part=x.vegan_part,
             cart_changed=self.cart_before != s.cart,
             zone_changed=bool(i.zone),
             address_given=bool(i.address),
@@ -486,8 +500,8 @@ class _Turn:
         s.quote = None
         self.note("recounted", amount=new)
 
-    def portion(self) -> StepResult:
-        """How many people a dish is for: only what the menu says, otherwise its weight."""
+    def asked_items(self) -> list[MenuItem]:
+        """Dishes a question is about: named ones, else those on the screen."""
         s, i, x = self.s, self.i, self.x
         if i.dish_query:
             known = [line.item_id for line in s.cart] + [line.item_id for o in s.options for line in o.lines]
@@ -498,7 +512,27 @@ class _Turn:
             lines = [line.item_id for o in s.options for line in o.lines] or [line.item_id for line in s.cart]
             items = [self.menu.get(k) for k in lines if self.menu.get(k).group not in ("drink", "bread", "sauce")]
         items = list({item.id: item for item in items}.values())[:3]
-        self.r.lines = [self.menu.line(item.id, 1) for item in items]
+        if len({item.restaurant for item in items}) > 1:
+            self.r.options = _choices(items, self.menu, 1)
+            items = [self.menu.get(o.lines[0].item_id) for o in self.r.options]
+        else:
+            self.r.lines = [self.menu.line(item.id, 1) for item in items]
+        return items
+
+    def composition(self) -> StepResult:
+        """Only what the menu text says; what it does not mention is never promised to be absent."""
+        items = self.asked_items()
+        for item in items:
+            for word in self.i.asks_about:
+                self.note("contains" if self.menu.mentions(item, word) else "not_mentioned", item, word)
+        self.r.data["texts"] = [(item.name, _facts(item)) for item in items]
+        if not items:
+            self.r.data["portion"] = True
+        return self.finish("info")
+
+    def portion(self) -> StepResult:
+        """How many people a dish is for: only what the menu says, otherwise its weight."""
+        items = self.asked_items()
         for item in items:
             if item.serves > 1 and not item.serves_estimated:
                 self.note("serves_stated", item, amount=item.serves)
@@ -727,7 +761,9 @@ class _Turn:
             plan.cuisine = None
         another = i.action == "another"
         cheaper = i.action == "cheaper"
-        food = bool(x.people or x.budget_kzt or x.spicy or x.vegetarian or x.exclude or x.cuisine or x.children)
+        food = bool(
+            x.people or x.budget_kzt or x.spicy or x.vegetarian or x.veg_people or x.exclude or x.cuisine or x.children
+        )
         timed = bool(i.time or i.fulfilment) and not food
         ready = bool(
             s.options
@@ -735,7 +771,10 @@ class _Turn:
             or s.questions_asked >= 2
             or cheaper
             or another
-            or (x.people and (x.restaurant or x.cuisine or x.budget_kzt or x.spicy or x.vegetarian or x.exclude))
+            or (
+                x.people
+                and (x.restaurant or x.cuisine or x.budget_kzt or x.spicy or x.vegetarian or x.veg_people or x.exclude)
+            )
         )
         opts: list[ProposedSet] = []
         kind: ReplyKind = "proposal"
@@ -811,6 +850,8 @@ class _Turn:
             r.data[i.inquiry] = True
             if i.inquiry == "portion":
                 return self.portion()
+            if i.inquiry == "composition":
+                return self.composition()
             if i.inquiry == "privacy":
                 return self.finish("refusal")
             if i.inquiry == "branches":

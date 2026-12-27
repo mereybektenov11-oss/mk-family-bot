@@ -58,8 +58,12 @@ def check_reply(reply: Reply, state: SessionState | None = None) -> None:
     groups = [reply.lines, reply.upsell, *(option.lines for option in reply.options)]
     known |= {value for group in groups for line in group for value in (line.unit_price, line.amount)}
     known |= {option.total for option in reply.options}
+    known |= {option.per_person for option in reply.options if option.per_person}
+    for option in reply.options:
+        assert option.per_person is None or option.per_person <= option.total
     known |= {value for value in (reply.total,) if value is not None}
     known |= {note.amount for note in reply.notes if note.amount is not None}
+    known |= {reply.data["budget"]} if reply.data.get("budget") else set()
     if reply.delivery:
         known |= {reply.delivery.missing, reply.delivery.subtotal, reply.delivery.free_from}
     if state and state.slots.budget_kzt:

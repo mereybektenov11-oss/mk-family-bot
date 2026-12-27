@@ -98,6 +98,7 @@ def _options(menu: Menu, name: RestaurantName, slots: Slots, lowest: bool) -> li
     children = slots.children or 0
     people = max(slots.people or 1, children)
     adults = people - children
+    veg = 0 if slots.vegetarian else min(slots.veg_people or 0, adults)
     budget = None if lowest else slots.budget_total
     items = [i for i in menu.of(name) if allowed(menu, i, slots)]
     kids = sorted((i for i in items if i.group == "kids"), key=_price)
@@ -105,6 +106,30 @@ def _options(menu: Menu, name: RestaurantName, slots: Slots, lowest: bool) -> li
         return []
     child_lines = [menu.line(kids[0].id, children)] if children else []
     child_cost = sum(line.amount for line in child_lines)
+    veg_lines = []
+    if veg:
+        meatless = slots.model_copy(
+            update={
+                "vegetarian": True,
+                "exclude": [*slots.exclude, *(("молоко", "сыр", "яйца") if slots.vegan_part else ())],
+            }
+        )
+        plain = [i for i in items if i.group == "main" and i.serves == 1 and allowed(menu, i, meatless)]
+        if not plain and slots.vegan_part:  # the menu has hardly any vegan main dish: a filling salad or a side
+            plain = [
+                i
+                for i in items
+                if i.group in ("soup", "salad", "side") and (i.weight_g or 0) >= 150 and allowed(menu, i, meatless)
+            ]
+        if not plain:
+            return []
+        # Half of an even share of the budget may go to these dishes, so that the rest of the table is not left out.
+        share = budget / people if budget else None
+        fair = [i for i in plain if share is None or i.price_kzt <= share] or plain
+        veg_lines = [menu.line((max if share else min)(fair, key=_price).id, veg)]
+        adults -= veg
+        child_lines = [*veg_lines, *child_lines]
+        child_cost = sum(line.amount for line in child_lines)
     if budget is not None and child_cost > budget:
         return []
     if not adults:
@@ -113,7 +138,8 @@ def _options(menu: Menu, name: RestaurantName, slots: Slots, lowest: bool) -> li
                 restaurant=name,
                 lines=child_lines,
                 total=child_cost,
-                serves=children,
+                serves=people,
+                veg_items=[line.item_id for line in veg_lines],
                 reason="cheapest" if lowest else "kids",
             )
         ]
@@ -166,7 +192,9 @@ def _options(menu: Menu, name: RestaurantName, slots: Slots, lowest: bool) -> li
             restaurant=name,
             lines=lines,
             total=total,
-            serves=qty * i.serves + children,
+            serves=qty * i.serves + children + veg,
+            veg_items=[line.item_id for line in veg_lines],
+            per_person=total // people if people >= 4 else None,
             reason="cheapest" if lowest else reason,
         )
         mismatch = int(i.spicy != (slots.spicy == "yes"))

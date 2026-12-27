@@ -144,7 +144,9 @@ class Intent(BaseModel):
     last_quantity: int | None = Field(default=None, ge=1, le=100, exclude=True)
     repaired_dish: bool = Field(default=False, exclude=True)
     choice_words: list[str] = Field(default_factory=list, exclude=True)
-    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy", "portion"] | None = None
+    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy", "portion", "composition"] | None = (
+        None
+    )
     pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     places: list[RestaurantName] = Field(default_factory=list, exclude=True, description="Two restaurants at once.")
@@ -165,6 +167,9 @@ class Intent(BaseModel):
     children: int | None = Field(default=None, ge=0, le=200)
     spicy: Literal["yes", "no", "unknown"] = "unknown"
     vegetarian: bool | None = None
+    veg_people: int | None = Field(default=None, ge=1, le=200, description="Only so many of the guests eat no meat.")
+    vegan_part: bool | None = Field(default=None, description="Those guests are vegan: no milk, cheese or eggs either.")
+    asks_about: list[str] = Field(default_factory=list, exclude=True, description="Ingredients in question.")
     exclude: list[str] = Field(default_factory=list, max_length=10)
     allergies: list[str] = Field(default_factory=list, max_length=10)
     fulfilment: Fulfilment | None = None
@@ -195,6 +200,8 @@ class Slots(BaseModel):
     children: int | None = None
     spicy: Literal["yes", "no"] | None = None
     vegetarian: bool = False
+    veg_people: int | None = None
+    vegan_part: bool | None = None
     exclude: list[str] = Field(default_factory=list)
     allergies: list[str] = Field(default_factory=list)
     fulfilment: Fulfilment | None = None
@@ -230,6 +237,8 @@ class ProposedSet(BaseModel):
     total: int
     serves: int
     replacing: str | None = None
+    veg_items: list[str] = Field(default_factory=list, description="Lines for the guests who eat no meat.")
+    per_person: int | None = None
     reason: str = Field(default="", description="Reason code, e.g. cuisine_match, cheapest, fits_budget, shared_dish.")
 
 
@@ -326,6 +335,8 @@ NoteCode = Literal[
     "spicy_dish",  # item: a dish is spicy
     "spicy_warning",  # item: not spicy, but the site text warns (pepper on the side, "пикантный")
     "allergy_operator",  # word: nothing is guaranteed, operator will answer
+    "contains",  # item, word: the menu text mentions it
+    "not_mentioned",  # item, word: the menu text does not mention it, nothing is guaranteed
     "composition_unknown",  # word: not mentioned, full composition unknown
     "diet_unknown",  # vegetarian: other dishes may fit, but texts do not say
     "budget_total",  # budget is read as the whole order
