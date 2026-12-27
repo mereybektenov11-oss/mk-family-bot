@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from app.domain import Intent, Pending
+from app.domain import Intent, Lang, Pending
 from app.nlu import NluContext, understand
 from app.nlu.rules import parse
 
@@ -114,3 +114,39 @@ def test_russian_answer_switches_back(text: str) -> None:
 def test_indifference_answers_the_question(text: str) -> None:
     result = parse(text, NluContext(pending=["cuisine", "budget"]))
     assert result.confident and result.intent.action == "answer"
+
+
+@pytest.mark.parametrize(
+    ("text", "before", "after"),
+    [
+        ("тауык бар ма", "ru", "kk"),
+        ("нал", "kk", "kk"),
+        ("плов", "kk", "kk"),
+        ("что есть в сарқыт", "ru", "ru"),
+        ("кешки 7де", "kk", "kk"),
+        ("можно плов", "kk", "ru"),
+    ],
+)
+def test_reply_language(text: str, before: Lang, after: Lang) -> None:
+    assert parse(text, NluContext(lang=before)).intent.lang == after
+
+
+@pytest.mark.parametrize(
+    ("text", "clock"),
+    [("кешки 7де", "19:00"), ("19:00-ге", "19:00"), ("сағат 6-да", "18:00"), ("кешкі сағат 8-ге", "20:00")],
+)
+def test_kazakh_clock(text: str, clock: str) -> None:
+    time = parse(text, NluContext(lang="kk", pending=["time", "payment"])).intent.time
+    assert time and time.at == clock
+
+
+def test_potato_is_not_a_bank_card() -> None:
+    intent = parse("3 шаурмы и 2 колы и картошку", NluContext()).intent
+    assert intent.payment is None and intent.dish_query == "шаурмы"
+    assert [(wish.query, wish.quantity) for wish in intent.also] == [("колы", 2), ("картошку", None)]
+    assert parse("наличкой", NluContext(pending=["payment"])).intent.payment == "cash"
+
+
+def test_any_option_takes_the_first() -> None:
+    assert parse("все равно", NluContext(pending=["proposal"])).intent.option == 1
+    assert parse("не знаю", NluContext(pending=["proposal"])).intent.option is None

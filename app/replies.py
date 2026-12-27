@@ -2,39 +2,18 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from datetime import datetime
 
-from app.domain import Note, Reply, ReplyLine, SlotInfo
+from app.domain import Note, ProposedSet, Reply, ReplyLine, SlotInfo
 
-_RU = [
-    "января",
-    "февраля",
-    "марта",
-    "апреля",
-    "мая",
-    "июня",
-    "июля",
-    "августа",
-    "сентября",
-    "октября",
-    "ноября",
-    "декабря",
-]
-_KK = [
-    "қаңтар",
-    "ақпан",
-    "наурыз",
-    "сәуір",
-    "мамыр",
-    "маусым",
-    "шілде",
-    "тамыз",
-    "қыркүйек",
-    "қазан",
-    "қараша",
-    "желтоқсан",
-]
-_CUISINES = [
+MONTHS_RU = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября"]
+MONTHS_RU += ["ноября", "декабря"]
+MONTHS_KK = ["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан"]
+MONTHS_KK += ["қараша", "желтоқсан"]
+PEOPLE_RU = {1: "одного", 2: "двоих", 3: "троих", 4: "четверых", 5: "пятерых"}
+CUISINES_KK = [
     "түрік фастфуды",
     "паназиялық тағамдар",
     "халал фастфуд",
@@ -44,11 +23,11 @@ _CUISINES = [
     "қазақтың ұлттық тағамдары",
     "еуропа тағамдары мен кофе",
 ]
-_QUESTIONS = {
-    "people": ("Сколько вас человек?", "Неше адамға тапсырыс бересіз?"),
+QUESTIONS = {
+    "people": ("На сколько человек заказ?", "Неше адамға тапсырыс бересіз?"),
     "spicy": ("Острое подойдёт?", "Ащы тағам жарай ма?"),
-    "budget": ("На какую сумму рассчитываете?", "Қанша теңгеге тапсырыс бергіңіз келеді?"),
-    "cuisine": ("Какую кухню предпочитаете?", "Қай елдің тағамдарын ұнатасыз?"),
+    "budget": ("На какую сумму рассчитываете?", "Қанша теңгеге дейін қарайық?"),
+    "cuisine": ("Какую кухню хочется?", "Қандай тағам қалайсыз: қазақша, азиялық, түрікше?"),
     "fulfilment": ("Доставка или самовывоз?", "Жеткізіп берейік пе, әлде өзіңіз алып кетесіз бе?"),
     "zone": (
         "Доставка в город или в пригород (Нур-Сити, Келешек, Заречный)?",
@@ -57,19 +36,72 @@ _QUESTIONS = {
     "address": ("По какому адресу доставить?", "Қай мекенжайға жеткізейік?"),
     "time": ("К какому времени приготовить?", "Сағат нешеге дайындайық?"),
     "payment": (
-        "Как оплатите — наличными, картой или через Kaspi?",
-        "Қолма-қол төлейсіз бе, картамен бе, әлде Kaspi арқылы ма?",
+        "Как оплатите: наличными, картой или через Kaspi?",
+        "Қалай төлейсіз: қолма-қол, картамен әлде Kaspi арқылы ма?",
     ),
-    "proposal": ("Какой вариант выберете?", "Қай нұсқаны таңдайсыз?"),
-    "dish_choice": ("Что добавить в корзину?", "Себетке қайсысын қосайын?"),
-    "confirm": ("Подтверждаете заказ?", "Тапсырысты растайсыз ба?"),
-    "upsell": ("Добавить к заказу?", "Тапсырысқа қосайын ба?"),
-    "switch_restaurant": ("Заменить корзину этим блюдом?", "Себеттегі тағамдардың орнына осыны қосайын ба?"),
+    "proposal": ("Какой вариант выбираете?", "Қай нұсқаны таңдайсыз?"),
+    "dish_choice": ("Что из этого добавить?", "Қайсысын қосайын?"),
+    "confirm": ("Всё верно, подтверждаете?", "Бәрі дұрыс па, растайсыз ба?"),
+    "upsell": ("Добавить?", "Қосайын ба?"),
+    "switch_restaurant": (
+        "Убрать прежние блюда и оставить это?",
+        "Бұрынғы тағамдарды алып тастап, осыны қалдырайын ба?",
+    ),
+}
+EXAMPLES = {
+    "people": ("Например: «нас трое».", "Мысалы: «үш адамға»."),
+    "spicy": ("Например: «не острое».", "Мысалы: «ащы емес»."),
+    "budget": ("Например: «до 10 тысяч».", "Мысалы: «10 мыңға дейін»."),
+    "cuisine": ("Например: «азиатскую» или «всё равно».", "Мысалы: «қазақша» немесе «бәрібір»."),
+    "address": ("Например: «Абая 10, кв. 5».", "Мысалы: «Абай 10, 5-пәтер»."),
+    "time": ("Например: «к 19:00» или «как можно скорее».", "Мысалы: «19:00-ге» немесе «тезірек»."),
+    "proposal": ("Напишите номер или что изменить.", "Нөмірін немесе нені өзгерту керегін жазыңыз."),
+    "dish_choice": ("Напишите номер или название.", "Нөмірін немесе атауын жазыңыз."),
+}
+GROUPS = {
+    "main": ("основные блюда", "негізгі тағам"),
+    "set": ("наборы", "жиынтық"),
+    "breakfast": ("завтраки", "таңғы ас"),
+    "kids": ("детские блюда", "балалар тағамы"),
+    "salad": ("салаты", "салат"),
+    "side": ("гарниры", "гарнир"),
+    "drink": ("напитки", "сусын"),
 }
 
 
 def _money(n: int) -> str:
-    return f"{n:,} ₸".replace(",", "\u00a0")
+    return f"{n:,} ₸".replace(",", "\u00a0").replace(" ", "\u00a0")
+
+
+def _name(name: str) -> str:
+    """Some menus shout: "САЛАТ СО СТРАЧАТЕЛЛОЙ" reads better as "Салат со страчателлой"."""
+    return name.capitalize() if len(name) > 4 and name.isupper() else name
+
+
+def _quoted(names: Iterable[str]) -> str:
+    return ", ".join(name if "«" in name else f"«{name}»" for name in dict.fromkeys(map(_name, names)))
+
+
+def _portion(portion: str) -> str:
+    text = re.sub(r"(\d)\s*(?:грамм|гр|г)\b\.?", r"\1 г", portion)
+    text = re.sub(r"(\d)\s*мл\b\.?", r"\1 мл", text)
+    return re.sub(r"(\d)\s*(?:литр\w*|л)\b\.?", r"\1 л", text)
+
+
+def _dish(line: ReplyLine, always_qty: bool = True) -> str:
+    qty = f"{line.qty} × " if always_qty or line.qty > 1 else ""
+    portion = f", {_portion(line.portion)}" if line.portion else ""
+    return f"{qty}{_name(line.name)}{portion}"
+
+
+def _suffix(minute: int) -> str:
+    """Kazakh locative after a clock time, as it is read aloud."""
+    if not minute:
+        return "де"  # 10:00 is read "он нөл-нөл"
+    n = minute
+    if n % 10 == 0:
+        return {10: "да", 20: "да", 30: "да", 40: "та", 50: "де"}.get(n, "де")
+    return {3: "те", 4: "те", 5: "те", 6: "да", 9: "да"}.get(n % 10, "де")
 
 
 def _date(slot: SlotInfo, now: str | None, kk: bool) -> str:
@@ -78,285 +110,490 @@ def _date(slot: SlotInfo, now: str | None, kk: bool) -> str:
     day = "бүгін" if kk else "сегодня"
     if days:
         prefix = ("ертең, " if kk else "завтра, ") if days == 1 else ""
-        day = f"{prefix}{t.day} {(_KK if kk else _RU)[t.month - 1]},"
-    if kk:
-        n = t.minute
-        suffix = {
-            0: "де",
-            1: "де",
-            2: "де",
-            3: "те",
-            4: "те",
-            5: "те",
-            6: "да",
-            7: "де",
-            8: "де",
-            9: "да",
-            10: "да",
-            20: "да",
-            30: "да",
-            40: "та",
-            50: "де",
-        }.get(n % 10 or n, "де")
-        return f"{day} сағат {t:%H:%M}-{suffix}"
-    return f"{day} в {t:%H:%M}"
-
-
-def _note(n: Note, names: dict[str, str], kk: bool) -> str:
-    name = names.get(n.item_id or "", "Тағам" if kk else "Блюдо")
-    w = n.word or ""
-    amount = _money(n.amount or 0)
-    translations = {
-        "no_discount": (
-            "Скидку сделать не могу, цены беру из меню.",
-            "Бағалар мәзірде көрсетілген. Жеңілдік жасай алмаймын.",
-        ),
-        "no_such_restaurant": (f"«{w}» не входит в нашу группу.", f"«{w}» біздің желіге кірмейді."),
-        "no_such_dish": (f"«{w}» в меню не нашёл.", f"Мәзірден «{w}» таба алмадым."),
-        "restaurant_closed": (f"{w} в это время закрыт.", f"Бұл уақытта {w} жабық."),
-        "one_restaurant": (
-            "В одном заказе могут быть блюда только одного ресторана.",
-            "Бір тапсырысқа бір ғана мейрамхананың тағамдарын қосуға болады.",
-        ),
-        "cheapest_shown": (
-            "Дешевле не нашёл. Вот самый доступный вариант.",
-            "Бұдан арзаны табылмады. Ең қолжетімді нұсқа осы.",
-        ),
-        "no_more_options": ("Других подходящих вариантов пока нет.", "Басқа қолайлы нұсқа қалмады."),
-        "spicy_dish": (f"«{name}» — острое блюдо.", f"«{name}» — ащы тағам."),
-        "spicy_warning": (
-            f"«{name}»: {w}.",
-            f"«{name}» ащы емес, бірақ " + ("ащы бұрыш бөлек беріледі." if "пер" in w else "дәмі сәл өткір."),
-        ),
-        "same_text_operator": (
-            f"У «{name}» название и описание расходятся. Состав уточнит оператор.",
-            f"«{name}» атауы мен сипаттамасы сәйкес келмейді. Құрамын оператор нақтылайды.",
-        ),
-        "allergy_operator": (
-            f"Отметил аллергию для оператора ({w}). Гарантировать отсутствие аллергена не могу.",
-            f"Аллергия туралы операторға белгі қалдырдым ({w}). Аллерген жоқ деп кепілдік бере алмаймын.",
-        ),
-        "composition_unknown": (
-            f"В описании не указано: {w}. Полный состав неизвестен.",
-            f"Сипаттамада «{w}» көрсетілмеген. Толық құрамы белгісіз.",
-        ),
-        "diet_unknown": ("Полный состав других блюд неизвестен.", "Басқа тағамдардың толық құрамы белгісіз."),
-        "budget_total": (f"Бюджет на весь заказ — {amount}.", f"Жалпы бюджет — {amount}."),
-        "over_budget": (
-            f"С добавкой выйдет на {amount} дороже вашего бюджета.",
-            f"Қоссаңыз, бюджеттен {amount} асып кетеді.",
-        ),
-        "payment_simulated": ("Это прототип: оплата имитируется.", "Бұл сынақ нұсқасы. Шотыңыздан ақша алынбайды."),
-        "fake_address": ("Для проверки укажите вымышленный адрес.", "Сынақ үшін ойдан шығарылған мекенжай жазыңыз."),
-        "serves_estimated": (
-            f"Для «{name}» число порций оценил по весу.",
-            f"«{name}» порциясының санын салмағына қарап шамаладым.",
-        ),
-        "drink_replaced": ("Чайных напитков в меню этого ресторана нет.", "Бұл мейрамхананың мәзірінде шай жоқ."),
-    }
-    return translations[n.code][kk]
+        day = f"{prefix}{t.day} {(MONTHS_KK if kk else MONTHS_RU)[t.month - 1]},"
+    return f"{day} сағат {t:%H:%M}-{_suffix(t.minute)}" if kk else f"{day} в {t:%H:%M}"
 
 
 def _lines(lines: list[ReplyLine], total: int | None, kk: bool, group: bool) -> list[str]:
-    out = []
-    for line in lines:
-        portion = f", {line.portion}" if line.portion else ""
-        out.append(f"{line.qty} × {line.name}{portion}: {_money(line.amount)}")
+    out = [f"{_dish(line)}: {_money(line.amount)}" for line in lines]
     if group:
-        labels = {
-            "main": ("Основные блюда", "Негізгі тағамдар"),
-            "drink": ("Напитки", "Сусындар"),
-            "salad": ("Салаты", "Салаттар"),
-            "side": ("Гарниры", "Гарнир"),
-            "set": ("Сеты", "Жиынтықтар"),
-            "kids": ("Детские блюда", "Балалар тағамы"),
-            "breakfast": ("Завтраки", "Таңғы ас"),
-        }
-        counts = {k: sum(line.qty for line in lines if line.group == k) for k in labels}
-        out.append(", ".join(f"{labels[k][kk]}: {count}" for k, count in counts.items() if count))
-    if total is not None:
-        out.append(("*Барлығы: " if kk else "*Итого: ") + _money(total) + "*")
+        counts = {k: sum(line.qty for line in lines if line.group == k) for k in GROUPS}
+        if sum(1 for n in counts.values() if n) > 1:
+            text = ", ".join(f"{GROUPS[k][kk]} {n}" for k, n in counts.items() if n)
+            out.append(("Барлығы: " if kk else "Всего порций: ") + text)
+    if total is not None and len(lines) != 1:
+        out.append(("*Жалпы сома: " if kk else "*Итого: ") + _money(total) + "*")
     return out
 
 
-def render(reply: Reply) -> str:
-    r = reply
-    d = r.data
-    kk = r.lang == "kk"
+class _Text:
+    def __init__(self, reply: Reply) -> None:
+        self.r = reply
+        self.d = reply.data
+        self.kk = reply.lang == "kk"
+        self.blocks: list[str] = []
+        dishes = [*reply.lines, *reply.upsell, *(line for o in reply.options for line in o.lines)]
+        self.names = {line.item_id: line.name for line in dishes}
+        self.cuisines: dict[str, str] = dict(self.d.get("cuisines", {}))
+        if self.kk:
+            self.cuisines = dict(zip(self.cuisines, CUISINES_KK, strict=False))
+        self.codes = {n.code for n in reply.notes}
 
-    def tr(ru: str, kz: str) -> str:
-        return kz if kk else ru
+    def tr(self, ru: str, kk: str) -> str:
+        return kk if self.kk else ru
 
-    kind = r.kind
-    dishes = [*r.lines, *r.upsell, *(line for o in r.options for line in o.lines)]
-    names = {line.item_id: line.name for line in dishes}
-    first = {
-        "no_discount",
-        "no_such_restaurant",
-        "no_such_dish",
-        "restaurant_closed",
-        "one_restaurant",
-        "cheapest_shown",
-        "no_more_options",
-    }
-    out = [_note(n, names, kk) for n in r.notes if n.code in first]
-    cuisines = dict(d.get("cuisines", {}))
-    if kk:
-        cuisines = dict(zip(cuisines, _CUISINES, strict=False))
-    if d.get("wanted"):
-        wanted = d["wanted"]
-        out.insert(0, f"{wanted} — {cuisines.get(wanted, '')}.")
-    if d.get("directory"):
-        out.extend(f"{k} — {v}" for k, v in cuisines.items())
-    for rest in d.get("hours", []):
-        for b in rest["branches"]:
-            out.append(f"{rest['name']}, {b['address']}: {b['opens']}–{b['closes']}")
-    if d.get("terms"):
-        city, sub = d["terms"]
-        c, u, p = _money(city.free_from), _money(sub.free_from), _money(city.courier_from)
-        out.append(
-            tr(
-                f"Доставка с 10:00 до 24:00 от {p}, точную цену назовёт оператор. "
-                f"Бесплатно по городу от {c}, в пригород от {u}.",
-                f"Жеткізу уақыты 10:00–24:00. Бағасы {p} бастап, нақты құнын оператор айтады. "
-                f"Қала ішінде {c}, қала сыртында {u} сомасынан бастап тегін.",
-            )
-        )
-    if kind == "greeting":
-        out.append(tr("Пожалуйста.", "Оқасы жоқ.") if d.get("thanks") else tr("Здравствуйте.", "Сәлеметсіз бе."))
-    if kind == "fallback":
-        out.append(
-            tr(
-                "Не совсем понял. Напишите иначе, например «плов» или «ужин на двоих».",
-                "Түсінбедім. Басқаша жазып көріңіз. Мысалы, «палау» немесе «екі адамға кешкі ас».",
-            )
-        )
-    if kind == "cancelled":
-        out.append(tr("Заказ отменён.", "Тапсырыс тоқтатылды."))
-    if kind == "operator":
-        out.append(
-            tr(
-                "После подтверждения отменить заказ может только оператор.",
-                "Расталған тапсырысты тек оператор тоқтата алады.",
-            )
-            if d.get("cancel_operator")
-            else tr(
-                "В прототипе я только записал просьбу для оператора.",
-                "Сынақ нұсқасында өтінішіңізді операторға арнап жазып қана қойдым.",
-            )
-        )
-    if kind in ("confirmed", "already_confirmed"):
-        number = f" №{r.order_number}" if r.order_number else ""
-        out.append(
-            tr(
-                f"Заказ{number} уже подтверждён."
-                if kind == "already_confirmed"
-                else f"Заказ{number} подтверждён и в очереди у оператора. Это прототип: оплата имитируется.",
-                f"Тапсырысыңыз{number} расталды. Оператордың кезегінде. Бұл сынақ нұсқасы, ақша алынбайды.",
-            )
-        )
-    if kind == "impossible_budget":
-        budget = _money(d["budget"]) if d.get("budget") else ""
-        minimum = _money(r.options[0].total) if r.options else ""
-        out.append(
-            tr(
-                f"В бюджет {budget} не укладываемся. Минимум — {minimum}.",
-                f"{budget} жеткіліксіз. Ең арзан нұсқа — {minimum}.",
-            )
-        )
-    if d.get("conflict"):
-        out.append(
-            tr(
-                f"В описании «{d['conflict']}» указан аллерген. Оформление приостановлено.",
-                f"«{d['conflict']}» сипаттамасында аллерген көрсетілген. Тапсырысты рәсімдеу тоқтатылды.",
-            )
-        )
-    elif d.get("blocked"):
-        out.append(
-            tr(
-                f"«{d['blocked']}» не подходит под ваши ограничения. Не добавил.",
-                f"«{d['blocked']}» талабыңызға сай келмейді. Себетке қоспадым.",
-            )
-        )
-    if d.get("absent"):
-        out.append(tr("Такого блюда в корзине нет.", "Себетте мұндай тағам жоқ."))
-    if kind == "cart" and not r.lines:
-        out.append(tr("Корзина пуста.", "Себет бос."))
-    for slot in r.slots:
-        label = tr("Доставка", "Жеткізу") if slot.fulfilment == "delivery" else tr("Самовывоз", "Алып кету")
-        place = f", {slot.branch}" if slot.branch else ""
-        out.append(f"{label} — {_date(slot, d.get('now'), kk)}{place}.")
-        if slot.adjusted:
-            reason = (
-                tr(
-                    "На приготовление и доставку или выдачу нужно от 60 минут.",
-                    "Тапсырысты дайындап беру үшін кемінде 60 минут қажет.",
-                )
-                if slot.reason == "min_60"
-                else tr(
-                    "В выбранное время ресторан или служба доставки не работает.",
-                    "Таңдаған уақытта мейрамхана немесе жеткізу қызметі жұмыс істемейді.",
-                )
-            )
-            if reason not in out:
-                out.append(reason)
-    group = (d.get("people") or 0) >= 8
-    if kind == "proposal" and r.options:
-        name = r.options[0].restaurant
-        out.append(
-            tr(f"Подойдёт {name} — {cuisines.get(name, '')}.", f"{name} ұсынамын. Мұнда {cuisines.get(name, '')} бар.")
-        )
-    for j, o in enumerate(r.options, 1):
-        out.append(f"{j}. *{o.restaurant}*")
-        out.extend(_lines(o.lines, o.total, kk, group))
-    if r.quote:
-        out.append(r.quote.restaurant)
-    if r.lines:
-        out.extend(_lines(r.lines, r.total, kk, group))
-    if r.quote:
-        if r.quote.address:
-            out.append(tr("Адрес: ", "Мекенжай: ") + r.quote.address.replace("₸", ""))
-        pay = {"cash": tr("наличными", "қолма-қол"), "card": tr("картой", "картамен"), "kaspi": "Kaspi"}
-        out.append(tr("Оплата: ", "Төлем: ") + pay[r.quote.payment])
-    if r.delivery:
-        delivery = r.delivery
-        if delivery.free:
-            out.append(tr("Доставка бесплатная.", "Жеткізу тегін."))
+    def block(self, *lines: str) -> None:
+        text = "\n".join(line for line in lines if line)
+        if text and text not in self.blocks:
+            self.blocks.append(text)
+
+    def notes(self, code: str) -> list[Note]:
+        return [n for n in self.r.notes if n.code == code]
+
+    def items(self, notes: list[Note]) -> str:
+        return _quoted(self.names.get(n.item_id or "", self.tr("Блюдо", "Тағам")) for n in notes)
+
+    # --- parts ---------------------------------------------------------------------------------
+
+    def wish(self) -> str:
+        """What the bot understood: "на двоих, не острое, до 7 000 ₸ на весь заказ"."""
+        d, tr = self.d, self.tr
+        parts = []
+        if n := d.get("people"):
+            who = PEOPLE_RU.get(n) or f"{n} человек"
+            parts.append(tr(f"на {who}", f"{n} адамға"))
+        if d.get("children"):
+            parts.append(tr("с детским блюдом", "балаларға бөлек тағаммен"))
+        if d.get("vegetarian"):
+            parts.append(tr("без мяса и рыбы", "етсіз және балықсыз"))
+        if d.get("spicy") == "no":
+            parts.append(tr("не острое", "ащы емес"))
+        elif d.get("spicy") == "yes":
+            parts.append(tr("острое", "ащы"))
+        if d.get("budget"):
+            amount = _money(d["budget"])
+            parts.append(tr(f"до {amount} на весь заказ", f"бүкіл тапсырысқа {amount} дейін"))
+        return ", ".join(parts)
+
+    def intro(self) -> None:
+        r, tr = self.r, self.tr
+        if r.kind != "proposal" or not r.options:
+            return
+        wish = self.wish()
+        names = list(dict.fromkeys(o.restaurant for o in r.options))
+        if len(names) == 1:
+            about = self.cuisines.get(names[0], "")
+            ru = f"{wish + ': подойдёт' if wish else 'вам подойдёт'} {names[0]}, это {about}."
+            kk = (f"{wish}: " if wish else "") + f"{names[0]} ұсынамын, мұнда {about} бар."
         else:
-            price, missing = _money(delivery.courier_from), _money(delivery.missing)
+            ru = f"{wish}: подобрал два варианта." if wish else "подобрал два варианта."
+            kk = f"{wish}: екі нұсқа таңдадым." if wish else "екі нұсқа таңдадым."
+        text = tr(ru, kk)
+        self.block(text[0].upper() + text[1:])
+
+    def problems(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        for n in r.notes:
+            word = _quoted([n.word or ""])
+            match n.code:
+                case "no_discount":
+                    self.block(
+                        tr("Скидку сделать не могу, цены беру из меню.", "Жеңілдік жасай алмаймын: баға мәзірден.")
+                    )
+                case "no_such_restaurant":
+                    self.block(tr(f"Ресторана {word} в нашей группе нет.", f"Біздің топта {word} мейрамханасы жоқ."))
+                case "no_such_dish":
+                    wanted = d.get("wanted")
+                    about = self.cuisines.get(wanted or "", "")
+                    if wanted and d.get("nowhere", True):
+                        self.block(
+                            tr(
+                                f"В {wanted} такого нет: это {about}. "
+                                f"По запросу {word} в других ресторанах тоже ничего нет.",
+                                f"{wanted} мәзірінде ондай тағам жоқ, мұнда {about}. "
+                                f"Басқа мейрамханалардан да {word} таппадым.",
+                            )
+                        )
+                    elif wanted:
+                        self.block(tr(f"{word}: в {wanted} такого нет.", f"{wanted} мәзірінде {word} жоқ."))
+                    else:
+                        self.block(tr(f"По запросу {word} в нашем меню ничего нет.", f"Мәзірден {word} таппадым."))
+                case "restaurant_closed":
+                    self.block(tr(f"{n.word} в это время закрыт.", f"Бұл уақытта {n.word} жабық."))
+                case "one_restaurant":
+                    self.block(
+                        tr(
+                            "В одном заказе могут быть блюда только из одного ресторана.",
+                            "Бір тапсырыста бір ғана мейрамхананың тағамдары бола алады.",
+                        )
+                    )
+                case "cheapest_shown":
+                    self.block(
+                        tr("Дешевле не нашёл, это самый доступный вариант.", "Бұдан арзаны жоқ, ең қолжетімдісі осы.")
+                    )
+                case "no_more_options":
+                    self.block(tr("Других подходящих вариантов нет.", "Басқа лайықты нұсқа қалмады."))
+        if r.kind == "impossible_budget" and r.options:
+            budget = _money(d["budget"]) if d.get("budget") else ""
+            n_people = d.get("people")
+            who_ru = f" на {PEOPLE_RU.get(n_people) or f'{n_people} человек'}" if n_people else ""
+            who_kk = f"{n_people} адамға " if n_people else ""
+            minimum = _money(min(o.total for o in r.options))
+            self.block(
+                tr(
+                    f"На {budget} собрать заказ{who_ru} не получится. Самое недорогое, что нашёл, стоит {minimum}.",
+                    f"{who_kk}{budget} жетпейді. Ең арзан нұсқа {minimum} тұрады.",
+                )
+            )
+        if d.get("conflict"):
+            dish = _quoted([d["conflict"]])
+            self.block(
+                tr(
+                    f"В описании {dish} указан ваш аллерген, поэтому оформление остановил.",
+                    f"{dish} сипаттамасында аллерген бар, сондықтан рәсімдеуді тоқтаттым.",
+                )
+            )
+        elif d.get("blocked"):
+            dish = _quoted([d["blocked"]])
+            self.block(
+                tr(f"{dish} не подходит под ваши пожелания, не добавил.", f"{dish} талабыңызға сай емес, қоспадым.")
+            )
+        elif d.get("restricted"):
+            self.block(tr("Под ваши пожелания это блюдо не подходит.", "Бұл тағам талабыңызға сай емес."))
+
+    def status(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        number = f" №{r.order_number}" if r.order_number else ""
+        match r.kind:
+            case "greeting" if d.get("thanks"):
+                self.block(
+                    tr("Пожалуйста! Приятного аппетита.", "Оқасы жоқ! Ас болсын.")
+                    if d.get("ordered")
+                    else tr("Пожалуйста!", "Оқасы жоқ!")
+                )
+            case "greeting" if d.get("pending"):
+                self.block(tr("Здравствуйте!", "Сәлеметсіз бе!"))
+            case "greeting":
+                count = len(self.cuisines) or ""
+                self.block(
+                    tr(
+                        f"Здравствуйте! Помогу выбрать еду в {count} ресторанах MK Family в Актобе и оформить заказ.",
+                        f"Сәлеметсіз бе! Ақтөбедегі MK Family тобының {count} мейрамханасынан тағам таңдап, "
+                        "тапсырыс беруге көмектесемін.",
+                    ),
+                    tr(
+                        "Напишите как удобно, например: «на двоих, не острое, до 7 000 ₸».",
+                        "Өзіңізге ыңғайлы етіп жаза беріңіз, мысалы: «екі адамға, ащы емес, 7 000 ₸ дейін».",
+                    )
+                    if not d.get("pending")
+                    else "",
+                )
+            case "fallback":
+                pending = d.get("pending", [])
+                example = EXAMPLES.get(pending[0], ("", ""))[self.kk] if pending else ""
+                if d.get("repeat"):
+                    self.block(tr("Всё ещё не понял, простите.", "Кешіріңіз, әлі түсінбедім."), example)
+                else:
+                    self.block(tr("Не совсем понял вас.", "Дұрыс түсінбедім."), example)
+                if not pending:
+                    self.block(
+                        tr(
+                            "Можно назвать блюдо или кухню: «плов», «что-нибудь турецкое на троих».",
+                            "Тағамды немесе ас түрін атасаңыз болады: «палау», «үш адамға түрік тағамы».",
+                        )
+                        if d.get("repeat")
+                        else tr(
+                            "Напишите, например: «ужин на двоих до 10 тысяч» или «плов и чай».",
+                            "Мысалы, былай жазыңыз: «екі адамға кешкі ас, 10 мыңға дейін» немесе «палау мен шай».",
+                        )
+                    )
+            case "cancelled":
+                self.block(
+                    tr(
+                        "Заказ отменил. Захотите поесть, просто напишите.",
+                        "Тапсырыс тоқтатылды. Тамақ керек болса, жаза салыңыз.",
+                    )
+                )
+            case "operator" if d.get("cancel_operator"):
+                self.block(
+                    tr(
+                        "Заказ уже передан, отменить его может только оператор.",
+                        "Тапсырыс берілді, енді оны тек оператор тоқтата алады.",
+                    )
+                )
+            case "operator":
+                self.block(
+                    tr(
+                        "Записал вашу просьбу для оператора. Это прототип, поэтому сам оператор здесь не ответит.",
+                        "Өтінішіңізді операторға жазып қойдым. "
+                        "Бұл сынақ нұсқасы, сондықтан оператор осында жауап бермейді.",
+                    )
+                )
+            case "confirmed":
+                self.block(
+                    tr(f"Заказ{number} принят, спасибо!", f"Тапсырысыңыз{number} қабылданды, рахмет!"),
+                )
+            case "already_confirmed":
+                self.block(
+                    tr(
+                        f"Заказ{number} уже принят. Чтобы сделать новый, напишите, что хотите.",
+                        f"Тапсырысыңыз{number} қабылданған. Жаңасын беру үшін қалағаныңызды жазыңыз.",
+                    )
+                )
+            case "cart" if not r.lines:
+                self.block(tr("В заказе пока ничего нет.", "Тапсырыста әзірге ештеңе жоқ."))
+
+    def info(self) -> None:
+        d, tr = self.d, self.tr
+        if d.get("directory"):
+            self.block(*(f"*{name}*: {about}" for name, about in self.cuisines.items()))
+        hours = [
+            f"{rest['name']}, {b['address']}: {b['opens']}–{b['closes']}"
+            for rest in d.get("hours", [])
+            for b in rest["branches"]
+        ]
+        self.block(*hours)
+        if d.get("terms"):
+            city, suburb = d["terms"]
+            courier, near, far = _money(city.courier_from), _money(city.free_from), _money(suburb.free_from)
+            self.block(
+                tr(
+                    f"Доставка работает с 10:00 до 24:00. Бесплатно по городу от {near}, в пригород от {far}. "
+                    f"Если сумма меньше, курьер стоит от {courier}, точную цену называет оператор.",
+                    f"Жеткізу 10:00–24:00 аралығында. Қала ішінде {near} бастап, қала сыртына {far} бастап тегін. "
+                    f"Одан аз болса, курьер {courier} бастап, нақты бағасын оператор айтады.",
+                )
+            )
+
+    def times(self) -> None:
+        d, tr = self.d, self.tr
+        out: list[str] = []
+        for slot in self.r.slots:
+            delivery = slot.fulfilment == "delivery"
+            if slot.adjusted and slot.reason == "min_60":
+                reason = tr(
+                    "Раньше не успеем: на приготовление нужно не меньше 60 минут.",
+                    "Одан ерте үлгермейміз: дайындауға кемінде 60 минут керек.",
+                )
+            elif slot.adjusted:
+                reason = (
+                    tr("Доставка в это время не работает.", "Бұл уақытта жеткізу жұмыс істемейді.")
+                    if delivery
+                    else tr("Ресторан в это время закрыт.", "Бұл уақытта мейрамхана жабық.")
+                )
+            else:
+                reason = ""
+            if reason and reason not in out:
+                out.append(reason)
+            when = _date(slot, d.get("now"), self.kk)
+            place = f", {slot.branch}" if slot.branch else ""
+            if slot.adjusted or d.get("nearest"):
+                label = (
+                    tr("Ближайшая доставка", "Ең жақын жеткізу уақыты")
+                    if delivery
+                    else tr("Ближайший самовывоз", "Ең ерте алып кету уақыты")
+                )
+            else:
+                label = tr("Доставка", "Жеткізу") if delivery else tr("Самовывоз", "Алып кету")
+            out.append(f"{label}: {when}{place}.")
+        self.block(*out)
+
+    def options(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        if not r.options:
+            return
+        if r.kind == "dish_choice" and d.get("choosing") and len(r.options) > 1:
+            word = _quoted([d["choosing"]])
+            found = d.get("found", 0)
+            if found > len(r.options):
+                self.block(
+                    tr(
+                        f"По запросу {word} нашёл блюд: {found}. Вот три из них:",
+                        f"{word} бойынша {found} тағам бар, үшеуін көрсетейін:",
+                    )
+                )
+            else:
+                self.block(tr(f"По запросу {word} есть несколько блюд:", f"{word} бойынша бірнеше тағам бар:"))
+        elif r.kind == "not_found":
+            self.block(tr("Есть другое:", "Мынадай тағамдар бар:"))
+        group = (d.get("people") or 0) >= 8
+        same = len({o.restaurant for o in r.options}) == 1
+        if all(len(o.lines) == 1 for o in r.options):
+            self.block(*(self.short(n, o, len(r.options) > 1) for n, o in enumerate(r.options, 1)))
+            return
+        for n, o in enumerate(r.options, 1):
+            about = self.cuisines.get(o.restaurant, "")
+            title = tr(f"*Вариант {n}*", f"*{n}-нұсқа*") if same else f"{n}. *{o.restaurant}*, {about}"
+            self.block(title, *_lines(o.lines, o.total, self.kk, group))
+
+    def short(self, number: int, o: ProposedSet, numbered: bool) -> str:
+        line = o.lines[0]
+        head = f"{number}. " if numbered else ""
+        return f"{head}{_dish(line, always_qty=False)}, {o.restaurant}: {_money(line.amount)}"
+
+    def order(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        if r.lines:
+            full = r.kind != "details" or d.get("cart_changed", True)
+            group = (d.get("people") or 0) >= 8
+            if full:
+                name = r.quote.restaurant if r.quote else None
+                self.block(f"*{name}*" if name else "", *_lines(r.lines, r.total, self.kk, group))
+            else:
+                self.block(tr("Сумма заказа: ", "Тапсырыс сомасы: ") + _money(r.total or 0) + ".")
+        if q := r.quote:
+            pay = {"cash": tr("наличными", "қолма-қол"), "card": tr("картой", "картамен"), "kaspi": "Kaspi"}
+            self.block(
+                tr("Адрес: ", "Мекенжай: ") + q.address.replace("₸", "") if q.address else "",
+                tr("Оплата: ", "Төлем: ") + pay[q.payment],
+                (tr("Для оператора: ", "Операторға: ") + "; ".join(q.operator_notes)) if q.operator_notes else "",
+            )
+        delivery = r.delivery
+        if delivery and (r.kind != "details" or d.get("cart_changed", True) or d.get("zone_changed", True)):
+            if delivery.free:
+                self.block(tr("Доставка бесплатная.", "Жеткізу тегін."))
+            else:
+                price, missing = _money(delivery.courier_from), _money(delivery.missing)
+                self.block(
+                    tr(
+                        f"Курьер от {price}, точную цену назовёт оператор. "
+                        f"До бесплатной доставки не хватает {missing}.",
+                        f"Курьер {price} бастап, нақты бағасын оператор айтады. Тегін жеткізуге {missing} жетпейді.",
+                    )
+                )
+        if r.upsell:
+            line = r.upsell[0]
+            self.block(
+                tr(
+                    f"К этому заказу подойдёт {_dish(line, always_qty=False)}: {_money(line.amount)}.",
+                    f"Осыған қоса {_dish(line, always_qty=False)} ұсынамын: {_money(line.amount)}.",
+                ),
+                *(
+                    tr(
+                        f"С ним выйдет на {_money(n.amount or 0)} больше вашего бюджета.",
+                        f"Қоссаңыз, бюджетіңізден {_money(n.amount or 0)} асады.",
+                    )
+                    for n in self.notes("over_budget")
+                ),
+            )
+
+    def warnings(self) -> None:
+        tr = self.tr
+        out = []
+        repeated = self.r.kind == "details" and not self.d.get("cart_changed", True)
+        if self.notes("drink_replaced"):
+            out.append(
+                tr("Чайных напитков здесь нет, поэтому предлагаю другое.", "Мұнда шай жоқ, сондықтан басқасын ұсындым.")
+            )
+        if (found := self.notes("spicy_dish")) and not repeated:
+            out.append(tr(f"Острое: {self.items(found)}.", f"Ащы тағам: {self.items(found)}."))
+        warned = [] if repeated else self.notes("spicy_warning")
+        if pepper := [n for n in warned if "пер" in (n.word or "")]:
             out.append(
                 tr(
-                    f"Доставка от {price}, точную цену назовёт оператор. До бесплатной доставки не хватает {missing}.",
-                    f"Жеткізу құны {price} бастап, нақты бағасын оператор айтады. Тегін жеткізуге {missing} жетпейді.",
+                    f"{self.items(pepper)}: само блюдо не острое, но подаётся с острым перцем.",
+                    f"{self.items(pepper)}: тағамның өзі ащы емес, бірақ қасына ащы бұрыш салынады.",
                 )
             )
-    if r.upsell:
-        out.append(tr("К заказу предлагаю:", "Қосымша ұсынамын:"))
-        out.extend(_lines(r.upsell, None, kk, False))
-    out.extend(_note(n, names, kk) for n in r.notes if n.code not in first)
-    pending = r.questions or d.get("pending", [])
-    if d.get("edit") or any(n.code == "no_more_options" for n in r.notes):
-        out.append(tr("Что изменим — остроту, бюджет или кухню?", "Ащылығын, бюджетті әлде ас түрін өзгертеміз бе?"))
-    elif len(r.options) == 1 and "switch_restaurant" not in pending:
-        out.append(tr("Добавить в корзину?", "Себетке қосайын ба?"))
-    elif pending:
-        out.append(" ".join(_QUESTIONS[q][kk] for q in pending))
-    elif d.get("conflict"):
-        out.append(tr("Напишите, какое блюдо убрать из корзины.", "Себеттен қай тағамды алып тастау керегін жазыңыз."))
-    elif kind == "refusal":
-        out.append(tr("Помочь подобрать заказ под ваш бюджет?", "Бюджетіңізге сай тағам таңдап берейін бе?"))
-    elif kind in ("not_found", "question", "cart", "greeting", "info") and not d.get("thanks"):
-        out.append(tr("Что бы вы хотели заказать?", "Не тапсырыс бергіңіз келеді?"))
-    text = "\n".join(out) or tr("Чем могу помочь?", "Қалай көмектесейін?")
-    return text if len(text) <= 4096 else _shorten(out)
+        if hint := [n for n in warned if n not in pepper]:
+            out.append(
+                tr(
+                    f"{self.items(hint)}: в описании сказано, что вкус немного пикантный.",
+                    f"{self.items(hint)}: сипаттамасында дәмі сәл өткір делінген.",
+                )
+            )
+        if (found := self.notes("serves_estimated")) and not repeated:
+            out.append(
+                tr(
+                    f"{self.items(found)}: на сколько человек хватит, оценил по весу.",
+                    f"{self.items(found)}: неше адамға жететінін салмағына қарап шамаладым.",
+                )
+            )
+        if (found := self.notes("same_text_operator")) and not repeated:
+            out.append(
+                tr(
+                    f"{self.items(found)}: в названии и описании указано разное мясо, состав уточнит оператор.",
+                    f"{self.items(found)}: атауы мен сипаттамасында ет түрі әртүрлі, құрамын оператор нақтылайды.",
+                )
+            )
+        if found := self.notes("allergy_operator"):
+            words = ", ".join(dict.fromkeys(n.word or "" for n in found))
+            out.append(
+                tr(
+                    f"Аллергию ({words}) записал для оператора. Обещать, что аллергена точно нет, не могу.",
+                    f"Аллергияны ({words}) операторға жазып қойдым. Аллерген мүлде жоқ деп уәде бере алмаймын.",
+                )
+            )
+        for n in self.notes("composition_unknown"):
+            out.append(
+                tr(
+                    f"В описаниях не указано: {n.word}. Полный состав знает только оператор.",
+                    f"Сипаттамада жоқ: {n.word}. Толық құрамын тек оператор біледі.",
+                )
+            )
+        if self.notes("diet_unknown"):
+            out.append(
+                tr(
+                    "Показал блюда, где мясо и рыба в описании не указаны. Полный состав уточнит оператор.",
+                    "Сипаттамасында ет пен балық жоқ тағамдарды көрсеттім. Толық құрамын оператор нақтылайды.",
+                )
+            )
+        if self.notes("fake_address"):
+            out.append(tr("Это прототип, адрес пишите вымышленный.", "Бұл сынақ нұсқасы, мекенжайды ойдан жазыңыз."))
+        if self.r.kind == "confirmed":
+            out.append(
+                tr(
+                    "Это прототип: заказ виден в панели оператора, на кухню он не уходит, оплата имитируется.",
+                    "Бұл сынақ нұсқасы: тапсырыс оператор тақтасында көрінеді, асханаға жіберілмейді, ақша алынбайды.",
+                )
+            )
+        elif self.notes("payment_simulated") and self.d.get("say_payment", True):
+            out.append(tr("Оплата здесь имитируется, деньги не спишутся.", "Мұнда төлем шартты, ақша алынбайды."))
+        self.block(*out)
+
+    def question(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        pending = r.questions or d.get("pending", [])
+        if r.kind in ("confirmed", "already_confirmed", "cancelled"):
+            return
+        if d.get("edit") or "no_more_options" in self.codes:
+            self.block(tr("Что изменим: остроту, бюджет или кухню?", "Нені өзгертейік: ащылығын, бюджетті, ас түрін?"))
+        elif r.kind == "cart" and d.get("absent"):
+            self.block(tr("Такого блюда в заказе нет.", "Тапсырыста ондай тағам жоқ."))
+        elif len(r.options) == 1 and "switch_restaurant" not in pending:
+            self.block(tr("Подойдёт?", "Жарай ма?"))
+        elif pending:
+            self.block(" ".join(QUESTIONS[q][self.kk] for q in pending))
+        elif d.get("conflict"):
+            self.block(tr("Напишите, какое блюдо убрать.", "Қай тағамды алып тастайын?"))
+        elif r.kind == "refusal":
+            self.block(tr("Помочь подобрать заказ под ваш бюджет?", "Бюджетіңізге сай тағам таңдап берейін бе?"))
+        elif r.kind in ("not_found", "question", "cart", "info") or (r.kind == "greeting" and not d.get("thanks")):
+            self.block(tr("Что хотите заказать?", "Не тапсырыс бересіз?"))
 
 
-def _shorten(parts: list[str]) -> str:
-    """Keep the first lines, total and final question without splitting prices."""
-    head = "\n".join(parts[:3])[:1400]
-    tail = ""
-    for part in reversed(parts[3:]):
-        if len(part) + len(tail) > 2600:
-            break
-        tail = part + "\n" + tail
-    return head + "\n…\n" + tail.strip()
+def render(reply: Reply) -> str:
+    text = _Text(reply)
+    text.status()
+    text.problems()
+    text.info()
+    text.intro()
+    if reply.kind == "confirmed":
+        text.order()
+        text.times()
+    else:
+        text.times()
+        text.options()
+        text.order()
+    text.warnings()
+    text.question()
+    if not text.blocks:
+        text.block(text.tr("Чем помочь?", "Қалай көмектесейін?"))
+    return _fit(text.blocks)
+
+
+def _fit(blocks: list[str], limit: int = 4096) -> str:
+    """Drop whole middle blocks rather than cut a price; the first block and the question stay."""
+    while len("\n\n".join(blocks)) > limit and len(blocks) > 2:
+        blocks = [*blocks[:-2], blocks[-1]]
+    return "\n\n".join(blocks)[:limit]

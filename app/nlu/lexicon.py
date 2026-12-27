@@ -5,13 +5,7 @@ import re
 from pathlib import Path
 
 from app.domain import Cuisine, RestaurantName
-
-FOLD = str.maketrans("ёәғқңөұүіһ", "еагкноууих")
-
-
-def fold(text: str) -> str:
-    return text.lower().translate(FOLD)
-
+from app.text import fold
 
 RESTAURANTS: dict[RestaurantName, str] = {
     "Afsona Family": r"(?:afsona|аф+сон[аыеу]?)\s+(?:family|ф[аеэ]мил[иы]я?|семейн\w*)",
@@ -123,6 +117,10 @@ STOP = set(
         "сам",
         "лучше",
         "добавь",
+        "прямо",
+        "прям",
+        "срочно",
+        "быстро",
         "убери",
         "два",
         "три",
@@ -163,6 +161,11 @@ def menu_words() -> set[str]:
             "ананас",
             "бургер",
             "шаурма",
+            "шаверма",
+            "картошка",
+            "кока",
+            "водичка",
+            "сладкое",
             "суши",
         ]
     )

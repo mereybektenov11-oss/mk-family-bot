@@ -251,11 +251,14 @@ def upsell(menu: Menu, cart: list[CartLine], slots: Slots, limit: int = 1) -> li
         preferred = next((words for pattern, words in _PAIRINGS.items() if re.search(pattern, names)), ())
         if not preferred and any(i.group == "soup" for i in ordered):
             groups = ("bread", "drink")
+    budget = slots.budget_total
     candidates = [
         i for i in menu.of(ordered[0].restaurant) if i.group in groups and i not in ordered and allowed(menu, i, slots)
     ]
+    if budget is not None and "drink" not in groups:
+        # The set is complete already: a dessert is worth offering only inside the budget.
+        candidates = [i for i in candidates if total + i.price_kzt <= budget]
     affordable = [i for i in candidates if i.price_kzt * 5 <= total * 2]
-    budget = slots.budget_total
 
     def kind(i: MenuItem) -> str:
         if i.group != "drink":

@@ -261,6 +261,7 @@ class SessionState(BaseModel):
     upsell_items: list[str] = Field(default_factory=list)
     operator_notes: list[str] = Field(default_factory=list)
     quote: Quote | None = None
+    misses: int = Field(default=0, description="Messages in a row the bot did not understand.")
     order_seq: int = 0
     last_order_number: int | None = None
 

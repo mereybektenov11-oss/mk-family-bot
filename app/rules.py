@@ -57,7 +57,7 @@ def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: dateti
     if not wish.asap:
         if wish.at:
             target = _clock(today, wish.at)
-            if wish.day == "tomorrow" or (wish.day is None and now.hour >= 18 and target.hour < 5):
+            if wish.day == "tomorrow" or (wish.day is None and now.hour >= 5 > target.hour):
                 target += _DAY
         elif wish.in_minutes is not None:
             target = now + timedelta(minutes=wish.in_minutes)
@@ -75,7 +75,7 @@ def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: dateti
                 continue
             at = max(start, wanted)
             reason: Literal["ok", "min_60", "after_close", "before_open"] = "ok"
-            if too_soon:
+            if too_soon and at == wanted:
                 reason = "min_60"
             elif at > wanted and not opening:
                 missed = any(now <= close <= wanted for _, close in windows)

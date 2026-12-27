@@ -24,3 +24,11 @@ def test_branches() -> None:
     t = menu().restaurant("Traveler's Coffee")
     assert find_slot(t, "pickup", at(8), None).branch == t.branches[0].address
     assert find_slot(t, "pickup", at(0, 15), None).branch == t.branches[1].address
+
+
+def test_reason_names_the_real_obstacle() -> None:
+    night = find_slot(None, "delivery", at(15), TimeWish(at="03:00"))
+    assert (night.at, night.reason) == (at(10, 0, 29), "after_close")
+    morning = find_slot(None, "delivery", at(8), TimeWish(asap=True))
+    assert (morning.at, morning.reason) == (at(10), "before_open")
+    assert find_slot(None, "delivery", at(15), TimeWish(at="15:10")).reason == "min_60"

@@ -11,7 +11,7 @@ from typing import Any
 
 from app.config import ROOT
 from app.domain import Group, MenuItem, Protein, ReplyLine, Restaurant, RestaurantName
-from app.text import roots, stem, tokens
+from app.text import fold, roots, stem, tokens
 
 MENU_PATH = ROOT / "data" / "menu.json"
 OVERRIDES_PATH = ROOT / "data" / "menu_overrides.json"
@@ -192,7 +192,7 @@ _STOP = set(
     ]
 )
 _ALIASES = {
-    key: roots(values)
+    stem(fold(key)): roots(values)
     for key, values in {
         "шай": "чай",
         "сусын": "напиток",
@@ -205,7 +205,6 @@ _ALIASES = {
         "сорпа": "сорпа шурпа шорпа сорпасы",
         "айран": "айран",
         "кофе": "кофе капучино латте американо раф эспрессо",
-        "кола": "кола cola",
         "вок": "wok вок воккер",
         "суши": "суши ролл",
     }.items()
@@ -229,6 +228,8 @@ def _index(item: MenuItem) -> frozenset[str]:
         words = words | roots("напиток")
     if item.group == "bread":
         words = words | roots("хлеб")
+    if item.group in ("dessert", "pastry"):
+        words = words | roots("десерт")
     return words
 
 
@@ -276,7 +277,7 @@ class Menu:
             if exact and len(original) > 1:
                 return exact
         normalized = re.sub(r"\bет асу\b", "бешбармак", " ".join(original))
-        terms = [_ALIASES.get(w, roots(w)) for w in normalized.split() if w not in _STOP]
+        terms = [_ALIASES.get(stem(fold(w)), roots(w)) for w in normalized.split() if w not in _STOP]
         vocab = {word for i in items for word in self._index[i.id]}
         groups: list[frozenset[str]] = []
         for term in terms:
@@ -303,13 +304,22 @@ class Menu:
                 pool = matches
             elif position == 0:
                 return []
-        return pool
+        drinks = [i for i in pool if i.group == "drink"]
+        return drinks if beverage and drinks else pool
 
     def search(self, query: str, restaurant: RestaurantName | None = None, limit: int = 5) -> list[MenuItem]:
         matches = self._matches(query, self.of(restaurant) if restaurant else self.items, False)
         # A full name wins; then "чай" means the drink rather than sweets served with it.
         beverage = bool(roots(query) & _DRINK)
-        matches.sort(key=lambda i: (self._names[i.id] != tokens(query), beverage and i.group != "drink"))
+        # Plain names come first: "Капучино S" represents "кофе" better than "Латте Ube ice".
+        matches.sort(
+            key=lambda i: (
+                self._names[i.id] != tokens(query),
+                beverage and i.group != "drink",
+                len(self._names[i.id]),
+                i.price_kzt,
+            )
+        )
         return matches[: max(0, limit)]
 
     def similar(self, query: str, limit: int = 3) -> list[MenuItem]:

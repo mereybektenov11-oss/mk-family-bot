@@ -91,3 +91,26 @@ def test_undescribed_food_is_not_offered_to_allergic_guests() -> None:
     for item in menu.items:
         if item.group != "drink" and not (item.composition + item.description).strip():
             assert not planner.allowed(menu, item, slots)
+
+
+@pytest.mark.parametrize(
+    ("query", "word"),
+    [
+        ("колу", "кола"),
+        ("коки", "кола"),
+        ("шаурму", "донер"),
+        ("картошку", "картофель"),
+        ("воды", "вода"),
+        ("сока", "сок"),
+        ("кашу", "каша"),
+        ("чайку", "чай"),
+        ("палау", "плов"),
+    ],
+)
+def test_everyday_word_forms(query: str, word: str) -> None:
+    found = load_menu().search(query)
+    assert found and all(word in item.name.lower().replace("coca-cola", "кола") for item in found)
+
+
+def test_coffee_means_drinks() -> None:
+    assert {item.group for item in load_menu().search("кофе", None, 99)} == {"drink"}

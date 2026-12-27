@@ -5,6 +5,7 @@ import re
 from app.domain import Action, DishWish, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed
 from app.nlu import lexicon as lex
+from app.text import fold
 
 ADDRESS = (
     r"(?:улиц[аеуы]|ул\.?|мкр\.?|микрорайон\w*|пр\.|проспект\w*|пр-т|кошеси|мекенжай|"
@@ -40,11 +41,20 @@ COMMANDS: dict[Action, str] = {
     "thanks": r"спасибо\w*|благодар\w*|рахмет\w*",
 }
 YES = r"да|ага|ок|ok|давай(?:те)?|подтверждаю|все верно|иа|ия|жарайды|болады|болды"
+# Words that are certainly Russian. Dish names, addresses and "Kaspi" say nothing about the language.
+RU_WORDS = (
+    r"и|в|с|у|к|для|без|не|нет|да|мне|нас|нам|мы|я|есть|или|еще|что\w*|как\w*|сколько|где|когда|почему|можно|нужн\w*|"
+    r"хоч\w*|хотим|хотел\w*|дай\w*|добав\w*|убер\w*|покаж\w*|закаж\w*|заказ\w*|доставк\w*|самовывоз\w*|завтра|"
+    r"сегодня|сейчас|вечер\w*|утра|остр\w*|спасибо|привет\w*|здравствуй\w*|пожалуйста|налич\w*|картой|перв\w*|втор\w*|"
+    r"трет\w*|друг\w*|человек\w*|тысяч\w*|дешев\w*|скидк\w*|отмен\w*|вариант\w*|подтверждаю"
+)
 GREETING = r"ты кто|кто ты|вы кто|что (?:ты |вы )?умее\w*|привет\w*|здравствуй\w*|добрый (?:день|вечер)|салем\w*"
 KK_WORDS = (
     r"маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
     r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
+    r"бар|тауык\w*|балык\w*|кос(?:ыныз|а салы\w*)|бер(?:иниз|ши)|кайда|кашан|калайсыз\w*|бизге|ушин|"
+    r"осы\w*|ала(?:м|мыз|йын|йык)|"
     r"картамен|мейрамхана\w*|кандай|карн\w* аш\w*|маныз\w*|мын\w*|арзан\w*|баска|нуска|рахмет|казак|женилдик|\w+еумиз|"
 ) + "|".join(w for w in lex.KK if w not in ("торт", "он"))
 
@@ -52,13 +62,14 @@ CLOCK = (
     r"(?:в|к|на) (\d{1,2})(?::([0-5]\d))?(?: час\w*)?(?: (ночи|утра|дня|вечера))|"
     r"(?:в|к|на) (\d{1,2}) час\w*"
 )
+PREPOSITIONS = ("с", "со", "из", "под")
 DATE = (
     r"\d{1,2} (?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр|"
     r"желтоксан|кантар)\w*"
 )
 INDIFFERENT = (
-    r"все равно|манызды емес|без разницы|не ?важно|не знаю|не решил\w*|"
-    r"люб(?:ой|ая|ую|ые|ое)|билмеим|билмейм\w*"
+    r"все равно|что угодно|что хотите|на ваше усмотрение|бари ?бир|манызды емес|без разницы|не ?важно|"
+    r"не знаю|не решил\w*|люб(?:ой|ая|ую|ые|ое)|билмеим|билмейм\w*"
 )
 NOT_SPICY = (
     r"(?:без |не ?|не (?:хочу|хотим|люблю|любим|ем|ест|едят|надо|нужно) )(?:остр\w*|ащы)|"
@@ -83,9 +94,7 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
         wish.asap = True
         s = mask(s, m)
     # "в 3 часа ночи" is a clock time, "через 3 часа" is a duration.
-    if m := find(
-        r"(?:в|к|на) (\d{1,2})(?::([0-5]\d))?(?: час\w*)?(?: (ночи|утра|дня|вечера))|(?:в|к|на) (\d{1,2}) час\w*", s
-    ):
+    if m := find(CLOCK, s):
         hour, part = int(m[1] or m[4]), m[3]
         if (part in ("дня", "вечера") and hour < 12) or (part == "ночи" and 8 < hour < 12) or (not part and hour < 8):
             hour += 12
@@ -98,9 +107,7 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
         wish.at = "13:00"
         s = mask(s, m)
     # A calendar date is not supported: it must not become the number of guests.
-    if m := find(
-        r"\d{1,2} (?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр|желтоксан|кантар)\w*", s
-    ):
+    if m := find(DATE, s):
         s = mask(s, m)
     if m := find(r"(?:через )?(полтора|жарты|\d{1,5})?\s*(час\w*|минут\w*|мин|сагаттан|минуттан)(?: кейин)?", s):
         n = m[1] or "1"
@@ -108,13 +115,18 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
         if minutes <= 10080:
             wish.in_minutes = minutes
         s = mask(s, m)
-    clock = r"(?:(в|к|на|сагат|кешки) )?([01]?\d|2[0-3])(?::([0-5]\d))?( вечера| утра|-да|-де)?"
+    clock = (
+        r"(?:(в|к|на|сагат|(?:кешки|танги|тунги)(?: сагат)?) )?([01]?\d|2[0-3])(?::([0-5]\d))?"
+        r"( вечера| утра|-?(?:да|де|та|те|га|ге|ка|ке))?"
+    )
     for m in () if wish.at else re.finditer(r"(?<!\w)" + clock + r"(?![\w:])", s):
         if not m[3] and not m[4] and (m[1] in (None, "на")) and not ("time" in ctx.pending and s.strip() == m[0]):
             continue
         hour = int(m[2])
-        evening = m[4] == " вечера" or m[1] == "кешки"
-        if 1 <= hour <= 11 and (evening or (not m[3] and hour <= 7 and m[4] != " утра")):
+        prefix = m[1] or ""
+        evening = m[4] == " вечера" or prefix.startswith("кешки")
+        morning = m[4] == " утра" or prefix.startswith(("танги", "тунги"))
+        if 1 <= hour <= 11 and (evening or (not m[3] and hour <= 7 and not morning)):
             hour += 12
         wish.at = f"{hour:02}:{m[3] or '00'}"
         s = mask(s, m)
@@ -279,7 +291,7 @@ def dish(s: str, text: str, intent: Intent) -> int:
             if start is None:
                 start = m.start()
             end = m.end()
-        elif start is not None and i and words[i - 1][0] in ("с", "со", "из", "под"):
+        elif start is not None and i and words[i - 1][0] in PREPOSITIONS and words[i - 1].end() + 1 == m.start():
             end = m.end()
         elif (
             len(word) > 2
@@ -323,14 +335,19 @@ def dishes(s: str, text: str, lang: Lang) -> list[DishWish]:
 
 def parse(text: str, ctx: NluContext) -> Parsed:
     text = text.strip()
-    s = lex.fold(text)
+    s = fold(text)
     short = s.strip(" .!?")
     intent = Intent(lang=ctx.lang)
     count = len(re.findall(r"\b\w{3,}\b", s))
-    rest = re.sub(r"\bсалем\b", "", s)
-    if re.search("[әғқңөұүіһ]", re.sub(r"\bс[әа]лем\b", "", text.lower())) or find(KK_WORDS, s) or short == "салем":
+    # "что есть в Сарқыт" is Russian: the restaurant's own spelling does not count.
+    plain = text.lower()
+    for pattern in lex.RESTAURANTS.values():
+        for name in re.finditer(pattern, s):
+            plain = mask(plain, name)
+    russian = find(RU_WORDS, fold(plain))
+    if re.search("[әғқңөұүіһ]", re.sub(r"\bс[әа]лем\b", "", plain)) or find(KK_WORDS, fold(plain)) or short == "салем":
         intent.lang = "kk"
-    elif re.search("[а-я]", rest) and short != "ок" and not (ctx.lang == "kk" and "address" in ctx.pending):
+    elif russian or (ctx.lang == "ru" and re.search("[а-я]", s)):
         intent.lang = "ru"
     if re.fullmatch(rf"(?:{YES})(?:[\s,.!]+(?:{YES}|оформ\w*|верно|конечно|все|спасибо|рахмет))*", short) or (
         short == "керек" and ctx.pending
@@ -349,13 +366,9 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         n = int(m[1] or m[2])
         intent.option = n if 1 <= n <= 10 else None
     commands = {action for action, pattern in COMMANDS.items() if find(pattern, s)}
-    indifferent = bool(
-        ctx.pending
-        and find(
-            INDIFFERENT,
-            s,
-        )
-    )
+    indifferent = bool(ctx.pending and find(INDIFFERENT, s))
+    if indifferent and ctx.pending[0] in ("proposal", "dish_choice") and not find("не знаю|не решил\\w*|билме\\w*", s):
+        intent.option = 1
     greet = find(GREETING, s)
     wants = find(lex.FOOD + "|" + lex.PREFERENCE, s)
     address = find(ADDRESS, s)
@@ -388,7 +401,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     elif m := find(CITY, s):
         intent.zone = "city"
         s = mask(s, m)
-    if m := find(r"наличн\w*|налом|колма[- ]кол|карт[аоуы]\w*|каспи|kaspi", s):
+    if m := find(r"налич\w*|нал|налом|колма[- ]кол|карт(?:[аыуе]|ой|очк\w*|амен)|каспи|kaspi", s):
         intent.payment = "cash" if m[0].startswith(("нал", "кол")) else "card" if m[0].startswith("карт") else "kaspi"
         s = mask(s, m)
     s = timing(s, intent, ctx)
