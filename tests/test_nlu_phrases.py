@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from app.domain import Intent
+from app.domain import Intent, Pending
 from app.nlu import NluContext, understand
 from app.nlu.rules import parse
 
@@ -65,6 +65,14 @@ from app.nlu.rules import parse
         ("аллергия на орехи, рыбу и мёд", {"allergies": ["орехи", "рыба", "мед"]}),
         ("аллергия на арахис, горчицу, нас трое", {"allergies": ["арахис", "горчицу"], "people": 3}),
         ("аллергия на лактозу и сою, до 9000", {"allergies": ["лактозу", "сою"], "budget_kzt": 9000}),
+        ("хочу есть", {"action": "recommend", "dish_query": None}),
+        ("мы проголодались", {"action": "recommend"}),
+        ("хочется перекусить", {"action": "recommend"}),
+        ("на ваш вкус", {"action": "recommend"}),
+        ("какие у вас рестораны?", {"action": "restaurants"}),
+        ("список ресторанов", {"action": "restaurants"}),
+        ("қандай мейрамханалар бар?", {"action": "restaurants", "lang": "kk"}),
+        ("қарным ашты", {"action": "recommend", "lang": "kk"}),
         ("сколько ждать", {"action": "info"}),
     ],
 )
@@ -87,3 +95,22 @@ def test_model_cannot_erase_an_allergy_found_by_the_rules() -> None:
     assert not parse(text, NluContext()).confident
     intent = asyncio.run(understand(text, NluContext(), Provider()))
     assert (intent.allergies[0] == "орехи" and "рыба" in intent.allergies) or intent.allergies == ["орехи"]
+
+
+@pytest.mark.parametrize(
+    ("text", "pending"),
+    [("Абай 10", "address"), ("Kaspi", "payment"), ("картамен", "payment"), ("2", "proposal"), ("19:00", "time")],
+)
+def test_short_answer_keeps_kazakh(text: str, pending: Pending) -> None:
+    assert parse(text, NluContext(lang="kk", pending=[pending])).intent.lang == "kk"
+
+
+@pytest.mark.parametrize("text", ["да, картой", "нет, хочу другое", "доставка", "самовывоз"])
+def test_russian_answer_switches_back(text: str) -> None:
+    assert parse(text, NluContext(lang="kk", pending=["payment"])).intent.lang == "ru"
+
+
+@pytest.mark.parametrize("text", ["не знаю", "все равно", "без разницы", "любую", "маңызды емес"])
+def test_indifference_answers_the_question(text: str) -> None:
+    result = parse(text, NluContext(pending=["cuisine", "budget"]))
+    assert result.confident and result.intent.action == "answer"

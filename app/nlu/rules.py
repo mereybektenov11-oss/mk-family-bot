@@ -33,6 +33,10 @@ COMMANDS: dict[Action, str] = {
         r"друг(?:ой|ие|ое) (?:вариант\w*|набор\w*)|что[- ]нибудь друго\w*|что еще есть|еще вариант\w*|"
         r"баска (?:нуска|вариант|не бар)\w*"
     ),
+    "restaurants": (
+        r"(?:как\w*|что за|список|все) (?:\w+ ){0,3}(?:ресторан|кафе|заведени)\w*|"
+        r"кандай (?:\w+ )?мейрамхана\w*"
+    ),
     "thanks": r"спасибо\w*|благодар\w*|рахмет\w*",
 }
 YES = r"да|ага|ок|ok|давай(?:те)?|подтверждаю|все верно|иа|ия|жарайды|болады|болды"
@@ -41,7 +45,7 @@ KK_WORDS = (
     r"маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
     r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
-    r"мын\w*|арзан\w*|баска|нуска|рахмет|казак|женилдик|\w+еумиз|"
+    r"картамен|мейрамхана\w*|кандай|карн\w* аш\w*|маныз\w*|мын\w*|арзан\w*|баска|нуска|рахмет|казак|женилдик|\w+еумиз|"
 ) + "|".join(w for w in lex.KK if w not in ("торт", "он"))
 
 CLOCK = (
@@ -51,6 +55,10 @@ CLOCK = (
 DATE = (
     r"\d{1,2} (?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр|"
     r"желтоксан|кантар)\w*"
+)
+INDIFFERENT = (
+    r"все равно|манызды емес|без разницы|не ?важно|не знаю|не решил\w*|"
+    r"люб(?:ой|ая|ую|ые|ое)|билмеим|билмейм\w*"
 )
 NOT_SPICY = (
     r"(?:без |не ?|не (?:хочу|хотим|люблю|любим|ем|ест|едят|надо|нужно) )(?:остр\w*|ащы)|"
@@ -322,7 +330,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     rest = re.sub(r"\bсалем\b", "", s)
     if re.search("[әғқңөұүіһ]", re.sub(r"\bс[әа]лем\b", "", text.lower())) or find(KK_WORDS, s) or short == "салем":
         intent.lang = "kk"
-    elif re.search("[а-я]", rest) and short != "ок":
+    elif re.search("[а-я]", rest) and short != "ок" and not (ctx.lang == "kk" and "address" in ctx.pending):
         intent.lang = "ru"
     if re.fullmatch(rf"(?:{YES})(?:[\s,.!]+(?:{YES}|оформ\w*|верно|конечно|все|спасибо|рахмет))*", short) or (
         short == "керек" and ctx.pending
@@ -341,7 +349,13 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         n = int(m[1] or m[2])
         intent.option = n if 1 <= n <= 10 else None
     commands = {action for action, pattern in COMMANDS.items() if find(pattern, s)}
-    indifferent = bool("spicy" in ctx.pending and find("все равно|манызды емес|без разницы", s))
+    indifferent = bool(
+        ctx.pending
+        and find(
+            INDIFFERENT,
+            s,
+        )
+    )
     greet = find(GREETING, s)
     wants = find(lex.FOOD + "|" + lex.PREFERENCE, s)
     address = find(ADDRESS, s)
@@ -416,6 +430,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         "another",
         "show_cart",
         "checkout",
+        "restaurants",
         "info",
         "answer",
         "recommend",
