@@ -191,3 +191,32 @@ def test_two_teas_are_two_dishes_not_two_guests() -> None:
     reply = ask(chat, "два чая")
     assert chat.state.slots.people is None
     assert reply.options or sum(line.qty for line in chat.state.cart) == 3
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        ("убери 1 колу", 2),
+        ("убери одну колу", 2),
+        ("нет, колу", 3),
+        ("нет, давайте колу", 3),
+        ("нет, хочу колу", 3),
+        ("нет, 2 колы", 3),
+        ("не колу, а фанту", 3),
+        ("кола есть?", 3),
+        ("кола 20:00", 3),
+        ("кола к 19:30", 3),
+    ],
+)
+def test_an_unclear_message_never_empties_the_cart(text: str, left: int) -> None:
+    chat = at_the_address_question((COLA, 3))
+    ask(chat, text)
+    assert chat.state.slots.address is None
+    assert sum(line.qty for line in chat.state.cart if line.item_id == COLA) == left
+
+
+@pytest.mark.parametrize("text", ["кока-кола", "кока-колу", "2 кока-колы", "айран и кока-кола"])
+def test_a_hyphenated_drink_is_not_the_address(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None

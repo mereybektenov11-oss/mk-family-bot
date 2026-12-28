@@ -1494,6 +1494,7 @@ class _Turn:
 def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
     """An answer beside the order: nothing that was asked or collected changes."""
     reply = Reply(kind="info", lang=s.lang)
+    s.offered_address = None  # this reply names no address, so a later "да" accepts none
     if inquiry in ("wait", "more"):
         reply.data["wait" if inquiry == "wait" else "shop_more"] = True
     else:

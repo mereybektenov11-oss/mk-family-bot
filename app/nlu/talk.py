@@ -142,30 +142,44 @@ _FOOD = set(
         "торт",
     ]
 )
-_REFUSE = {"не", "нет", "без", "убери", "уберите"}
-_SOMETHING = {"что-то", "что-нибудь", "чего-то", "чего-нибудь"}
-_BESIDE = _AGAIN | _AROUND | _REFUSE | _SOMETHING | {"да", "к", "где", "есть", "надо", "нужно", "хочу"}
+_AROUND_ORDER = _AGAIN | _AROUND | {"да", "к"}
+_REMOVE = {"убери", "уберите"}
+_UNCLEAR = {"не", "нет", "без", "где", "есть", "надо", "нужно", "хочу"}
+_NOT_WANTED = r"(?:не надо|не нужно|не нужна|не нужен|не хочу|нет)"
+_SOMETHING = r"\bч(?:то|его)-(?:то|нибудь)\b"
 
 
 def at_address(text: str) -> Intent | str | None:
     """ "Кола нет", "манты где" or "два чая" in answer to "what is the address?" speak of dishes.
 
-    An Intent answers it; a string is the order to read as if no address was asked; None: it may be an address.
+    An Intent answers it, a string is read by the rules as if no address was asked, None: it may be an address.
+    The cart changes only on an unmistakable message; any other talk of a dish is asked about again.
     """
-    words = re.findall(r"[\w-]+", text.lower())
+    low = text.lower()
+    said = re.sub(_SOMETHING, " ", low)
+    words = re.findall(r"\w+", said)  # "кока-кола" is two words
     foods = [word for word in words if word in _FOOD]
-    rest = [word for word in words if word not in _FOOD and word not in _BESIDE]
+    known = _AROUND_ORDER | _REMOVE | _UNCLEAR
+    rest = [word for word in words if word not in _FOOD and word not in known]
     # "торт" is a food although it also reads "төрт"; other number words and digits count the food.
-    if not foods or len(rest) > 2 or not all(word.isdecimal() or word in NUMBERS for word in rest):
+    if not foods or not all(word.isdecimal() or word in NUMBERS for word in rest):
         return None
-    if _REFUSE & set(words):
-        return Intent(action="remove", dish_query=foods[0])
+    ask = Intent(action="info", inquiry="more")
+    if said != low:  # "что-нибудь к чаю"
+        return ask
+    plain = " ".join(words)
+    food = rf"((?:кока )?(?:{'|'.join(foods)}))"
+    refused = re.fullmatch(rf"(?:{_NOT_WANTED}|без) {food}|{food} {_NOT_WANTED}", plain)
+    # "нет, колу" is a choice, not a refusal: the comma tells them apart.
+    if refused and not re.match(r"\s*нет\s*[,.!]", low):
+        return Intent(action="remove", dish_query=refused[1] or refused[2])
     if "где" in words:
         return Intent(action="info", inquiry="my_order")
-    if _SOMETHING & set(words):
-        return Intent(action="info", inquiry="more")
-    said = {word: "чай" if word in ("чая", "чаю") else word for word in _FOOD}  # the rules do not count "2 чая"
-    return " ".join(said.get(word) or str(NUMBERS.get(word, word)) for word in words)
+    if _UNCLEAR & set(words):
+        return ask
+    counted = {word: "чай" for word in ("чая", "чаю")}  # the rules do not count "2 чая"
+    counted |= {word: str(value) for word, value in NUMBERS.items() if word not in _FOOD}
+    return re.sub(r"[^\W\d_]+", lambda m: counted.get(m[0].lower(), m[0]), text)
 
 
 def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:
