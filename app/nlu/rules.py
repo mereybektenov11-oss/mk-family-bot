@@ -1101,7 +1101,9 @@ def allergy_answer(s: str, intent: Intent) -> str:
         if name := ingredient(m[1] or m[2]):
             intent.not_allergic.append(name)
             s = mask(s, m)
-    intent.allergy_only = bool(find(r"(?<!не )только|тек|гана", s))
+    sole = find(r"(?<!не )(?:только|тек) (?:на )?(\w+)", s) or find(r"(\w+) гана", s)
+    more = find(r"да|иа|ия|верно|дурыс|еще|также|тоже|плюс|добав\w*|тагы|жане|кос\w*", s)
+    intent.allergy_only = bool(sole and ingredient(sole[1]) and not more)  # "да, только ещё мёд" makes it longer
     return s
 
 
@@ -1196,6 +1198,10 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         for m in re.finditer(rf"(?:{ALLERGY}) на (?:все|всю|любые|любую|любой) (\w+)|(?<!\w)морск\w*(?!\w| рыб)", s):
             record("морепродукты" if "морск" in m[0] else m[1], intent.allergies)
             s = mask(s, m)
+        for m in re.finditer(rf"(?:{ALLERGY}) на (?!не |нет )\w+ (\w+)", s):  # "на морскую рыбу", "на свежее молоко"
+            if ingredient(m[1]):
+                record(m[1], intent.allergies)
+                s = mask(s, m) if not ingredient(m[0].split()[-2]) else s
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
@@ -1544,6 +1550,7 @@ STAFF = (
 )
 FIRST_WAIT = (
     r"если|сначала|прежде|перед тем|пока|потом|попозже|позже|подожд\w*|подума\w*|алдымен|кейин\w*|куте тур\w*|егер|"
+    r"неправильн\w*|неверн\w*|ошиб\w*|не то|не так|друг\w*|вместо|лучше|отказ\w*|передум\w*|не надо заказ\w*|баска|"
     r"добав\w*|убер\w*|убра\w*|замен\w*|помен\w*|измен\w*|отмен\w*|кос(?:ыныз|шы)\w*|алып таста\w*"
 )
 
@@ -1557,9 +1564,16 @@ def remark(text: str) -> tuple[str, str, bool]:
     tail = False
     for part in parts:
         s = fold(part[0])
-        begins = bool(re.match(r"\W*(?:что|чтоб\w*)\b", s)) or (tail and not find(PAYMENT + "|" + ALLERGY, s))
+        begins = bool(re.match(r"\W*(?:что|чтоб\w*)\b", s)) or tail
         about = find(STAFF, s)
-        other = find(ALLERGY + "|" + REACTION + "|" + BAN, s) or "?" in s
+        plain = re.sub(r"(?:за |через )?\d{1,2} мин\w*(?: бурын)?", " ", s)
+        facts = "|".join(
+            (ADDRESS, STREET, HOUSE, PAYMENT, DELIVER, PICKUP, ZONE, r"адрес\w*|мекенжай\w*|врем\w*|час\w*")
+        )
+        # A new detail of the order must be read as one, never copied into a note.
+        other = (
+            find(ALLERGY + "|" + REACTION + "|" + BAN, s) or "?" in s or re.search(r"\d", plain) or find(facts, plain)
+        )
         dish = any(lex.dish_word(w) for w in re.findall(r"\w+", s)) and not find(KITCHEN + r"|отдельно|болек\w*", s)
         if (about or (asked and tail and begins)) and not other and not dish:
             asked.append(part[0].strip(" .!?,;\n"))
