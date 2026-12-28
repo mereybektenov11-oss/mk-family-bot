@@ -535,3 +535,13 @@ def test_new_number_of_guests_over_the_budget() -> None:
     chat.say("1")
     reply = chat.say("нас будет четверо, бюджет до 12000")
     assert "больше вашего бюджета" in reply.text
+
+
+@pytest.mark.parametrize("text", ["балық емес, аллергия бар", "рыбу не надо, у меня аллергия, лучше плов"])
+def test_refused_allergen_is_remembered(text: str) -> None:
+    for before in ((), ("плов",)):
+        chat = Chat()
+        for said in before:
+            chat.say(said)
+        chat.say(text)
+        assert chat.state.slots.allergies == ["рыба"]

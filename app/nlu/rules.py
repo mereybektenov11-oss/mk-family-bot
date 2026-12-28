@@ -1155,6 +1155,9 @@ REFUSED = r"(?:емес|не (?:надо|нужно|хочу|хотим|буду
 def refused(s: str, choosing: bool = False) -> str:
     """ "Плов не надо, лагман хочу": the first dish is refused, the second one is ordered."""
 
+    if any(find(pattern, s) for pattern in (ALLERGY, REACTION, BAN)):
+        return s  # the refused food is an allergen: `diet` has to see it
+
     def other(rest: str) -> bool:
         return real_dish(rest) or (choosing and bool(re.search(r"[а-я]{5,}", rest)))
 
