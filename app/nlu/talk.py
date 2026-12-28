@@ -47,6 +47,7 @@ ASKS_BACK = re.compile(
     r"\bоткуда\b|\bкак(?:ого|ой) (?:заведения|ресторана|кафе)\b|\bчто (?:я|мы) (?:брал|взял|заказ)"
     r"|\b(?:скоро|когда)\b.*(?:\bготов|\bпривез|\bдостав)|\bқай (?:мекеме|мейрамхана)|\bқашан (?:дайын|әкел)"
 )
+REFUSED = re.compile(r"(?<!ничего )\b(?:не надо|не нужно|не нужен|не нужна|керек емес)[\s.!]*$")
 ORDERS = re.compile(r"\b(?:хочу|хотим|закажу|закажите|добавь|добавьте|давай|давайте|ещё|еще|можно|қосыңыз|алайын)\b")
 
 
@@ -68,6 +69,9 @@ _DISHES = {"суши": r"суши", "ролл": r"ролл(?:ы|ов)?"}
 
 def dishes(text: str, intent: Intent, has_cart: bool) -> Intent:
     """Next to another dish or a filled cart, "суши" is one more dish, not a change of the cuisine."""
+    plain = has_cart and intent.dish_query and not (intent.exclude or intent.replace or intent.also)
+    if plain and REFUSED.search(text.lower()):
+        return intent.model_copy(update={"action": "remove", "quantity": None})
     if intent.action not in ("add", "recommend") or not (intent.dish_query or (has_cart and intent.additive)):
         return intent
     said = text.lower()

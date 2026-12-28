@@ -232,6 +232,7 @@ class Bot:
             ):
                 return None
             state = await asyncio.to_thread(self.store.load_state, session_id) or SessionState(session_id=session_id)
+            before = state.model_copy(deep=True)
             code, rest = memory.said_code(text)
             profile: memory.Profile | None = None
             unknown = False
@@ -245,8 +246,8 @@ class Bot:
             ask = memory.asked(rest) if rest else None
             if ask and re.search("[әіңғүұқөһ]", rest.lower()):
                 state.lang = "kk"
-            before = state.model_copy(deep=True)
             diet: bool | None = None
+            named: list[str] = []
             ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
@@ -259,7 +260,7 @@ class Bot:
                     intent = None
                 else:
                     intent = await nlu.understand(rest, ctx, self.provider)
-                    lang, diet = intent.lang, intent.vegetarian
+                    lang, diet, named = intent.lang, intent.vegetarian, intent.allergies
                     result = engine.step(self.menu, state, intent, now)
                 if intent and not nlu.private(rest, ctx, intent):
                     result.state.recent = [*result.state.recent, rest[:200]][-2:]
@@ -295,7 +296,7 @@ class Bot:
             owner = result.state.guest
             if owner and profile is not None and ask != "forget":
                 stored = await asyncio.to_thread(self.store.load_guest, owner) or {}
-                changed = memory.updated(stored, before, result.state, diet, result.order, number)
+                changed = memory.updated(stored, before, result.state, diet, named, result.order, number)
                 if changed != stored:
                     await asyncio.to_thread(self.store.save_guest, owner, changed)
             return result.reply

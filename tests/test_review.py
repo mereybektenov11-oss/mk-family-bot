@@ -203,3 +203,49 @@ def test_the_code_is_masked_in_the_journal() -> None:
     with bot.store.engine.connect() as conn:
         rows = conn.exec_driver_sql("select text from messages").fetchall()
     assert rows and code not in str(rows)
+
+
+def test_an_allergy_said_before_the_code_is_remembered() -> None:
+    bot = Bot(menu(), Store("sqlite://"))
+    phone = Guest(bot, "wa:1")
+    phone.say("у меня аллергия на орехи")
+    phone.say("мой код")
+    code = state_of(bot, "wa:1").guest
+    assert code and (bot.store.load_guest(code) or {}).get("allergies")
+    phone.say("забудь меня")
+    phone.say("у меня аллергия на орехи")
+    assert (bot.store.load_guest(code) or {}).get("allergies")
+
+
+def test_a_question_about_a_waiting_dish_keeps_the_current_order() -> None:
+    bot, guest = two_places()
+    current = names(state_of(bot, "web:two"))
+    guest.say("самовывоз сейчас картой")
+    guest.say(f"сколько стоит {waiting()}?")
+    assert names(state_of(bot, "web:two")) == current
+
+
+def test_a_refused_waiting_dish_leaves_the_basket() -> None:
+    for text in ("{} не надо", "{} керек емес"):
+        bot, guest = two_places()
+        guest.say(text.format(waiting()))
+        state = state_of(bot, "web:two")
+        assert not state.later and state.cart, text
+
+
+def test_keep_only_the_waiting_dish() -> None:
+    bot, guest = two_places()
+    roll = waiting()
+    guest.say(f"оставь только {roll}")
+    assert [*names(state_of(bot, "web:two")), *names(state_of(bot, "web:two"), later=True)] == [f"1 {roll}"]
+
+
+def test_a_dish_is_replaced_by_one_of_another_restaurant() -> None:
+    bot, guest = two_places()
+    roll = waiting()
+    guest.say(f"замени {roll} на пиццу маргарита")
+    if state_of(bot, "web:two").options:
+        guest.say("1")
+    state = state_of(bot, "web:two")
+    everything = str([*names(state), *names(state, later=True)])
+    assert "Маргарита" in everything and roll not in everything

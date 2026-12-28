@@ -198,7 +198,7 @@ class _Turn:
         s.cart = [x for x in s.later if self.menu.get(x.item_id).restaurant == name]
         s.later = [x for x in s.later if self.menu.get(x.item_id).restaurant != name]
         s.slots.restaurant = self.x.restaurant = name
-        s.quote, s.counted_for, s.options, s.deferred_choices = None, None, [], []
+        s.quote, s.counted_for, s.options, s.deferred_choices, s.pending = None, None, [], [], []
 
     def edit_waiting(self) -> StepResult | None:
         """Edits work on the current order, so bring the named waiting dish there first."""
@@ -206,7 +206,15 @@ class _Turn:
         assert i.dish_query
         if i.keep_only:
             queries = [i.dish_query, *(wish.query for wish in i.also)]
-            s.later = [x for x in s.later if any(self.menu.named(self.menu.get(x.item_id), q) for q in queries)]
+
+            def kept(lines: list[CartLine]) -> list[CartLine]:
+                return [x for x in lines if any(self.menu.named(self.menu.get(x.item_id), q) for q in queries)]
+
+            cart, later = kept(s.cart), kept(s.later)
+            if cart or later:
+                s.cart, s.later = cart, later
+                return self.details()
+            return None
         if i.action == "remove":
             wishes = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
             left = []
@@ -706,6 +714,8 @@ class _Turn:
                     wanted = local
         found = _search(self.menu, q, wanted)
         if replacing and not found:
+            found = _search(self.menu, q)  # another restaurant: it becomes a separate order of the basket
+        if replacing and not found:
             self.missing(q, wanted)
             self.cart()
             return self.finish("not_found")
@@ -1084,7 +1094,8 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
-        if s.later and i.dish_query and s.stage not in ("handed_off", "cancelled"):
+        edit = i.action == "remove" or i.corrected or i.replace or i.keep_only
+        if s.later and i.dish_query and edit and not i.inquiry and s.stage not in ("handed_off", "cancelled"):
             if done := self.edit_waiting():
                 return done
             i, a = self.i, self.i.action

@@ -72,13 +72,18 @@ def updated(
     before: SessionState,
     after: SessionState,
     vegetarian: bool | None,
+    named: list[str],
     order: Quote | None,
     number: int | None,
 ) -> Profile:
     """Only what this message changed is written over the stored profile: an older talk must not undo a newer one."""
     result = dict(profile)
     removed = set(before.slots.allergies) - set(after.slots.allergies)
-    added = [w for w in after.slots.allergies if w not in before.slots.allergies and w != UNNAMED]
+    linked = before.guest != after.guest  # a code that appears now takes all that the talk already knows
+    old = [] if linked else before.slots.allergies
+    added = [w for w in after.slots.allergies if (w not in old or w in named) and w != UNNAMED]
+    if linked and after.slots.vegetarian:
+        result["vegetarian"] = True
     if removed or added:
         kept = [w for w in result.get("allergies", []) if w not in removed]
         result["allergies"] = list(dict.fromkeys([*kept, *added]))
