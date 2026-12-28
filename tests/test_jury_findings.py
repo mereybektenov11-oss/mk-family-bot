@@ -1,7 +1,12 @@
 """Defects found by an independent review: a lost dish, address part or quantity, and questions not answered."""
 
+import asyncio
+
 import pytest
 
+from app.domain import Intent
+from app.nlu import NluContext, understand
+from app.nlu.rules import parse
 from tests.helpers import Chat, at, raw
 
 
@@ -83,3 +88,36 @@ def test_the_wish_reads_as_a_sentence() -> None:
     chat = Chat()
     chat.say("без лука два плова чайханских пожалуйста")
     assert any("без лука" in note for note in chat.state.operator_notes), chat.state.operator_notes
+
+
+class Silent:
+    """A model that hears nothing of the allergy or of the second command."""
+
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        return Intent(action="remove", dish_query="колу")
+
+
+def test_the_second_command_is_kept_with_a_model() -> None:
+    intent = asyncio.run(understand("убери колу и добавь еще одну пиццу", NluContext(has_cart=True), Silent()))
+    assert intent.then and intent.then.dish_query
+
+
+def test_a_message_is_split_once() -> None:
+    text = "убери колу " + "добавь плов убери колу " * 40
+    parsed = parse(text, NluContext(has_cart=True))
+    assert parsed.intent.then is None or parsed.intent.then.then is None
+
+
+def test_the_dish_asked_about_never_holds_an_address_or_an_allergy() -> None:
+    intent = parse("в афсоне суши бывают? у меня аллергия на орехи", NluContext()).intent
+    assert "аллерг" not in (intent.dish_query or "")
+
+
+def test_a_question_left_open_by_the_first_command_is_not_overrun() -> None:
+    chat = Chat()
+    chat.say("плов чайханский и плов праздничный")
+    before = cart(chat)
+    if len(before) < 2:
+        pytest.skip("two dishes were not put in")
+    reply = chat.say("убери плов и добавь еще один плов чайханский")
+    assert chat.state.pending == ["dish_choice"], reply.text

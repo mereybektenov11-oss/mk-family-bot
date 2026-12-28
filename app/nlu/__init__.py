@@ -408,7 +408,14 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         result.intent = base = base.model_copy(update=update)
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
-    if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
+    # Two commands in one message are read by the rules: the model answers with one.
+    if (
+        provider is None
+        or said
+        or base.then
+        or private(text, ctx, base)
+        or (result.confident and trivial(text, base, ctx))
+    ):
         return base
     try:
         model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))

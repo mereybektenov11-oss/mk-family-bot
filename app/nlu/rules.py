@@ -523,6 +523,8 @@ def asked_about(s: str, intent: Intent) -> str | None:
     """ "есть ли у таксима рагу из кенгуру?": the dish asked about, even when no menu has it."""
     if not intent.restaurant or intent.fulfilment or intent.payment or intent.time:
         return None
+    if intent.address or intent.allergies or intent.exclude:
+        return None  # the question may be read from the words as said: personal words must not become a dish
     served = r"(?<!\w)(?:бар ма|бывают|бывает|имеется|имеются)(?!\w)"
     m = re.search(r"(?<!\w)есть(?: ли)?(?!\w)(.+)", s) or re.search(r"(.+?)" + served, s)
     if not m:
@@ -1814,12 +1816,18 @@ def thousands(text: str) -> str:
 
 
 def parse(text: str, ctx: NluContext) -> Parsed:
+    """One message read by the rules. A command in two parts is split once, never again inside a part."""
     whole = thousands(re.sub(r"\s+", " ", text.strip())[:MAX_CHARS])
     if ctx.has_cart and (two := BOTH.match(whole)):
-        first, second = parse(two[1], ctx), parse(two[2], ctx)
+        first, second = _parse(two[1], ctx), _parse(two[2], ctx)
         if first.intent.action == "remove" and second.intent.dish_query:
             first.intent.then = second.intent
             return Parsed(intent=first.intent, confident=first.confident and second.confident)
+    return _parse(text, ctx)
+
+
+def _parse(text: str, ctx: NluContext) -> Parsed:
+    whole = thousands(re.sub(r"\s+", " ", text.strip())[:MAX_CHARS])
     rest, asked, sure = remark(whole) if ctx.pending == ["confirm"] else (whole, "", True)
     if asked or not sure:
         result = read(rest, ctx) if rest else Parsed(intent=Intent(action="answer", lang=ctx.lang), confident=True)

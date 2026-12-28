@@ -1630,11 +1630,21 @@ def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
     return StepResult(state=s, reply=reply)
 
 
+OPEN_QUESTIONS = ("dish_choice", "allergy", "over_budget", "switch_restaurant")
+WARNINGS = ("allergy_operator", "kitchen_note", "guest_remark")  # never lost behind a later answer
+
+
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
     """Never mutates state. The returned reply already has its text rendered."""
     if then := intent.then:  # "убери колу и добавь еще одну пиццу": one after the other, the last one answers
         first = step(menu, state, intent.model_copy(update={"then": None}), now)
+        if first.state.pending[:1] and first.state.pending[0] in OPEN_QUESTIONS:
+            return first  # "which one?" is asked before anything else is done
         second = step(menu, first.state, then, now)
+        kept = [n for n in first.reply.notes if n.code in WARNINGS and n not in second.reply.notes]
+        if kept:
+            second.reply.notes += kept
+            second.reply.text = replies.render(second.reply)
         return StepResult(state=second.state, reply=second.reply, events=[*first.events, *second.events])
     s = state.model_copy(deep=True)
     s.lang = intent.lang
@@ -1745,7 +1755,7 @@ def _within_budget(menu: Menu, before: SessionState, result: StepResult, intent:
     reply.total = total
     reply.notes = [Note(code="over_limit", amount=total - limit), Note(code="cart_now", amount=old)]
     # A warning about an allergy or a wish to the kitchen is not lost behind the question about money.
-    reply.notes += [n for n in result.reply.notes if n.code in ("allergy_operator", "kitchen_note", "guest_remark")]
+    reply.notes += [n for n in result.reply.notes if n.code in WARNINGS]
     reply.buttons = [
         Button(id="да", title="Иә" if intent.lang == "kk" else "Да"),
         Button(id="нет", title="Жоқ" if intent.lang == "kk" else "Нет"),
