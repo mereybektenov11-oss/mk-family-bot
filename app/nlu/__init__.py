@@ -78,7 +78,7 @@ def named(text: str) -> bool:
     known = "|".join((*lex.RESTAURANTS.values(), *lex.CUISINES.values(), lex.FOOD, lex.PREFERENCE, RU_WORDS))
     capital = r"[А-ЯЁӘҒҚҢӨҰҮҺІA-Z]"
     words = re.findall(rf"(?<=[^\s.!?\n])[ \t]+({capital}\w{{2,}})", text)  # not the first word of a sentence
-    words += re.findall(rf"[.!?\n]\s*({capital}\w{{2,}})\s*(?=[-.!?,;:\n—–]|$)", text)  # "Здравствуйте. Айгуль"
+    words += re.findall(rf"(?:^|[.!?\n])\s*({capital}\w{{2,}})\s*(?=[-.!?,;:\n—–]|$)", text)  # "Здравствуйте. Айгуль"
     return any(not before_number(fold(w)) and not re.search(rf"\b(?:{known})\b", fold(w)) for w in words)
 
 
@@ -93,7 +93,7 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):
         return True
     s = fold(text)
-    s = re.sub(r"[а-я]{3,}", lambda m: "1" if s[: m.start()].endswith(HONORIFICS) and spelled(m[0]) else m[0], s)
+    s = re.sub(r"[а-я]+", lambda m: "1" if s[: m.start()].endswith(HONORIFICS) and spelled(m[0]) else m[0], s)
     if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
     # "Абая 15", "Абая-15", "1-мая 15": an unknown word right before a number may be a street.
