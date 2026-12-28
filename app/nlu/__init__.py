@@ -375,7 +375,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
         return Intent(action="answer", address=text[len(PIN) :][:300], zone=read.zone, lang="ru")
-    text = reordered(text, ctx.pending)  # the same words for every reader below
+    original, text = text, reordered(text, ctx.pending)  # the same words for every reader below
     said_low = text.strip(" .!").lower()
     if ctx.pending == ["address"] and said_low not in ("конечно",) and SAME_PLACE.fullmatch(said_low):
         # address_unsure beside "yes": "туда же" is the last address, not the one just repeated.
@@ -415,8 +415,9 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
     # Two commands in one message are read by the rules: the model answers with one.
-    if base.then and provider is not None and not private(text, ctx, base):
-        # Two commands are read by the rules, the model answers with one: it only checks what is said about health.
+    hidden = private(original, ctx, base) or private(text, ctx, base)  # rewriting must not uncover anything
+    if (base.then or base.what_if) and provider is not None and not hidden:
+        # The rules alone read two commands or a price question: it only checks what is said about health.
         try:
             model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))
             return base.model_copy(
@@ -433,7 +434,8 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         provider is None
         or said
         or base.then
-        or private(text, ctx, base)
+        or base.what_if
+        or hidden
         or (result.confident and trivial(text, base, ctx))
     ):
         return base
@@ -444,7 +446,16 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         merged = combine(base, model, text, ctx, result.confident)
         marks = {"or_dish": merged.pop("or_dish", None), "or_also": merged.pop("or_also", [])} | {
             key: getattr(base, key)
-            for key in ("places", "choice_words", "repaired_dish", "remark", "hold", "allergy_only", "not_allergic")
+            for key in (
+                "places",
+                "choice_words",
+                "repaired_dish",
+                "remark",
+                "hold",
+                "allergy_only",
+                "not_allergic",
+                "town",
+            )
         }
         if base.hold:
             merged = {key: value for key, value in merged.items() if key not in ("yes_no", "consent")}

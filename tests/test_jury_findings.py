@@ -6,7 +6,7 @@ import pytest
 
 from app.domain import Intent
 from app.nlu import NluContext, private, understand
-from app.nlu.rules import parse
+from app.nlu.rules import parse, reordered
 from tests.helpers import Chat, at, raw
 
 
@@ -290,3 +290,26 @@ def test_bigger_spoken_thousands(text: str, budget: int) -> None:
     chat = Chat()
     chat.say(text)
     assert chat.state.slots.budget_kzt == budget
+
+
+def test_an_allergy_said_with_a_price_question_is_kept() -> None:
+    chat = Chat()
+    chat.say("плов чайханский")
+    chat.say("а если еще один плов чайханский сколько выйдет, у меня аллергия на орехи")
+    assert "орехи" in chat.state.slots.allergies, chat.state.slots
+    assert any("орех" in note for note in chat.state.operator_notes), chat.state.operator_notes
+
+
+class Adds:
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        return Intent(action="add", dish_query="плов")
+
+
+def test_a_price_question_stays_a_question_with_a_model() -> None:
+    text = "а если еще один плов чайханский сколько выйдет"
+    intent = asyncio.run(understand(text, NluContext(has_cart=True), Adds()))
+    assert intent.what_if, intent
+
+
+def test_a_house_number_is_not_an_option() -> None:
+    assert reordered("номер два 15", ["proposal"]) == "номер два 15"

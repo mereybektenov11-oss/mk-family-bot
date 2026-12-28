@@ -1654,11 +1654,14 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
         return StepResult(state=second.state, reply=second.reply, events=[*first.events, *second.events])
     if intent.what_if:  # "а если еще один, сколько выйдет?": the sum is told, the cart stays
         tried = step(menu, state, intent.model_copy(update={"what_if": False}), now)
-        shown = step(menu, state, Intent(action="show_cart", lang=intent.lang), now)
+        health = ("allergies", "exclude", "vegetarian", "allergy_doubt", "not_allergic", "remark")
+        asked = Intent(action="show_cart", lang=intent.lang, **{key: getattr(intent, key) for key in health})
+        shown = step(menu, state, asked, now)
+        shown.reply.notes += [n for n in tried.reply.notes if n.code in WARNINGS and n not in shown.reply.notes]
         if tried.state.cart != state.cart:
             total = sum(menu.line(line.item_id, line.qty).amount for line in tried.state.cart)
             shown.reply.notes.append(Note(code="would_be", amount=total))
-            shown.reply.text = replies.render(shown.reply)
+        shown.reply.text = replies.render(shown.reply)
         return shown
     s = state.model_copy(deep=True)
     s.lang = intent.lang
