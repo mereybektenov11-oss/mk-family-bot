@@ -408,3 +408,15 @@ def test_each_dish_stays_with_its_restaurant(text: str) -> None:
         raw()[line.item_id]["restaurant"] for line in chat.state.cart if "Маргарита" in raw()[line.item_id]["name"]
     }
     assert names <= {"Wok Point"}, cart(chat)
+
+
+@pytest.mark.parametrize(
+    "text", ["убери одну", "поменяй дом на 48", "на полчаса позже", "а еще две если, почем выйдет"]
+)
+def test_a_short_change_never_reopens_a_confirmed_order(text: str) -> None:
+    chat = said(*DELIVERY, "да")
+    assert chat.state.stage == "handed_off"
+    before = (list(chat.state.cart), chat.state.slots.model_copy(deep=True))
+    reply = chat.say(text)
+    assert chat.state.stage == "handed_off" and reply.kind != "quote", (chat.state.stage, reply.text)
+    assert (chat.state.cart, chat.state.slots) == before

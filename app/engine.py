@@ -1681,6 +1681,8 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             shown.reply.notes.append(Note(code="pickup_free"))
         shown.reply.text = replies.render(shown.reply)
         return shown
+    if state.stage in ("handed_off", "cancelled"):  # a closed order is not changed by a short correction
+        intent = intent.model_copy(update={"step": None, "house": None, "shift": None})
     if intent.step and state.cart:
         intent, state = _stepped(state, intent)
     if intent.house and state.slots.address:
