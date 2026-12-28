@@ -169,6 +169,9 @@ def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
     """The rules read it with certainty: a button, a bare yes or no, the value that was just asked for."""
     from app.nlu.rules import real_dish
 
+    everything = r"(?:отмен\w*|удал\w*|убер\w*) (?:(?:весь|мой|этот) )*(?:вс[её]|заказ\w*)"
+    if base.action == "cancel" and re.search(everything, text.lower()):
+        return not re.search(r"\b(?:кроме|но|только|лучше|вместо|оставь\w*|хотя)\b", text.lower())
     if base.action == "cancel" and ctx.has_cart and len(re.findall(r"\w+", text)) > 3:
         return False  # a long message may give up one dish, not the whole order
     if (
@@ -226,6 +229,9 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
     if model.people and not base.people and partial(fold(text)):
         model = model.model_copy(update={"people": None})  # "у одного аллергия": the group stays
         patch.pop("people", None)
+    if ill := [word for word in model.allergies if re.search(r"диабет|давлен|гастрит", fold(word))]:
+        patch["allergies"] = [word for word in model.allergies if word not in ill]  # an illness is not a food
+        model = model.model_copy(update={"allergies": patch["allergies"]})
     if model.exclude:  # an unwanted food has to be named, a wish for chicken does not exclude beef
         said = {ingredient(word) or word for word in re.findall(r"\w+", fold(text))}
         words = [word for word in model.exclude if {ingredient(fold(word)) or fold(word)} & said]
@@ -356,8 +362,10 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         merged = combine(base, model, text, ctx, result.confident)
         marks = {"or_dish": merged.pop("or_dish", None), "or_also": merged.pop("or_also", [])} | {
             key: getattr(base, key)
-            for key in ("places", "choice_words", "repaired_dish", "remark", "allergy_only", "not_allergic")
+            for key in ("places", "choice_words", "repaired_dish", "remark", "hold", "allergy_only", "not_allergic")
         }
+        if base.hold:
+            merged = {key: value for key, value in merged.items() if key not in ("yes_no", "consent")}
         marks["allergy_doubt"] = base.allergy_doubt or unlike(base, model)
         if base.dish_query or not (merged.get("corrected") or merged.get("additive")):
             marks["last_quantity"] = base.last_quantity

@@ -11,12 +11,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, SecretStr
 
-from app.analytics import LABELS, PRODUCT_KEYS, Period, by_hour, calculate, period_start, summary
+from app.analytics import CUISINES, LABELS, PRODUCT_KEYS, Period, by_hour, calculate, period_start, summary
 from app.config import ROOT, Settings
 from app.domain import TZ, OrderStatus, RestaurantName
 from app.insights import GeminiWriter, Insights, InsightWriter
 from app.menu import load_menu
-from app.nlu.lexicon import INGREDIENTS
+from app.nlu.lexicon import INGREDIENTS, dish_word
 from app.phones import mask_numbers, mask_phone
 from app.store import OrderRow, SampleOverflow, Store
 
@@ -266,20 +266,32 @@ def change(number: int, data: Change, s: Data) -> dict[str, Any]:
     return s.meta | dict(number=number, status=data.status)
 
 
+def figures(s: Sample) -> dict[str, Any]:
+    metrics = calculate(s.rows, s.events, s.d.menu, s.now, s.restaurant)
+    if s.jury:  # a searched word is typed by a guest and may be a name: only foods and cuisines are shown
+        for key in ("popular", "missing"):
+            metrics[key] = {
+                word: times
+                for word, times in metrics[key].items()
+                if word in CUISINES.values() or all(dish_word(part) for part in word.split())
+            }
+    return metrics
+
+
 @router.get("/api/analytics")
 def analytics(s: Data) -> dict[str, Any]:
-    return s.meta | calculate(s.rows, s.events, s.d.menu, s.now, s.restaurant)
+    return s.meta | figures(s)
 
 
 @router.get("/api/products")
 def products(s: Data) -> dict[str, Any]:
-    metrics = calculate(s.rows, s.events, s.d.menu, s.now, s.restaurant)
+    metrics = figures(s)
     return s.meta | {k: metrics[k] for k in PRODUCT_KEYS}
 
 
 @router.get("/api/insights")
 def insights(s: Data) -> dict[str, Any]:
-    metrics = calculate(s.rows, s.events, s.d.menu, s.now, s.restaurant)
+    metrics = figures(s)
     items = s.d.insights.write(metrics, s.now)
     return s.meta | dict(
         count=metrics["count"],

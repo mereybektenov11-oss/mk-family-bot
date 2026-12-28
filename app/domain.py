@@ -153,6 +153,7 @@ class Intent(BaseModel):
     or_dish: str | None = Field(default=None, exclude=True, description="The dish the model read; the menu decides.")
     or_also: list[DishWish] = Field(default_factory=list, exclude=True, description="Its further dishes.")
     remark: str | None = Field(default=None, exclude=True, description='To the staff: "позвоните за 10 минут".')
+    hold: bool = Field(default=False, exclude=True, description="A request that may change the order: no consent yet.")
     allergy_doubt: bool = Field(default=False, exclude=True, description="Mixed or unclear: repeat the list and ask.")
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")

@@ -150,6 +150,7 @@ def test_the_jury_sees_only_test_orders_without_personal_details() -> None:
     c.say("оформить")
     c.say("да, предупредите повара, что это для Айгуль")
     db.claim_message("m2", "web:test:2", "web", "меня зовут Айгуль, Абая 15", now)
+    c.say("да")
     order = c.orders[0]
     private = db.save_turn("web", c.state, c.say("спасибо"), order, now)
     with jury_client(db) as web:

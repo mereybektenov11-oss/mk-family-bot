@@ -346,7 +346,7 @@ def ready() -> Chat:
         "да, только предупредите кухню, что приборы не нужны",
         "да, и пусть позвонят за 10 минут",
         "да, соус отдельно",
-        "иә, асханаға айтыңыз, пияз салмасын",
+        "да, оставьте у двери",
         "иә, растаймын, кешікпеңіздер",
     ],
 )
@@ -372,6 +372,16 @@ def test_agreement_with_a_request_to_the_staff_places_the_order(text: str) -> No
         "да, предупредите курьера, что адрес другой, Абая 5",
         "да, скажите повару, что нас пятеро",
         "да, передайте на кухню, что заказ неправильный",
+        "иә, асханаға айтыңыз, пияз салмасын",
+        "да, предупредите кухню, у меня целиакия",
+        "да, предупредите кухню про орехи",
+        "да, предупредите повара что я веган",
+        "да, скажите повару без лука",
+        "да, скажите оператору что я не уверен",
+        "да, оставьте у двери соседей",
+        "да, попросите оператора пересчитать сумму",
+        "да, приборы сколько стоят",
+        "да, отдельно кока-колу",
     ],
 )
 def test_a_condition_or_a_change_next_to_yes_does_not_place_the_order(text: str) -> None:
@@ -487,3 +497,62 @@ def test_the_model_cannot_exclude_a_food_that_nobody_named() -> None:
     assert not said.exclude and said.quantity == 2
     wish = {"action": "add", "dish_query": "донер", "exclude": ["лук"]}
     assert asyncio.run(understand("донер, лук туда не кладите", NluContext(), Says(**wish))).exclude == ["лук"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "а рыбы нет в филадельфии?",
+        "хочу блюдо где рыбы нет",
+        "без рыбы можно?",
+        "рыбу можно убрать?",
+        "на рыбу аллергии нет?",
+        "на рыбу нет или есть, не помню",
+        "рыбы нет, пожалуйста",
+        "только у меня орехи",
+        "балықсыз болады ма",
+        "балық жоқ болсын",
+    ],
+)
+def test_a_question_or_a_wish_never_takes_an_allergen_off_the_list(text: str) -> None:
+    chat = Chat()
+    chat.say("аллергия на рыбу и орехи, на молоко нет")
+    assert chat.state.pending == ["allergy"]
+    chat.say(text)
+    assert {"рыба", "орехи"} <= set(chat.state.slots.allergies)
+
+
+@pytest.mark.parametrize(
+    ("text", "allergies"),
+    [
+        ("балға және балыққа аллергиям бар", {"мед", "рыба"}),
+        ("балға аллергиям жоқ, балыққа бар", {"рыба"}),
+        ("нет аллергии ни на что кроме орехов", {"орехи"}),
+    ],
+)
+def test_allergies_that_were_lost_before(text: str, allergies: set[str]) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert allergies <= set(chat.state.slots.allergies)
+
+
+@pytest.mark.parametrize(
+    "text", ["ладно, сначала позвоните", "ладно, позвоните если будет дороже", "ладно, упакуйте другое"]
+)
+def test_the_model_cannot_agree_over_a_condition(text: str) -> None:
+    ctx = NluContext(pending=["confirm"], has_cart=True)
+    said = asyncio.run(understand(text, ctx, Says(action="answer", yes_no="yes")))
+    assert said.yes_no != "yes" and not said.consent
+
+
+def test_an_illness_is_not_an_allergen_and_the_whole_order_can_be_cancelled() -> None:
+    said = asyncio.run(understand("у меня диабет", NluContext(), Says(action="answer", allergies=["диабет"])))
+    assert not said.allergies and said.remark == "у меня диабет"
+    ctx = NluContext(pending=["confirm"], has_cart=True)
+    text = "отмените всё, я передумал заказывать"
+    assert asyncio.run(understand(text, ctx, Says(action="answer"))).action == "cancel"
+
+
+@pytest.mark.parametrize("text", ["дайте чего попить холодного", "что-нибудь попить", "напитки"])
+def test_something_to_drink(text: str) -> None:
+    assert Chat().say(text).options
