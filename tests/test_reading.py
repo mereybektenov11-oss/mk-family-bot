@@ -213,7 +213,7 @@ def test_named_dishes_do_not_follow_the_number_of_people() -> None:
 def test_two_restaurants_ask_which_comes_first() -> None:
     chat = Chat()
     reply = chat.say("плов из афсоны и рамен из вок поинт")
-    assert "из одного ресторана" in reply.text and reply.text.endswith("С какого начнём?")
+    assert "отдельными заказами" in reply.text and reply.text.endswith("С какого начнём?")
     assert len({option.restaurant for option in reply.options}) == 2 and not chat.state.cart
 
 

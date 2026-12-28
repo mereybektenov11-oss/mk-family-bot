@@ -308,8 +308,15 @@ class _Text:
                 case "one_restaurant":
                     self.block(
                         tr(
-                            "В одном заказе могут быть блюда только из одного ресторана.",
-                            "Бір тапсырыста бір ғана мейрамхананың тағамдары бола алады.",
+                            "Блюда из разных ресторанов оформляются отдельными заказами.",
+                            "Әр мейрамхананың тағамдары бөлек тапсырыспен рәсімделеді.",
+                        )
+                    )
+                case "second_order":
+                    self.block(
+                        tr(
+                            "Это другой ресторан: положил в корзину отдельным заказом, доставка считается отдельно.",
+                            "Бұл басқа мейрамхана: себетке бөлек тапсырыс етіп салдым, жеткізу бөлек есептеледі.",
                         )
                     )
                 case "cheapest_shown":
@@ -497,6 +504,14 @@ class _Text:
                             "Мысалы, былай жазыңыз: «екі адамға кешкі ас, 10 мыңға дейін» немесе «палау мен шай».",
                         )
                     )
+            case "cancelled" if d.get("kept_order"):
+                number = d["kept_order"]
+                self.block(
+                    tr(
+                        f"Остальное из корзины убрал. Заказ №{number} уже передан, отменить его может только оператор.",
+                        f"Себеттегі қалғанын алып тастадым. №{number} тапсырысты тек оператор тоқтата алады.",
+                    )
+                )
             case "cancelled":
                 self.block(
                     tr(
@@ -764,6 +779,18 @@ class _Text:
         elif self.r.kind == "details" and not self.blocks and "allergy_operator" not in self.codes:
             self.block(self.pick(("Хорошо 👌", "Договорились 👌"), ("Жақсы 👌",)))
 
+    def later(self) -> None:
+        """The rest of the basket, restaurant by restaurant."""
+        r, d, tr = self.r, self.d, self.tr
+        places: dict[str, list[ReplyLine]] = {}
+        for line in r.later:
+            places.setdefault(d["places"][line.item_id], []).append(line)
+        for name, lines in places.items():
+            head = tr(f"Отдельный заказ из *{name}*:", f"*{name}* бөлек тапсырысы:")
+            self.block(head, *_lines(lines, sum(x.amount for x in lines), self.kk, False))
+        if d.get("next_order"):
+            self.block(tr("Напишите «да», и я оформлю его.", "«Иә» деп жазсаңыз, оны рәсімдеймін."))
+
     def order(self) -> None:
         r, d, tr = self.r, self.d, self.tr
         self.opening()
@@ -1021,8 +1048,41 @@ class _Text:
             self.block(self.pick(("Что хотите заказать? 😋", "Чего вам хочется? 😋"), ("Не тапсырыс бересіз? 😋",)))
 
 
+def _aside(text: _Text) -> str:
+    r, tr, kk = text.r, text.tr, text.kk
+    if text.d.get("wait"):
+        return tr("Хорошо, не тороплю 🙂 Напишите, когда решите.", "Жарайды, асықпаңыз 🙂 Дайын болғанда жазыңыз.")
+    number = f" №{r.order_number}" if r.order_number else ""
+    if text.d.get("ordered"):
+        head = tr(f"Ваш заказ{number} принят.", f"Тапсырысыңыз{number} қабылданған.")
+    elif r.lines:
+        head = tr("Заказ ещё не подтверждён, вот что в нём:", "Тапсырыс әлі расталмаған, ішінде:")
+    else:
+        head = tr("В корзине сейчас пусто.", "Себет қазір бос.")
+    body = [f"*{text.d['restaurant']}*", *_lines(r.lines, r.total, kk, group=False)] if r.lines else []
+    if r.later:
+        body.append(tr("Отдельным заказом в корзине:", "Себетте бөлек тапсырыс:"))
+        body += _lines(r.later, sum(x.amount for x in r.later), kk, group=False)
+    for slot in r.slots:
+        when = _date(slot, text.d.get("now"), kk)
+        if slot.fulfilment == "delivery":
+            address = r.quote.address if r.quote else None
+            body.append(tr(f"Доставка: *{when}*", f"Жеткізу: *{when}*") + (f", {address}." if address else "."))
+        else:
+            place = f", {slot.branch}" if slot.branch else ""
+            body.append(tr(f"Самовывоз: *{when}*{place}.", f"Өзіңіз алып кету: *{when}*{place}."))
+    before = []
+    if earlier := text.d.get("earlier"):
+        last = text.d.get("last_number")
+        before.append(tr(f"Уже приняты (последний №{last}):", f"Қабылданған (соңғысы №{last}):"))
+        before += [f"*{name}*: {dishes}" for name, dishes in earlier]
+    return _fit([part for part in ("\n".join(before), head, "\n".join(body)) if part])
+
+
 def render(reply: Reply) -> str:
     text = _Text(reply)
+    if reply.data.get("wait") or reply.data.get("mine"):
+        return _aside(text)
     text.status()
     text.problems()
     text.info()
@@ -1035,6 +1095,7 @@ def render(reply: Reply) -> str:
         text.options()
         text.order()
     text.warnings()
+    text.later()
     text.question()
     if not text.blocks:
         text.block(text.tr("Чем помочь?", "Қалай көмектесейін?"))

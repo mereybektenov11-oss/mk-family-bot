@@ -51,17 +51,23 @@ def check_reply(reply: Reply, state: SessionState | None = None) -> None:
     assert reply.text.strip()
     assert len(reply.text) <= 4096
     check_lines(reply.lines, reply.total)
+    for line in reply.later:
+        row = raw()[line.item_id]
+        assert (line.name, line.amount) == (row["name"], row["price_kzt"] * line.qty)
     for option in reply.options:
         check_lines(option.lines, option.total)
         assert {raw()[line.item_id]["restaurant"] for line in option.lines} == {option.restaurant}
     known: set[int] = {600, 7000, 15000}
-    groups = [reply.lines, reply.upsell, *(option.lines for option in reply.options)]
+    groups = [reply.lines, reply.later, reply.upsell, *(option.lines for option in reply.options)]
     known |= {value for group in groups for line in group for value in (line.unit_price, line.amount)}
     known |= {option.total for option in reply.options}
     known |= {option.per_person for option in reply.options if option.per_person}
     for option in reply.options:
         assert option.per_person is None or option.per_person <= option.total
     known |= {value for value in (reply.total,) if value is not None}
+    for name in {raw()[x.item_id]["restaurant"] for x in reply.later}:
+        known.add(sum(x.amount for x in reply.later if raw()[x.item_id]["restaurant"] == name))
+    known.add(sum(x.amount for x in reply.later))
     known |= {note.amount for note in reply.notes if note.amount is not None}
     known |= {reply.data["budget"]} if reply.data.get("budget") else set()
     if reply.data.get("steps"):  # "до 10 000 ₸" is a numbered answer, not a price
