@@ -7,6 +7,7 @@ import re
 from typing import Literal
 
 from app.domain import DishWish, Intent
+from app.nlu.lexicon import NUMBERS
 
 _FILLER = r"(?:(?:а|ну|так|и|ой|ок|окей) )*"
 _PLEASE = r"(?: (?:пожалуйста|плиз|пж))?"
@@ -80,8 +81,6 @@ _SHOP = [
 ]
 _AROUND = {"а", "ну", "и", "так", "возьму", "давай", "давайте", "хочу", "хотим", "можно", "надо", "нужно", "пожалуйста"}
 
-FILLER = _AGAIN | _AROUND  # says nothing about what is wanted
-
 
 def more(text: str) -> bool:
     words = set(re.sub(r"[^\w\s-]", " ", text.lower()).split())
@@ -89,6 +88,84 @@ def more(text: str) -> bool:
         bool(words & (_AGAIN | {"докупим", "докупить"}) and words & set(_SHOP))
         and words <= _AGAIN | set(_SHOP) | _AROUND
     )
+
+
+# Food and drink that no street or district is called. Menu words will not do: "Самал 5" and "Туран 37"
+# are addresses, although dishes carry these names.
+_FOOD = set(
+    [
+        "кола",
+        "колу",
+        "колы",
+        "кока",
+        "фанта",
+        "фанту",
+        "спрайт",
+        "айран",
+        "айрана",
+        "вода",
+        "воду",
+        "воды",
+        "бонаква",
+        "бонакву",
+        "сок",
+        "сока",
+        "чай",
+        "чая",
+        "чаю",
+        "шай",
+        "кофе",
+        "лимонад",
+        "морс",
+        "манты",
+        "самса",
+        "самсу",
+        "самсы",
+        "донер",
+        "донера",
+        "пицца",
+        "пиццу",
+        "пиццы",
+        "бургер",
+        "бургера",
+        "ролл",
+        "роллы",
+        "суши",
+        "плов",
+        "лагман",
+        "шаурма",
+        "шаурму",
+        "суп",
+        "супа",
+        "салат",
+        "десерт",
+        "торт",
+    ]
+)
+_REFUSE = {"не", "нет", "без", "убери", "уберите"}
+_SOMETHING = {"что-то", "что-нибудь", "чего-то", "чего-нибудь"}
+_BESIDE = _AGAIN | _AROUND | _REFUSE | _SOMETHING | {"да", "к", "где", "есть", "надо", "нужно", "хочу"}
+
+
+def at_address(text: str) -> Intent | str | None:
+    """ "Кола нет", "манты где" or "два чая" in answer to "what is the address?" speak of dishes.
+
+    An Intent answers it; a string is the order to read as if no address was asked; None: it may be an address.
+    """
+    words = re.findall(r"[\w-]+", text.lower())
+    foods = [word for word in words if word in _FOOD]
+    rest = [word for word in words if word not in _FOOD and word not in _BESIDE]
+    # "торт" is a food although it also reads "төрт"; other number words and digits count the food.
+    if not foods or len(rest) > 2 or not all(word.isdecimal() or word in NUMBERS for word in rest):
+        return None
+    if _REFUSE & set(words):
+        return Intent(action="remove", dish_query=foods[0])
+    if "где" in words:
+        return Intent(action="info", inquiry="my_order")
+    if _SOMETHING & set(words):
+        return Intent(action="info", inquiry="more")
+    said = {word: "чай" if word in ("чая", "чаю") else word for word in _FOOD}  # the rules do not count "2 чая"
+    return " ".join(said.get(word) or str(NUMBERS.get(word, word)) for word in words)
 
 
 def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:

@@ -154,3 +154,40 @@ def test_a_street_that_shares_its_name_with_a_dish_stays_an_address(text: str) -
     ask(chat, text)
     assert chat.state.slots.address == text
     assert chat.state.cart == cart
+
+
+def at_the_address_question(*more_lines: tuple[str, int]) -> Chat:
+    chat = cart_chat((DONER, 1), *more_lines, fulfilment="delivery", zone="city", payment="card")
+    chat.say("оформляем")
+    if chat.state.pending == ["upsell"]:
+        chat.say("нет")
+    return chat
+
+
+COLA = next(i.id for i in menu().items if "кола" in i.name.lower())
+
+
+@pytest.mark.parametrize("text", ["не надо колу", "кола нет", "колу убери", "без колы", "кола не надо"])
+def test_a_refused_dish_leaves_the_cart_and_is_not_the_address(text: str) -> None:
+    chat = at_the_address_question((COLA, 1))
+    ask(chat, text)
+    assert chat.state.slots.address is None
+    assert [line.item_id for line in chat.state.cart] == [DONER]
+    assert chat.state.pending[:1] == ["address"]
+
+
+@pytest.mark.parametrize(
+    "text", ["манты где", "а манты есть?", "чай, да", "давай что-нибудь ещё к чаю", "манты не хочу"]
+)
+def test_talk_of_dishes_is_not_the_address(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None
+    assert chat.state.cart[0].item_id == DONER
+
+
+def test_two_teas_are_two_dishes_not_two_guests() -> None:
+    chat = at_the_address_question()
+    reply = ask(chat, "два чая")
+    assert chat.state.slots.people is None
+    assert reply.options or sum(line.qty for line in chat.state.cart) == 3

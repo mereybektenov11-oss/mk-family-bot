@@ -351,75 +351,9 @@ def unlike(base: Intent, model: Intent) -> bool:
     return bool(theirs - ours and ours)
 
 
-# Food and drink that no street or district is called. Menu words will not do: "Самал 5" and "Туран 37"
-# are addresses, although dishes carry these names.
-_PLAIN_FOOD = frozenset(
-    [
-        "кола",
-        "колу",
-        "колы",
-        "кока",
-        "фанта",
-        "фанту",
-        "спрайт",
-        "айран",
-        "айрана",
-        "вода",
-        "воду",
-        "воды",
-        "бонаква",
-        "бонакву",
-        "сок",
-        "сока",
-        "чай",
-        "чая",
-        "шай",
-        "кофе",
-        "лимонад",
-        "морс",
-        "манты",
-        "самса",
-        "самсу",
-        "самсы",
-        "донер",
-        "донера",
-        "пицца",
-        "пиццу",
-        "пиццы",
-        "бургер",
-        "бургера",
-        "ролл",
-        "роллы",
-        "суши",
-        "плов",
-        "лагман",
-        "шаурма",
-        "шаурму",
-        "суп",
-        "супа",
-        "салат",
-        "десерт",
-        "торт",
-    ]
-)
-
-
-def ordered_instead(text: str, ctx: NluContext) -> bool:
-    """ "Кола", "манты 2" or "ещё колу" in answer to "what is the address?" is one more dish."""
-    from app.nlu.talk import FILLER
-
-    words = [word for word in re.findall(r"\w+", text.lower()) if word not in FILLER]
-    foods = [
-        word for word in words if word in _PLAIN_FOOD or not (word.isdecimal() or spelled(word))
-    ]  # "торт" also reads "төрт"
-    return (
-        "address" in ctx.pending and ctx.has_cart and 0 < len(words) <= 3 and bool(foods) and set(foods) <= _PLAIN_FOOD
-    )
-
-
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
-    from app.nlu.talk import dishes, more, talk
+    from app.nlu.talk import at_address, dishes, more, talk
 
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
@@ -430,11 +364,16 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         return Intent(action="info", inquiry=inquiry, lang=parse(text, ctx).intent.lang)
     if ctx.has_cart and more(text):  # at the address step any other text would be saved as the address
         return Intent(action="info", inquiry="more", lang=parse(text, ctx).intent.lang)
-    result = parse(text, ctx.model_copy(update={"pending": []}) if ordered_instead(text, ctx) else ctx)
+    said = at_address(text) if ctx.has_cart and "address" in ctx.pending else None
+    if isinstance(said, Intent):
+        return said.model_copy(update={"lang": parse(text, ctx).intent.lang})
+    if said:  # one more dish instead of the address
+        text, ctx = said, ctx.model_copy(update={"pending": []})
+    result = parse(text, ctx)
     result.intent = base = dishes(text, result.intent, ctx.has_cart)
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
-    if provider is None or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
+    if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
         return base
     try:
         model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))
