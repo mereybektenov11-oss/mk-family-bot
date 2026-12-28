@@ -1059,22 +1059,30 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
-        if i.bad_people:
-            i.people = i.children = None  # whatever else was read from that number
-            self.note("bad_people")
-            # Nothing is offered before the number is known: the next message must be read as the answer.
-            s.pending, r.questions = ["people"], ["people"]
-            return self.finish("question")
         old = x.model_copy(deep=True)
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:
             self.remark(i.remark)
+        if i.bad_people:
+            i.people = i.children = None  # whatever else was read from that number
+            self.note("bad_people")
+        # A dish, a cancellation or a call for a person said with it goes the usual way.
+        if i.bad_people and a in ("unknown", "recommend", "answer") and not (i.dish_query or s.cart):
+            self.merge()  # the sum and the cuisine said with it are not asked again
+            # Nothing is offered before the number is known: the next message must be read as the answer.
+            s.pending, r.questions = ["people"], ["people"]
+            return self.finish("question")
         resumed = s.pending == ["allergy"]
         if resumed:
             if i.yes_no == "no" and not (i.allergies or i.not_allergic or i.dish_query) and not s.choice_missed:
                 s.choice_missed = True
                 return self.ask_allergies(again=True)
+            if i.allergy_only and not set(i.allergies) <= set(old.allergies):
+                i.allergy_only = False  # "только курицу" is a wish or a new allergen, not a correction of the list
+                if not s.choice_missed:
+                    s.choice_missed = True
+                    return self.ask_allergies(again=True)
             self.settle_allergies()
             i, a = self.i, self.i.action
         if a == "off_topic":
