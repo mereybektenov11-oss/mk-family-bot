@@ -665,7 +665,17 @@ def amounts(s: str) -> str:
     return s
 
 
+SOME = (  # "у одного гостя аллергия": some of the guests, not how many will eat
+    r"у (?:одно(?:го|й)|двоих|троих|двух|трех|\d+)(?: (?:гост\w*|человек\w*|коллег\w*|из \w+))?|"
+    r"(?:один|одна|двое|трое) (?:из \w+|гост\w*|коллег\w*)|"
+    r"(?:бир|еки|уш|\d+) (?:адамда|адамнын|конакта|конактын|кисиде|кисинин)|(?:биреуи|екеуи)\w*"
+)
+
+
 def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
+    diet = intent.allergies or intent.vegetarian or intent.exclude
+    if (some := find(SOME, s)) and (diet or find(r"аллерги\w*|вегетариан\w*|веган\w*|не (?:ест|едят)|жемейди", s)):
+        s = mask(s, some)
     s = amounts(s)
     per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
     if per and find(r"\d+|бюджет", s):

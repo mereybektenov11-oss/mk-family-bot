@@ -444,3 +444,23 @@ def test_short_answer_keeps_the_open_choice(text: str) -> None:
     chat.say(text)
     shown = {line.item_id for o in chat.state.options for line in o.lines} | {c.item_id for c in chat.state.cart}
     assert shown and shown <= before
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "У одного гостя аллергия на орехи, что ему можно?",
+        "у двоих аллергия на рыбу",
+        "бір адамда жаңғаққа аллергия бар",
+    ],
+)
+def test_allergy_of_one_guest_keeps_the_size_of_the_group(text: str) -> None:
+    chat = Chat()
+    chat.say("Нас 12, офисный обед, бюджет 40 000 ₸")
+    reply = chat.say(text)
+    assert chat.state.slots.people == 12 and "allergy_operator" in {n.code for n in reply.notes}
+
+
+def test_short_name_of_the_bakery() -> None:
+    reply = Chat().say("менемен с сыром из Cakes&Bakes")
+    assert reply.kind != "not_found" and "Cakes»" not in reply.text
