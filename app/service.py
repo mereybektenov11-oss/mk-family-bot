@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
@@ -19,6 +20,10 @@ from app.nlu import IntentProvider, NluContext
 from app.store import Store
 
 LEAD_TIMEOUT = 2.0  # seconds; a guest should not wait long for a pleasantry
+
+
+VOICE_PER_MINUTE = 10
+"""The model that writes down voice has a free limit too, so recordings are counted apart from texts."""
 
 
 class Meter:
@@ -103,11 +108,19 @@ class Bot:
         self.reader = reader
         self.ear: Transcriber | None = reader if isinstance(reader, Transcriber) else None
         self._locks: dict[int, asyncio.Lock] = {}
+        self.clock = clock
+        self.heard: deque[float] = deque()
 
     async def hear(self, audio: bytes, mime: str) -> str | None:
         """The words of a recording. None: no model, a failure or silence."""
         if self.ear is None:
             return None
+        now = self.clock()
+        while self.heard and self.heard[0] <= now - 60:
+            self.heard.popleft()
+        if len(self.heard) >= VOICE_PER_MINUTE:
+            return None
+        self.heard.append(now)
         try:
             return (await self.ear.transcribe(audio, mime))[:1000] or None
         except Exception as exc:
@@ -194,6 +207,10 @@ class Bot:
             stage="details",
             upsell_offered=True,
         )
+        name = self.menu.get(items[0][0]).restaurant
+        if state.stage not in ("handed_off", "cancelled"):  # what waits for other restaurants is not lost
+            waiting = [*state.later, *state.cart]
+            fresh.later = [x for x in waiting if self.menu.get(x.item_id).restaurant != name]
         memory.seed(fresh, profile)
         fresh.slots.allergies = list(dict.fromkeys([*state.slots.allergies, *fresh.slots.allergies]))[:10]
         fresh.slots.restaurant = self.menu.get(items[0][0]).restaurant
@@ -226,6 +243,10 @@ class Bot:
                     break
                 unknown = unknown or candidate == code is not None
             ask = memory.asked(rest) if rest else None
+            if ask and re.search("[әіңғүұқөһ]", rest.lower()):
+                state.lang = "kk"
+            before = state.model_copy(deep=True)
+            diet: bool | None = None
             ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
@@ -238,7 +259,7 @@ class Bot:
                     intent = None
                 else:
                     intent = await nlu.understand(rest, ctx, self.provider)
-                    lang = intent.lang
+                    lang, diet = intent.lang, intent.vegetarian
                     result = engine.step(self.menu, state, intent, now)
                 if intent and not nlu.private(rest, ctx, intent):
                     result.state.recent = [*result.state.recent, rest[:200]][-2:]
@@ -273,7 +294,8 @@ class Bot:
                 result.reply.text = replies.render(result.reply)
             owner = result.state.guest
             if owner and profile is not None and ask != "forget":
-                changed = memory.updated(profile, result.state, result.order, number)
-                if changed != profile:
+                stored = await asyncio.to_thread(self.store.load_guest, owner) or {}
+                changed = memory.updated(stored, before, result.state, diet, result.order, number)
+                if changed != stored:
                     await asyncio.to_thread(self.store.save_guest, owner, changed)
             return result.reply

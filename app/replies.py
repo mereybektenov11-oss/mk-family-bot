@@ -502,6 +502,14 @@ class _Text:
                             "Мысалы, былай жазыңыз: «екі адамға кешкі ас, 10 мыңға дейін» немесе «палау мен шай».",
                         )
                     )
+            case "cancelled" if d.get("kept_order"):
+                number = d["kept_order"]
+                self.block(
+                    tr(
+                        f"Остальное из корзины убрал. Заказ №{number} уже передан, отменить его может только оператор.",
+                        f"Себеттегі қалғанын алып тастадым. №{number} тапсырысты тек оператор тоқтата алады.",
+                    )
+                )
             case "cancelled":
                 self.block(
                     tr(
@@ -939,9 +947,11 @@ def _aside(text: _Text) -> str:
     number = f" №{r.order_number}" if r.order_number else ""
     if text.d.get("ordered"):
         head = tr(f"Ваш заказ{number} принят.", f"Тапсырысыңыз{number} қабылданған.")
-    else:
+    elif r.lines:
         head = tr("Заказ ещё не подтверждён, вот что в нём:", "Тапсырыс әлі расталмаған, ішінде:")
-    body = [f"*{text.d['restaurant']}*", *_lines(r.lines, r.total, kk, group=False)]
+    else:
+        head = tr("В корзине сейчас пусто.", "Себет қазір бос.")
+    body = [f"*{text.d['restaurant']}*", *_lines(r.lines, r.total, kk, group=False)] if r.lines else []
     if r.later:
         body.append(tr("Отдельным заказом в корзине:", "Себетте бөлек тапсырыс:"))
         body += _lines(r.later, sum(x.amount for x in r.later), kk, group=False)
@@ -953,13 +963,12 @@ def _aside(text: _Text) -> str:
         else:
             place = f", {slot.branch}" if slot.branch else ""
             body.append(tr(f"Самовывоз: *{when}*{place}.", f"Өзіңіз алып кету: *{when}*{place}."))
-    before = ""
+    before = []
     if earlier := text.d.get("earlier"):
-        number, name, dishes = earlier
-        before = tr(
-            f"Уже принят заказ №{number} из *{name}*: {dishes}.", f"№{number} тапсырыс қабылданған, *{name}*: {dishes}."
-        )
-    return _fit([part for part in (before, head, "\n".join(body)) if part])
+        last = text.d.get("last_number")
+        before.append(tr(f"Уже приняты (последний №{last}):", f"Қабылданған (соңғысы №{last}):"))
+        before += [f"*{name}*: {dishes}" for name, dishes in earlier]
+    return _fit([part for part in ("\n".join(before), head, "\n".join(body)) if part])
 
 
 def render(reply: Reply) -> str:

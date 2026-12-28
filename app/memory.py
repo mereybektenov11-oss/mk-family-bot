@@ -58,16 +58,29 @@ def seed(state: SessionState, profile: Profile) -> None:
     slots.allergies = list(dict.fromkeys([*slots.allergies, *profile.get("allergies", [])]))[:10]
     slots.exclude = list(dict.fromkeys([*slots.exclude, *profile.get("exclude", [])]))[:10]
     slots.vegetarian = slots.vegetarian or bool(profile.get("vegetarian"))
+    notes = [f"Аллергия: {word}" for word in slots.allergies if word != UNNAMED]
+    state.operator_notes = list(dict.fromkeys([*state.operator_notes, *notes]))
 
 
-def updated(profile: Profile, state: SessionState, order: Quote | None, number: int | None) -> Profile:
-    """The talk already holds what was stored (`seed`), so a corrected allergy list replaces the old one."""
+def updated(
+    profile: Profile,
+    before: SessionState,
+    after: SessionState,
+    vegetarian: bool | None,
+    order: Quote | None,
+    number: int | None,
+) -> Profile:
+    """Only what this message changed is written over the stored profile: an older talk must not undo a newer one."""
     result = dict(profile)
-    result["allergies"] = [word for word in state.slots.allergies if word != UNNAMED]
-    if state.slots.exclude:
-        result["exclude"] = state.slots.exclude
-    if state.slots.vegetarian:
-        result["vegetarian"] = True
+    removed = set(before.slots.allergies) - set(after.slots.allergies)
+    added = [w for w in after.slots.allergies if w not in before.slots.allergies and w != UNNAMED]
+    if removed or added:
+        kept = [w for w in result.get("allergies", []) if w not in removed]
+        result["allergies"] = list(dict.fromkeys([*kept, *added]))
+    if exclude := [w for w in after.slots.exclude if w not in before.slots.exclude]:
+        result["exclude"] = list(dict.fromkeys([*result.get("exclude", []), *exclude]))
+    if vegetarian is not None:
+        result["vegetarian"] = vegetarian
     if order and number:
         entry = {
             "number": number,

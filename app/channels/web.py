@@ -29,7 +29,8 @@ class ChatRequest(BaseModel):
 class RateLimit:
     """Sliding window. Called synchronously on the application's event loop."""
 
-    def __init__(self) -> None:
+    def __init__(self, per_session: int = 30) -> None:
+        self.per_session = per_session
         self.hits: dict[str, deque[float]] = {}
         self.cleanup = 0.0
 
@@ -40,7 +41,7 @@ class RateLimit:
             self.cleanup = now + 60
         # The shared limit stops only new sessions, so a flood does not cut off guests who are already ordering.
         shared = [] if self.hits.get(session) else [("new", 300)]
-        keys = [(session, 30), ("ip:" + address, 120), ("all", 1200), *shared]
+        keys = [(session, self.per_session), ("ip:" + address, 120), ("all", 1200), *shared]
         for key, limit in keys:
             bucket = self.hits.get(key)
             if bucket:
@@ -70,7 +71,8 @@ async def voice(request: Request, session_id: UUID4) -> dict[str, str | None]:
     if mime != "audio/wav":
         raise HTTPException(415, "Нужна запись audio/wav.")
     state = request.app.state
-    state.rate_limit.check(f"voice:{session_id}", request.client.host if request.client else "unknown")
+    address = request.client.host if request.client else "unknown"
+    state.voice_limit.check("voice:" + address, address)  # by address: a new session id costs nothing
     audio = await request.body()  # the size is limited before this by the middleware
     hear = getattr(state.bot, "hear", None)
     return {"text": await hear(audio, mime) if hear and audio else None}

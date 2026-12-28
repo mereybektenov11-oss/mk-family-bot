@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
             state.admin = admin.Sessions()
             state.menu = load_menu()
             state.rate_limit = web.RateLimit()
+            state.voice_limit = web.RateLimit(per_session=10)
             state.sender_limit = SenderLimit()
             state.whatsapp = None
             if config.whatsapp_token and config.whatsapp_phone_number_id:
