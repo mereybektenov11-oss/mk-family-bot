@@ -448,6 +448,8 @@ class _Turn:
                 self.note("same_text_operator", item)
         told = any(n.code == "allergy_operator" for n in r.notes)
         unknown = one_each([*x.exclude, *([] if told else x.allergies)])
+        if x.vegetarian:  # "етсіз" is one wish: the diet warning below already covers it
+            unknown = [word for word in unknown if not re.match("мяс|рыб|куриц|морепрод", word)]
         if r.options and unknown and not r.data.get("restricted"):
             self.note("composition_unknown", word=", ".join(unknown))
         if r.options and (x.vegetarian or any(o.veg_items for o in r.options)) and not r.data.get("restricted"):
@@ -1187,6 +1189,8 @@ class _Turn:
             self.cart()
             r.data["count_unclear"] = i.count_unclear
             return self.finish("question")
+        if i.cuisine_asked:
+            self.note("cuisine_nearest", word=i.cuisine_asked)
         if i.bad_people:
             i.people = i.children = None  # whatever else was read from that number
             self.note("bad_people")

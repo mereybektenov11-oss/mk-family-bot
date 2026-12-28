@@ -16,6 +16,13 @@ ADDRESS = (
     r"(?:переул\w*|проезд\w*|улиц[аеуы]|ул\.?|мкр\.?|микрорайон\w*|пр\.|проспект\w*|пр-т|кошеси|мекенжай|"
     r"адрес)(?:[.:] ?| ).+?(?=,\s*(?:карт|налич|каспи|kaspi|завтра|сейчас|через|к \d|на \d)|$)"
 )
+# Where an address stops: a time, a day, a way of paying or of getting the order said after it.
+TAIL = re.compile(
+    r"[,;]?\s+(?:(?:в|к|на) (?:[01]?\d|2[0-3])"
+    r"(?:[:.][0-5]\d| ?час\w*| (?:утра|вечера|дня|ночи)|(?=\s*(?:$|[,.;!]|карт|налич|каспи|kaspi|сегодня|завтра)))|"
+    r"сагат |(?:[01]?\d|2[0-3])[:.][0-5]\d(?!\d)|картой|картамен|по карте|наличн\w*|наличк\w*|налом(?!\w)|"
+    r"каспи\w*|kaspi|колма|оплат\w*|сегодня|завтра|бугин\w*|ертен\w*|самовывоз\w*|доставк\w*)"
+)
 HOUSE = r"(?!через)[а-я]{3,} \d{1,3}[а-я]?(?:, ?| )\d{1,3}"  # "Сынак 4, 18": street, house, flat
 ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город(?:ом|у)?|кала сырты\w*"
 CITY = r"город[аеу]?|кала(?:да|га|сы\w*|нын|дан)?(?:мын|мыз|мин|миз)?(?: (?:ишинде|озинде))?"
@@ -267,7 +274,7 @@ HOURS = {
 }
 KK_HOURS = {word: i for i, word in enumerate(lex.KK, 1)} | {"он бир": 11, "он еки": 12}
 KK_CLOCK = (
-    r"(сагат|кешк[еи]|туски|танги|танертенги|тунги)(?: (?:сагат|кешк[еи]|туски|танги|тунги))?\s+("
+    r"(сагат|кешк[еи]|туски|танги|танертенги|тунги|тангы)(?: (?:сагат|кешк[еи]|туски|танги|тангы|тунги))?\s+("
     + "|".join(sorted(KK_HOURS, key=len, reverse=True))
     + r"|\d{1,2}(?!:?\d))(?:-?(?:ге|ке|га|ка|де|да|те|та|лерге|ларга))?(?: жарым\w*)?"
 )
@@ -535,6 +542,26 @@ def swapped(s: str) -> tuple[tuple[int, int], tuple[int, int]] | None:
     return ((start, verb.start()), (link.end(), len(s))) if s[start : verb.start()].strip() else None
 
 
+def street_before_tail(s: str) -> bool:
+    """ "Абая 10 в 19:00 картой": a street and a house, then the rest."""
+    tail = TAIL.search(" " + s)
+    return bool(tail and re.search(r"[а-яa-z]{3,} \d{1,4}[а-я]?[ ,]*$", s[: tail.start()]))
+
+
+def address_span(s: str, fallback: re.Match[str] | None) -> re.Match[str] | None:
+    """The street as said, without what follows it. "улица 8 Марта, дом 12" starts at the street, not at "Марта"."""
+    found = find(STREET, s)
+    long = find(ADDRESS, s)
+    if long and (not found or long.start() <= found.start()):
+        found = long
+    found = found or fallback
+    if not found:
+        return None
+    tail = TAIL.search(s, found.start() + 1, found.end())
+    end = tail.start() if tail else found.end()
+    return re.compile(r".+", re.S).match(s, found.start(), found.start() + len(s[found.start() : end].rstrip(" ,.;")))
+
+
 def spoken_clock(s: str, wish: TimeWish) -> str:
     """Extra clock formats only when the bot has asked for a time."""
     values = lex.AMOUNTS | HOURS | {w.removesuffix("ь") + "и": n for w, n in lex.AMOUNTS.items() if w.endswith("ть")}
@@ -602,7 +629,7 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
         s = mask(s, m)
     if not wish.at and (m := find(KK_CLOCK, s)) and not re.match(r" *(?:мын|тыс|₸|тенге|тг)", s[m.end() :]):
         hour = int(m[2]) if m[2].isdecimal() else KK_HOURS[m[2]]
-        night = re.search("танги|танертенги|тунги", m[0])
+        night = re.search("танги|тангы|танертенги|тунги", m[0])
         if 1 <= hour <= 11 and ("кешк" in m[0] or ("туски" in m[0] and hour <= 6) or (hour <= 7 and not night)):
             hour += 12
         if hour < 24:
@@ -637,11 +664,13 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
         wish.at = "13:00"
         s = mask(s, m)
     if m := find(
-        r"(?:через )?(полтора|жарты|\d{1,5})?\s*(час(?:а|ов|ик\w*|ок)?(?!\w)|минут\w*|мин|сагаттан|минуттан)(?: кейин)?",
+        r"(?:через )?(полтора|жарты|четверть|\d{1,5})?\s*(час(?:а|ов|ик\w*|ок)?(?!\w)|минут\w*|мин|сагаттан|минуттан)(?: кейин)?",
         s,
     ):
         n = m[1] or "1"
-        minutes = int(({"полтора": 1.5, "жарты": 0.5}.get(n) or int(n)) * (1 if m[2].startswith("мин") else 60))
+        minutes = int(
+            ({"полтора": 1.5, "жарты": 0.5, "четверть": 0.25}.get(n) or int(n)) * (1 if m[2].startswith("мин") else 60)
+        )
         if minutes <= 10080:
             wish.in_minutes = minutes
         s = mask(s, m)
@@ -1784,7 +1813,11 @@ def read(text: str, ctx: NluContext) -> Parsed:
         text = re.sub(r"(?i)(?:ну )?(?:хорошо |ладно |ок )?без скидк\w*[, ]*", "", text).strip() or text
     if ctx.pending in (["confirm"], ["upsell"]) and re.fullmatch("[+👍👌✅\U0001f3fb-\U0001f3ff\ufe0f ]+", text):
         text = "иә" if ctx.lang == "kk" else "да"
-    if "address" in ctx.pending and not find(ADDRESS + "|" + STREET + "|" + HOUSE, fold(text)):
+    if (
+        "address" in ctx.pending
+        and not find(ADDRESS + "|" + STREET + "|" + HOUSE, fold(text))
+        and not street_before_tail(fold(text))
+    ):
         # "сағат үшке, картамен" answers other questions, it is not an address.
         other = parse(text, ctx.model_copy(update={"pending": ["time", "payment"]}))
         if (
@@ -2000,7 +2033,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.option = 1
     greet = find(GREETING, s)
     wants = find(lex.FOOD + "|" + lex.PREFERENCE, s)
-    address = find(STREET, s) or find(ADDRESS, s) or street
+    address = address_span(s, street)
     if (
         not address
         and find(r"актобе(?:де|ге)?|" + CITY, s)
@@ -2019,9 +2052,12 @@ def read(text: str, ctx: NluContext) -> Parsed:
         and not (commands or intent.change or intent.yes_no or intent.option or find(r"добавь|закажи|хочу|покажи", s))
         and text
     ):
-        intent.address = text[:300]
-        if not address:
-            s = ""
+        cut = TAIL.search(" " + s)
+        end = cut.start() if cut else len(s)
+        if end:
+            intent.address = text[:end].strip(" ,.;")[:300]
+            if not address:
+                s = " " * end + s[end:]
     if address:
         intent.address = intent.address or text[address.start() : address.end()][:300]
         s = mask(s, address)
@@ -2036,6 +2072,13 @@ def read(text: str, ctx: NluContext) -> Parsed:
             manner = re.search(r"\w+$", m[0])  # "лагман по-узбекски" may be the name of a dish
             s = mask(s, m)
             break
+    if not intent.cuisine and (m := find(lex.NEAREST_CUISINE, s)):
+        after = re.match(r"\s*(?:кухн\w*|ас\w*|там[аг]\w*)?\s*(\w*)", s[m.end() :])
+        word = after[1] if after else ""
+        # "корейская морковь" names a dish; "не китайское" and "кытай тамагы емес" refuse the cuisine.
+        if not (find(r"(?:не|кроме|без) $", s[: m.start()]) or word == "емес" or (word and lex.dish_word(word))):
+            intent.cuisine, intent.cuisine_asked = "asian", text[m.start() : m.end()]
+        s = mask(s, m)
     if intent.fulfilment == "pickup":
         s = re.sub(r"\b(?:курьер|доставк)\w*", lambda m: " " * len(m[0]), s)
     elif (

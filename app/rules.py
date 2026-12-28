@@ -61,6 +61,8 @@ def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: dateti
                 target += _DAY
             elif wish.vague and target < minimum:
                 target += timedelta(hours=12)  # "в 8" said in the afternoon
+            elif wish.day is None and target < now and target.hour < 12 <= now.hour:
+                target += _DAY  # "в пять утра" said in the afternoon
         elif wish.in_minutes is not None:
             target = now + timedelta(minutes=wish.in_minutes)
         elif wish.day == "tomorrow":

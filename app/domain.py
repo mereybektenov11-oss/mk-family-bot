@@ -174,6 +174,7 @@ class Intent(BaseModel):
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
     address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
+    cuisine_asked: str | None = Field(default=None, exclude=True, description="A cuisine we only have a neighbour of.")
     count_unclear: int | None = Field(
         default=None, ge=1, le=100, exclude=True, description='"давай три": portions or people?'
     )
@@ -415,6 +416,7 @@ NoteCode = Literal[
     "second_order",
     "restaurant_closed",  # word: cannot serve at the wanted time, the nearest one is in Reply.slots
     "drink_replaced",  # word: the usual pairing (tea with plov) is not on this menu
+    "cuisine_nearest",  # word: offered pan-asian instead
     "cheapest_shown",  # nothing cheaper exists for these wishes
     "no_more_options",  # every fitting option was already shown
     "same_text_operator",  # name and description disagree, operator clarifies

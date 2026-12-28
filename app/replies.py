@@ -297,6 +297,14 @@ class _Text:
                         self.block(tr(f"По запросу {word} в нашем меню ничего нет.", f"Мәзірден {word} таппадым."))
                 case "restaurant_closed":
                     self.block(tr(f"{n.word} в это время закрыт.", f"Бұл уақытта {n.word} жабық."))
+                case "cuisine_nearest":
+                    self.block(
+                        tr(
+                            f"Отдельной кухни «{n.word}» у нас нет, ближе всего паназиатская. "
+                            "Если подойдёт, вот что есть.",
+                            f"«{n.word}» деген бөлек асхана бізде жоқ, ең жақыны паназиялық. Келсеңіз, мыналар бар.",
+                        )
+                    )
                 case "recounted":
                     self.block(
                         tr(f"Пересчитал порции на {_people(n.amount)}.", f"Мөлшерін {n.amount} адамға қайта есептедім.")
@@ -604,7 +612,7 @@ class _Text:
                     "Раньше не успеем: на приготовление нужно не меньше 60 минут.",
                     "Одан ерте үлгермейміз: дайындауға кемінде 60 минут керек.",
                 )
-            elif slot.adjusted:
+            elif slot.adjusted and not (not delivery and self.notes("restaurant_closed")):
                 reason = (
                     tr("Доставка в это время не работает.", "Бұл уақытта жеткізу жұмыс істемейді.")
                     if delivery
