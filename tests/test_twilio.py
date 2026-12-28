@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.channels.geo import NOT_FOUND, Geocoder
 from app.channels.twilio import TwilioClient, signature
 from app.channels.whatsapp import TEXT_ONLY
 from app.config import Settings
@@ -126,8 +127,13 @@ def test_webhook() -> None:
         post(client, media)
         post(client, media)
         assert [item["Body"] for item in sent][1:] == [TEXT_ONLY]
-        post(client, base | {"MessageSid": "SM3", "Body": "", "Latitude": "43.2", "Longitude": "76.9"})
-        assert [item["Body"] for item in sent][2:] == [TEXT_ONLY]
+        place = {"ISO3166-2-lvl4": "KZ-15", "road": "улица Менделеева", "house_number": "18"}
+        app.state.geocoder = Geocoder(httpx.MockTransport(lambda _: httpx.Response(200, json={"address": place})))
+        post(client, base | {"MessageSid": "SM3", "Body": "", "Latitude": "50.28", "Longitude": "57.2"})
+        assert bot.calls[-1] == ("whatsapp", "wa:" + PHONE, "Мой адрес: улица Менделеева, 18", "SM3")
+        app.state.geocoder = Geocoder(httpx.MockTransport(lambda _: httpx.Response(503)))
+        post(client, base | {"MessageSid": "SM4", "Body": "", "Latitude": "50.3", "Longitude": "57.1"})
+        assert [item["Body"] for item in sent][-1] == NOT_FOUND
         assert client.post(URL, content=b"a" * 70_000).status_code == 413
 
 

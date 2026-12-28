@@ -16,9 +16,6 @@ body>header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-
 .period{display:flex}
 .period button{border:0;background:none;padding-inline:14px;font-weight:500}
 .period [aria-pressed=true]{background:var(--peach);font-weight:600}
-.tests{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
-.tests input{appearance:none;width:20px;height:20px;min-height:0;margin:0;border:1px solid var(--ink);background:var(--page);cursor:pointer}
-.tests input:checked{background:var(--peach-deep);box-shadow:inset 0 0 0 3px var(--page)}
 main{padding-bottom:64px}
 .figures{display:grid;grid-template-columns:repeat(6,1fr);}
 .figures div{padding:16px 20px;box-shadow:1px 1px 0 #F0CDB899}
@@ -49,14 +46,13 @@ h1,h2{font-size:22px;line-height:1.2;margin:40px 0 16px}
 .list li::after{content:"";grid-column:1/-1;height:6px;width:var(--share);background:var(--peach)}
 #problem{display:flex;gap:12px;align-items:center;margin-bottom:16px;background:var(--page);border:1px solid var(--alert);padding:10px 16px}
 @media(max-width:1180px){.figures{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:600px){#out{order:1}.tests{order:2;width:100%}.period{order:3;width:100%}.period button{flex:1}.figures{grid-template-columns:1fr 1fr}.figures div{padding:12px 14px}.figures dd{font-size:21px}}
+@media(max-width:600px){#out{order:1}.period{order:3;width:100%}.period button{flex:1}.figures{grid-template-columns:1fr 1fr}.figures div{padding:12px 14px}.figures dd{font-size:21px}}
 </style>
 </head>
 <body>
 <div class="flow" aria-hidden="true"><i></i><i></i><i></i></div>
 <header>
 <div class="brand"><img class="mark" src="/static/avatar.svg" width="44" height="44" alt="">MK Family</div>
-<label class="tests"><input type="checkbox" id="tests"><span id="testsLabel">Тестовые</span></label>
 <div class="period glass" role="group" aria-label="Период">
 <button data-days="1" aria-pressed="false">Сегодня</button><button data-days="7" aria-pressed="true">7 дней</button><button data-days="30" aria-pressed="false">30 дней</button>
 </div>
@@ -111,12 +107,12 @@ function ticket(o,now){
   top.append(picture(o.logo,'logo'),title,el('span',when(o.created_at,now),'muted'));
   const steps=el('div',null,'steps');
   if(o.status!=='cancelled')STEPS.forEach((_,i)=>steps.append(el('i',null,i<=STEPS.indexOf(o.status)?'on':'')));
-  steps.append(el('span',STATUS[o.status]+(o.is_test?', тестовый':'')));
+  steps.append(el('span',STATUS[o.status]));
   const lines=el('ul',null,'lines');
   for(const line of o.lines){const row=el('li');row.append(picture(line.photo,'photo'),el('span',`${line.qty} × ${line.name}${line.portion?', '+line.portion:''}`),el('b',money(line.amount)));lines.append(row)}
   const sum=el('div',null,'sum');sum.append(el('span','Итого, '+PAY[o.payment]),el('b',money(o.total)));
   const pickup=o.fulfilment==='pickup';
-  const place=pickup?o.branch:o.address_hidden?'адрес скрыт в демо':o.address;
+  const place=pickup?o.branch:o.address_hidden?'адрес скрыт':o.address;
   const guest=o.channel==='whatsapp'?'WhatsApp\u00a0'+o.guest.replace(/ /g,'\u00a0'):'Веб-чат';
   const facts=el('p',`${pickup?'Самовывоз':'Доставка'} ${when(o.at,now)}${place?', '+place:''}${o.courier?'. Курьер от 600\u00a0₸, цену называет оператор':''}. ${guest}${o.people?', гостей: '+o.people:''}`,'muted');
   card.append(top,steps,lines,sum,facts);
@@ -145,7 +141,6 @@ function list(title,rows,empty){
 
 function draw(data){
   last=data;
-  $('testsLabel').textContent='Тестовые'+(data.test_orders?` (${data.test_orders})`:'');
   $('updated').textContent=`С ${day(data.since)}, обновлено в ${time(data.now)}. Отменённые заказы в сумму не входят, доставка тоже. Допродажи: сколько предложенных добавок взяли.`+(data.more_orders?` Показаны последние ${data.orders.length} заказов, ещё ${data.more_orders} учтены в цифрах.`:'');
   const {now,...rest}=data,next=JSON.stringify([rest,confirming,day(now)]);
   if(next===shown)return;
@@ -154,7 +149,7 @@ function draw(data){
   figures(a);
   $('orders').removeAttribute('aria-busy');
   if(data.orders.length)$('orders').replaceChildren(...data.orders.map(o=>ticket(o,now)));
-  else $('orders').replaceChildren(el('p',data.test_orders&&!$('tests').checked?'Настоящих заказов за период нет. Включите «Тестовые», чтобы увидеть проверочные.':'Заказов за период пока нет. Новый появится здесь сам.','empty glass'));
+  else $('orders').replaceChildren(el('p','Заказов за период пока нет. Новый появится здесь сам.','empty glass'));
   $('lists').replaceChildren(
     list('Часто ищут',a.asked,'Запросов пока нет.'),
     list('Искали и не нашли',a.missing,'Таких запросов нет.'),
@@ -166,7 +161,7 @@ function draw(data){
 async function load(){
   const turn=++loading;
   try{
-    const data=await call(`/api/admin/data?days=${days}&tests=${$('tests').checked}`);
+    const data=await call(`/api/admin/data?days=${days}`);
     if(turn===loading){draw(data);problem(Date.now()<noticeUntil?notice:'')}
   }catch(error){if(turn===loading)problem(error instanceof TypeError?'Нет связи с сервером.':error.message)}
 }
@@ -197,7 +192,6 @@ document.querySelector('.period').onclick=event=>{
   for(const other of event.currentTarget.children)other.setAttribute('aria-pressed',other===button);
   load();
 };
-$('tests').onchange=load;
 $('problem').lastChild.onclick=()=>{noticeUntil=0;load()};
 // A held Enter must not press the same button twice: that would confirm a cancellation.
 $('orders').onkeydown=event=>{if(event.repeat&&event.key==='Enter')event.preventDefault()};

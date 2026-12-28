@@ -15,6 +15,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from starlette.datastructures import State
 
+from app.channels import geo
 from app.channels.whatsapp import TEXT_ONLY, Record, _chunks, _obj, _records, _safe, _string, _text
 from app.config import Settings
 from app.domain import TZ, Button
@@ -139,9 +140,12 @@ async def _message(state: State, item: Record) -> None:
         return  # a warning would spend one of the 25 messages
     to = {"to": phone} if phone else {"recipient": user}
     sid, now = "wa:" + sender, datetime.now(TZ)
+    if pin := item.get("type") == "location":
+        point = _obj(item.get("location"))
+        text = await geo.from_pin(state.geocoder, point.get("latitude"), point.get("longitude"))
     if text is None:
         if state.store.claim_message(mid, sid, "whatsapp", "", now):
-            await client.send_text(to, TEXT_ONLY)
+            await client.send_text(to, geo.NOT_FOUND if pin else TEXT_ONLY)
         return
     reply = await state.bot.handle_message("whatsapp", sid, text[:1000], now, mid)
     if reply:

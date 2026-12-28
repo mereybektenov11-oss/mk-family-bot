@@ -39,8 +39,6 @@ class Settings(BaseSettings):
 
     d360_api_key: SecretStr | None = None  # 360dialog Sandbox: comes in WhatsApp after START
 
-    dashboard_password: SecretStr | None = None
-    dashboard_jury_password: SecretStr | None = None  # read only, test orders only, no personal details
     panel_password: SecretStr = SecretStr(DEMO_PASSWORD)
     commit: str | None = Field(default=None, validation_alias=AliasChoices("render_git_commit", "git_commit"))
     database_url: str = f"sqlite:///{(ROOT / 'data' / 'local' / 'bot.db').as_posix()}"

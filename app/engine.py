@@ -1382,7 +1382,8 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             lang=intent.lang,
             order_seq=s.order_seq + 1,
             last_order_number=s.last_order_number,
-            slots=Slots(allergies=allergies),
+            # The address stays for the next order: the quote shows it and waits for a confirmation.
+            slots=Slots(allergies=allergies, zone=s.slots.zone, address=s.slots.address),
             operator_notes=notes,
         )
     return _Turn(menu, s, intent, now).run()
