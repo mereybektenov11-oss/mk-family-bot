@@ -47,7 +47,22 @@ def test_consent_in_words(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["да ну вас", "да какая разница", "да, растамаймын", "иә, алмаймын", "да потом", "да, но без лука"]
+    "text",
+    [
+        "да ну вас",
+        "да какая разница",
+        "да, растамаймын",
+        "иә, алмаймын",
+        "да потом",
+        "иә, ойланамын",
+        "иә, өзгертемін",
+        "иә, күте тұрыңыз",
+        "иә, күтіңіз",
+        "да, я подумаю",
+        "да, что",
+        "да, мне показали",
+        "да, но без лука",
+    ],
 )
 def test_yes_with_a_doubt_is_no_consent(text: str) -> None:
     chat = cart_chat(("MK545", 2))
@@ -82,6 +97,13 @@ def test_dish_for_two_is_one_dish() -> None:
     chat = Chat()
     chat.say("ташкентский на двоих, доставка")
     assert [line.qty for line in chat.state.cart] == [1]
+
+
+def test_replacement_for_two_is_one_dish() -> None:
+    chat = Chat()
+    chat.say("ташкентский на двоих, доставка")
+    chat.say("ташкентскийдің орнына мангал на двоих қойыңызшы")
+    assert [(line.item_id, line.qty) for line in chat.state.cart] == [("MK515", 1)]
 
 
 def test_discount_question_does_not_lose_the_order() -> None:

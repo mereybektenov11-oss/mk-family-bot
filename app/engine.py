@@ -635,7 +635,7 @@ class _Turn:
             self.r.data["restricted"] = True
             self.r.options = _choices(found[:2], self.menu, 1)
             return self.finish("info")
-        if (size := i.people or i.for_people) and len(allowed) > 1 and not missing:
+        if (size := i.people or i.for_people) and not missing:
             # "Ташкентский на двоих" is a name on the menu, not only the number of guests.
             sized = [item for item in allowed if item.serves == size and FOR_PEOPLE.search(fold(item.name))]
             if len(sized) == 1:
