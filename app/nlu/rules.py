@@ -740,6 +740,18 @@ BAD_GUESTS = (
 BARE_BAD = rf"\W*?(?:[-−]\d{{1,3}}|0+)(?: ?{GUESTS})?[.!?,)]*"
 
 
+ADJECTIVE = r"[а-я]{3,}(?:их|ых|ий|ый|ой|ую|ая|ое|ие|ые)"
+
+
+def described_dish(after: str) -> bool:
+    """ "чайханских плова": an adjective of the menu and then the dish."""
+    m = re.match(rf"\s+({ADJECTIVE})\s+([а-я]+)", after)
+    if not m or not lex.dish_word(m[2]):
+        return False
+    kind = roots(f"{m[1]} {m[2]}")
+    return any(kind <= name for name in lex.MENU_NAMES)
+
+
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
     s = amounts(s)
     # Asked how many: a bare "-3" or "0" needs no word about guests.
@@ -862,6 +874,7 @@ def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
             or prior.startswith(("порц", "штук", "кусоч", "дана"))
             or lex.dish_word(noun)
             or lex.dish_word(prior)
+            or described_dish(after)
             or (noun in ("сиыр", "тауык", "кой", "жылкы") and re.match(r" \w+ ет(?:ти|инен)\b", after))
             or (
                 (next_word := re.match(r", (\w+)", after))
@@ -1406,6 +1419,13 @@ def dish(s: str, text: str, intent: Intent) -> int:
     for i, m in enumerate(words):
         word = sides.get(m.start(), m[0])
         named = i > 0 and (words[i - 1][0], word) in lex.MENU_PAIRS  # "фирменный завтрак" is a dish
+        # The same in another case: "чайханских плова".
+        named = named or (
+            i > 0
+            and words[i - 1].end() + 1 == m.start()
+            and re.fullmatch(ADJECTIVE, words[i - 1][0]) is not None
+            and described_dish(f" {words[i - 1][0]} {word}")
+        )
         if named and start is None:
             start = words[i - 1].start()
         if not named and (
@@ -1440,6 +1460,7 @@ def dish(s: str, text: str, intent: Intent) -> int:
             and (
                 m.start() in sides
                 or any(m[0] in pair and " ".join(pair) in s for pair in lex.MENU_PAIRS)
+                or described_dish(f" {s[m.start() :]}")
                 or lex.dish_word(m[0])
                 or m[0] in ("с", "со", "из", "под", "и", "l", "s", "m")
                 or m.end() == end
@@ -1522,6 +1543,12 @@ CORRECTION = (
     r"всего|итог\w*|в сумме|хватит|достаточно|(?:по|пере)прав\w*|перепут\w*|измен\w*|замен\w*|"
     r"сделай\w*|поставь\w*|должн\w*|пусть|саны|тузет\w*|кателес\w*|дурыс\w*|"
     r"кыл\w*|болсын|болуы|болу|етиниз\w*|деген\w*|орнына|еди|гой"
+)
+
+
+BARE_COUNT = (
+    r"(?:(?:передумал[аи]?|давай(?:те)?|лучше|тогда|нет|ой|а)[, ]+)+"
+    r"(\d{1,2}|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)"
 )
 
 
@@ -2211,6 +2238,17 @@ def read(text: str, ctx: NluContext) -> Parsed:
         or intent.quantity_each
     ):
         cart_count(whole, intent)
+    if (
+        ctx.has_cart
+        and intent.people
+        and not intent.quantity
+        and "people" not in ctx.pending
+        and (m := re.fullmatch(BARE_COUNT, short))
+    ):
+        # "передумал, давай три": three portions or three guests? The order stays until the guest says.
+        said_number = int(m[1]) if m[1].isdecimal() else lex.NUMBERS[m[1]]
+        if 1 <= said_number <= 100:
+            intent.count_unclear, intent.people = said_number, None
     if intent.corrected:
         intent.people = None
     if intent.option and pointed(whole, "proposal" in ctx.pending):
@@ -2248,6 +2286,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.dish_query = None
         intent.quantity = None
         intent.also = []
+    if intent.dish_query and find(r"(?:влез|улож|впиш)\w*[^.!]*\?|сыя(?:ды|ма)", whole):
+        commands.add("info")  # "a beshbarmak, does it fit?" asks, it does not order
     if intent.fulfilment and find(DELIVER, whole) and not find(COMMANDS["info"], whole):
         commands.discard("info")
     question = "info" in commands and not find(r"закаж\w*|добав\w*|хочу|хотим|возьм\w*|буд(?:у|ем)|давай\w*", s)

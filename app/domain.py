@@ -36,7 +36,7 @@ Protein = Literal["meat", "fish", "none", "unknown"]
 Slot = Literal["people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment"]
 Pending = Literal[
     "people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment",
-    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy",
+    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy", "over_budget",
 ]  # fmt: skip
 """What the bot asked last. NLU uses it to read short answers such as "2", "жок", "первый"."""
 Stage = Literal["collecting", "proposed", "upsell", "details", "quote", "confirmed", "handed_off", "cancelled"]
@@ -174,6 +174,9 @@ class Intent(BaseModel):
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
     address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
+    count_unclear: int | None = Field(
+        default=None, ge=1, le=100, exclude=True, description='"давай три": portions or people?'
+    )
     additive: bool = False
     keep_only: bool = False
     change: list[Literal["address", "time", "payment"]] = Field(
@@ -308,6 +311,15 @@ class Quote(BaseModel):
     operator_notes: list[str] = Field(default_factory=list)
 
 
+class HeldCart(BaseModel):
+    """A change that would exceed the guest's limit. It is applied only after a yes to exactly this sum."""
+
+    cart: list[CartLine]
+    later: list[CartLine] = Field(default_factory=list)
+    total: int
+    counted_for: int | None = None
+
+
 class SessionState(BaseModel):
     session_id: str
     lang: Lang = "ru"
@@ -322,6 +334,7 @@ class SessionState(BaseModel):
     shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')
     last_item: str | None = None
     cart_edit: Intent | None = None
+    held_cart: HeldCart | None = None
     held: Intent | None = Field(default=None, description="The request that waits until the allergies are confirmed.")
     cart: list[CartLine] = Field(default_factory=list)
     later: list[CartLine] = Field(default_factory=list, description="Other restaurants: each is its own order.")
@@ -355,6 +368,7 @@ ReplyKind = Literal[
     "upsell",
     "details",
     "quote",
+    "over_budget",
     "confirmed",
     "already_confirmed",
     "cancelled",
@@ -377,6 +391,9 @@ NoteCode = Literal[
     "composition_unknown",  # word: not mentioned, full composition unknown
     "diet_unknown",  # vegetarian: other dishes may fit, but texts do not say
     "budget_total",  # budget is read as the whole order
+    "budget_short",  # item, amount: even this much for the group is over the limit
+    "over_limit",  # amount: the held change would exceed the limit by this much
+    "cart_now",  # amount: what the order costs while the change waits
     "serves_estimated",  # item: a dish for company, the menu gives only its weight
     "serves_stated",  # item, amount: the menu itself says how many people it is for
     "recount_over_budget",  # the new portions cost this much more than the budget

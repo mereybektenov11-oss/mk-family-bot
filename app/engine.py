@@ -18,6 +18,7 @@ from app.domain import (
     CartLine,
     DishWish,
     Event,
+    HeldCart,
     Intent,
     MenuItem,
     Note,
@@ -114,7 +115,19 @@ SLOT = {"budget": "budget_kzt"}
 FOR_PEOPLE = re.compile(r"\bна (?:одного|двоих|троих|четверых|компанию)|\d+ (?:персон|человек|чел)|на \d+")
 
 
-def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
+# Dishes a person eats whole: for a group each guest needs one, unless a number was named.
+PERSONAL = ("main", "set", "soup", "breakfast", "kids")
+
+
+def _portions(item: MenuItem, qty: int | None, people: int | None) -> int:
+    if qty:
+        return qty
+    if people and people > 1 and item.group in PERSONAL:
+        return min(100, ceil(people / item.serves))
+    return 1
+
+
+def _choices(items: list[MenuItem], menu: Menu, qty: int | None, people: int | None = None) -> list[ProposedSet]:
     # One dish per restaurant first, so that the guest compares places and not sizes of the same cup.
     seen: set[tuple[str, str]] = set()
     first: list[MenuItem] = []
@@ -125,9 +138,9 @@ def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
         seen |= keys
     result = []
     for item in [*first, *rest][:3]:
-        line = menu.line(item.id, qty)
+        line = menu.line(item.id, _portions(item, qty, people))
         result.append(
-            ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves * qty)
+            ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves * line.qty)
         )
     return result
 
@@ -493,6 +506,13 @@ class _Turn:
             ],
         }
         pending = s.pending[0] if s.pending else ""
+        if unclear := r.data.get("count_unclear"):
+            r.buttons = [
+                Button(id=f"{unclear} порции", title=f"{unclear} порции"),
+                Button(id=f"нас {unclear}", title=f"{unclear} адам" if s.lang == "kk" else f"Нас {unclear}"),
+            ]
+            r.text = replies.render(r)
+            return StepResult(state=s, reply=r, events=self.events, order=self.order)
         if s.guided and pending and kind not in ("confirmed", "cancelled"):
             if pending not in ("proposal", "dish_choice"):
                 s.pending = [pending]
@@ -627,7 +647,8 @@ class _Turn:
             self.r.options = _choices(items, self.menu, 1)
             items = [self.menu.get(o.lines[0].item_id) for o in self.r.options]
         else:
-            self.r.lines = [self.menu.line(item.id, 1) for item in items]
+            have = {line.item_id: line.qty for line in s.cart}
+            self.r.lines = [self.menu.line(item.id, have.get(item.id, 1)) for item in items]
         return items
 
     def composition(self) -> StepResult:
@@ -751,14 +772,38 @@ class _Turn:
             sized = [item for item in allowed if item.serves == size and FOR_PEOPLE.search(fold(item.name))]
             if len(sized) == 1:
                 allowed, i.quantity = sized, None if i.quantity == size else i.quantity
-        opts = _choices(allowed[:2] if missing else allowed, self.menu, i.quantity or 1)
+        # A group said now, or before the first dish: "нас пятеро" and then "плов".
+        people = i.people or (x.people if not self.s.cart else None)
+        shown = allowed[:2] if missing else allowed
+        count = len(shown)
+        limit = x.budget_total
+        if limit and not missing and not i.quantity and people and people > 1:
+            spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
+
+            def cost(item: MenuItem) -> int:
+                return item.price_kzt * _portions(item, None, people)
+
+            if fitting := [item for item in shown if spent + cost(item) <= limit]:
+                shown = fitting
+            elif personal := [item for item in shown if item.group in PERSONAL]:
+                cheapest = min(personal, key=cost)
+                self.note("budget_short", cheapest, amount=cost(cheapest))
+        opts = _choices(shown, self.menu, i.quantity, people)
+        if i.action == "info" and any(note.code == "budget_short" for note in self.r.notes):
+            # "Does it fit?" is answered with the sum, nothing is put up for choice.
+            note = next(note for note in self.r.notes if note.code == "budget_short" and note.item_id)
+            item = self.menu.get(cast(str, note.item_id))
+            self.r.lines = [self.menu.line(item.id, _portions(item, None, people))]
+            return self.finish("info")
+        if people and not self.s.cart and not i.quantity:
+            self.s.counted_for = people
         for option in opts:
             option.replacing = replacing
         self.r.data["choosing"] = _shown(q)
         self.r.data["found"] = len(allowed)
         if self.s.cart and opts and all(o.restaurant != x.restaurant for o in opts):
             self.note("one_restaurant")
-        if len(opts) == 1 and not missing and not i.unknown_restaurant and i.action == "add":
+        if len(opts) == 1 and count == 1 and not missing and not i.unknown_restaurant and i.action == "add":
             return self.put(opts[0])
         return self.offer(
             opts, "not_found" if missing else "info" if i.action == "info" else "dish_choice", "dish_choice"
@@ -1137,6 +1182,10 @@ class _Turn:
             self.remember_diet()
         if i.remark:
             self.remark(i.remark)
+        if i.count_unclear and s.cart and s.stage not in ("handed_off", "cancelled"):
+            self.cart()
+            r.data["count_unclear"] = i.count_unclear
+            return self.finish("question")
         if i.bad_people:
             i.people = i.children = None  # whatever else was read from that number
             self.note("bad_people")
@@ -1451,8 +1500,6 @@ class _Turn:
             if index >= len(s.options):
                 return self.finish("fallback")
             chosen = s.options[index]
-            if x.budget_total and chosen.total > x.budget_total:
-                x.budget_kzt = None  # choosing a dearer option is the consent
             if s.pending == ["proposal"]:
                 s.counted_for = x.people
             return self.put(chosen, s.pending == ["switch_restaurant"])
@@ -1542,8 +1589,13 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
+    held, s.held_cart = s.held_cart, None
+    if held:
+        s.pending = []
     if intent.inquiry in ("wait", "my_order", "more"):
         return _aside(menu, s, intent.inquiry)
+    if held and (answer := _settle_budget(menu, s, held, intent, now)):
+        return answer
     food = intent.action == "add" or (
         intent.action == "recommend"
         and any(
@@ -1578,4 +1630,56 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             ),
             operator_notes=notes,
         )
-    return _Turn(menu, s, intent, now).run()
+    before = s.model_copy(deep=True)
+    return _within_budget(menu, before, _Turn(menu, s, intent, now).run(), intent, now)
+
+
+def _sum(menu: Menu, lines: list[CartLine]) -> int:
+    return sum(menu.line(line.item_id, line.qty).amount for line in lines)
+
+
+def _settle_budget(menu: Menu, s: SessionState, held: HeldCart, intent: Intent, now: datetime) -> StepResult | None:
+    """ "да" right after the question, or the new sum named, takes exactly that change. Anything else drops it."""
+    named = bool(intent.budget_kzt and intent.budget_kzt >= held.total and not intent.dish_query)
+    agreed = intent.yes_no != "no" and (intent.yes_no == "yes" or intent.consent or named)
+    if not agreed and intent.yes_no != "no":
+        return None
+    turn = _Turn(menu, s, Intent(action="answer", lang=intent.lang), now)
+    if agreed:
+        s.cart, s.later, s.counted_for = held.cart, held.later, held.counted_for
+        s.slots.budget_kzt, s.slots.budget_scope = held.total, "total"
+    if s.cart or s.later:
+        return turn.details()
+    turn.r.data["edit"] = True
+    return turn.finish("question")
+
+
+def _within_budget(menu: Menu, before: SessionState, result: StepResult, intent: Intent, now: datetime) -> StepResult:
+    """One check for every way into the cart: a change that goes over the limit waits for the guest's yes."""
+    s = result.state
+    limit = s.slots.budget_total
+    total = _sum(menu, [*s.cart, *s.later])
+    old = _sum(menu, [*before.cart, *before.later])
+    if result.order or not limit or total <= limit or total <= old:
+        return result
+    # The excess of the offered drink or dessert was named with the offer, so a plain "да" accepts it.
+    if before.pending == ["upsell"] and not intent.dish_query and (intent.yes_no == "yes" or intent.option == 1):
+        return result
+    held = HeldCart(cart=s.cart, later=s.later, total=total, counted_for=s.counted_for)
+    s.cart, s.later, s.counted_for = before.cart, before.later, before.counted_for
+    s.upsell_offered, s.upsell_items = before.upsell_offered, before.upsell_items
+    s.held_cart, s.quote, s.options, s.deferred_choices, s.cart_edit = held, None, [], [], None
+    s.pending, s.stage = ["over_budget"], "details" if s.cart else "collecting"
+    reply = Reply(kind="over_budget", lang=intent.lang, data={"now": now.isoformat(), "budget": limit})
+    reply.lines = [menu.line(line.item_id, line.qty) for line in [*held.cart, *held.later]]
+    reply.total = total
+    reply.notes = [Note(code="over_limit", amount=total - limit), Note(code="cart_now", amount=old)]
+    # A warning about an allergy or a wish to the kitchen is not lost behind the question about money.
+    reply.notes += [n for n in result.reply.notes if n.code in ("allergy_operator", "kitchen_note", "guest_remark")]
+    reply.buttons = [
+        Button(id="да", title="Иә" if intent.lang == "kk" else "Да"),
+        Button(id="нет", title="Жоқ" if intent.lang == "kk" else "Нет"),
+    ]
+    reply.text = replies.render(reply)
+    events = [event for event in result.events if event.kind != "upsell_accepted"]
+    return StepResult(state=s, reply=reply, events=events)

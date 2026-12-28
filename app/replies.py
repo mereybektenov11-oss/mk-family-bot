@@ -265,6 +265,18 @@ class _Text:
                             "Бұлай істей алмаймын: жеңілдік бермеймін, ережені өзгертпеймін, баға мәзірден 🙂",
                         )
                     )
+                case "budget_short":
+                    who = d.get("people")
+                    limit = _money(d["budget"]) if d.get("budget") else ""
+                    dish = self.items([n])
+                    total = _bold(_money(n.amount or 0))
+                    self.block(
+                        tr(
+                            f"{limit} на {_people(who)} не хватит. Самый недорогой вариант здесь: {dish}, "
+                            f"всего {total}.",
+                            f"{who} адамға {limit} жетпейді. Мұндағы ең арзаны: {dish}, барлығы {total}.",
+                        )
+                    )
                 case "no_such_restaurant":
                     self.block(tr(f"Ресторана {word} в нашей группе нет.", f"Біздің топта {word} мейрамханасы жоқ."))
                 case "no_such_dish":
@@ -689,6 +701,24 @@ class _Text:
         if d.get("next_order"):
             self.block(tr("Напишите «да», и я оформлю его.", "«Иә» деп жазсаңыз, оны рәсімдеймін."))
 
+    def over_budget(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        excess, now = (_money(sum(n.amount or 0 for n in self.notes(code))) for code in ("over_limit", "cart_now"))
+        total, limit = _bold(_money(r.total or 0)), _money(d.get("budget") or 0)
+        self.block(
+            tr(
+                f"С этим изменением выйдет {total}: на {excess} больше вашего бюджета {limit}.",
+                f"Бұл өзгеріспен {total} болады: {limit} бюджетіңізден {excess} артық.",
+            )
+        )
+        self.block(tr("Было бы так:", "Сонда былай болады:"), *_lines(r.lines, None, self.kk, False))
+        self.block(
+            tr(
+                f"Пока в заказе {now}, ничего не менял. Согласны на новую сумму? Ответьте «да» или «нет».",
+                f"Әзірге тапсырыста {now}, ештеңе өзгерткен жоқпын. Жаңа сомаға келісесіз бе? «Иә» немесе «жоқ».",
+            )
+        )
+
     def order(self) -> None:
         r, d, tr = self.r, self.d, self.tr
         self.opening()
@@ -887,6 +917,14 @@ class _Text:
         pending = r.questions or d.get("pending", [])
         if r.kind in ("confirmed", "already_confirmed", "cancelled"):
             return
+        if n := d.get("count_unclear"):
+            self.block(
+                tr(
+                    f"{n} порции или вас {n}? Напишите «{n} порции» или «нас {n}», пока ничего не менял.",
+                    f"{n} порция ма, әлде сіздер {n} адамсыздар ма? «{n} порции» немесе «нас {n}» деп жазыңыз.",
+                )
+            )
+            return
         if d.get("edit") or "no_more_options" in self.codes:
             self.block(
                 tr("Что изменим: остроту, бюджет или кухню? 🙂", "Нені өзгертейік: ащылығын, бюджетті, ас түрін? 🙂")
@@ -1006,6 +1044,10 @@ def render(reply: Reply) -> str:
     text = _Text(reply)
     if any(reply.data.get(key) for key in ("wait", "mine", "shop_more")):
         return _aside(text)
+    if reply.kind == "over_budget":
+        text.over_budget()
+        text.warnings()
+        return _fit(text.blocks)
     text.status()
     text.problems()
     text.info()
