@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from app.domain import Cuisine, RestaurantName
-from app.text import fold
+from app.text import fold, roots
 
 RESTAURANTS: dict[RestaurantName, str] = {
     "Afsona Family": r"(?:afsona|аф+сон[аыеу]?)\s+(?:family|ф[аеэ]мил[иы]я?|семейн\w*)",
@@ -140,7 +140,7 @@ INGREDIENTS = {
     "фундук": r"фундук\w*",
     "кешью": r"кешью",
     "соя": r"со[яюие]|соев\w*",
-    "мед": r"м[её]д(?:а|у|ом)?",
+    "мед": r"м[её]д(?:а|у|ом)?|бал",
     "кунжут": r"кунжут\w*",
     "морепродукты": r"морепродукт\w*|тениз\w*",
     "креветки": r"креветк\w*",
@@ -243,6 +243,7 @@ STOP = set(
 
 
 MENU_PAIRS: set[tuple[str, str]] = set()
+MENU_NAMES: list[frozenset[str]] = []
 
 
 def menu_words() -> set[str]:
@@ -284,6 +285,7 @@ def menu_words() -> set[str]:
     )
     for row in data["menu"]:
         MENU_PAIRS.update(itertools.pairwise(fold(row["name"]).split()))
+        MENU_NAMES.append(roots(row["name"]))
     return {w for w in words - STOP if not re.fullmatch(f"{FOOD}|{PREFERENCE}", w)}
 
 

@@ -188,7 +188,7 @@ async function openOrder(number,success=false){
         if(version===detailVersion)actions.replaceChildren(retry(e,()=>openOrder(number)));
       }
     }
-    if(next[o.status]){
+    if(next[o.status] && o.role==='owner'){
       const [value,label]=next[o.status];
       const cancel=button('Отменить',()=>{cancel.textContent='Подтвердить отмену';cancel.onclick=()=>change('cancelled');});
       actions.append(button(label,()=>change(value),'sun'),cancel);
@@ -198,7 +198,7 @@ async function openOrder(number,success=false){
     for(const h of o.history)content.append(pair(statuses[h.status],date(h.at)));
     content.append(el('h3','','Сообщения гостя'));
     for(const msg of o.messages)content.append(el('p','inner',msg));
-    if(!o.messages.length)content.append(note('Нет сообщений'));
+    if(!o.messages.length)content.append(note(o.role==='jury'?'Скрыты: их видит только владелец.':'Нет сообщений'));
   }catch(e){if(version===detailVersion)content.replaceChildren(retry(e,()=>openOrder(number)));}
 }
 function queue(d,poll){
@@ -305,6 +305,8 @@ async function refresh(poll=false){
     if(version!==generation)return;
     $('login').hidden=true;
     $('workspace').hidden=false;
+    $('jury').hidden=d.role!=='jury';
+    $('testsLabel').hidden=d.role==='jury';
     move();
     if(section==='orders'){
       if($('restaurant').options.length===1)for(const name of d.restaurants)$('restaurant').add(new Option(name,name));

@@ -10,7 +10,7 @@ from app.domain import UNNAMED, Action, DishWish, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
-from app.text import fold
+from app.text import fold, roots
 
 ADDRESS = (
     r"(?:переул\w*|проезд\w*|улиц[аеуы]|ул\.?|мкр\.?|микрорайон\w*|пр\.|проспект\w*|пр-т|кошеси|мекенжай|"
@@ -1032,7 +1032,14 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
             found = [pair for pair in found if pair[0] != word]
         s = mask(s, denied)
         # "no allergy to fish, but to nuts yes"
-        for m in re.finditer(r"(?:,|\bа|\bно|\bтолько) на (\w+)", s[denied.end() :]):
+        if harmless := re.match(r"\s*на \w+(?: и(?: на)? \w+)*", s[denied.end() :]):
+            s = s[: denied.end()] + " " * len(harmless[0]) + s[denied.end() + len(harmless[0]) :]
+        goes_on = re.compile(r" и(?: на)? (\w+)")
+        others = list(re.finditer(r"(?:,|\bа|\bно|\bтолько) (?:есть |бар )?на (\w+)", s[denied.end() :]))
+        for m in others:  # "but to fish and nuts yes": the list goes on
+            if (extra := goes_on.match(s, denied.end() + m.end())) and ingredient(extra[1]):
+                others.append(extra)
+        for m in others:
             if m[1] not in lex.STOP:
                 record(m[1], intent.allergies)
                 if name := near_ingredient(m[1]):
@@ -1092,8 +1099,56 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
 
 NO_FOOD = (
     r"заказ\w*|завтра\w*|сегодня|вечер\w*|утр\w*|обед\w*|ужин\w*|полдник\w*|ноч\w*|час\w*|врем\w*|доставк\w*|самовывоз\w*|адрес\w*|"
-    r"дом\w*|работ\w*|офис\w*|улиц\w*|кажд\w*|все\w*|стол\w*|сумм\w*|столько|кухн\w*|что|перв\w*|втор\w*|десерт\w*|гарнир\w*"
+    r"горяч\w*|холодн\w*|ланч\w*|бранч\w*|праздник\w*|той\w*|закуск\w*|дом\w*|работ\w*|офис\w*|улиц\w*|кажд\w*|все\w*|стол\w*|сумм\w*|столько|кухн\w*|что|перв\w*|втор\w*|десерт\w*|гарнир\w*"
 )
+
+
+UNSURE = r"(?:не (?:знаю|знаем|уверен\w*|помню)|билме\w+|белгисиз)"  # a possible allergen is recorded as a real one
+NOT_NAMED = r"разницы|острого|скидки|скидок|кажется|вроде|наверн\w*|возможно|может|все|всё|ли"
+FREE = r"(?:нет|жок|можно|болады)"
+
+
+def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
+    """The guest corrects the list: "только орехи", "на молоко нет", "сүтке жоқ".
+
+    Only a complete, certain statement about an allergy takes a food off the list. A question, a wish for a dish
+    without it or any other word keeps it: losing a real allergen is worse than keeping an extra one."""
+    if asks or find(UNSURE + r"|или|либо|ли|ма|ме|ба|бе|па|пе|может|мумкин|вроде|кажется|наверн\w*", s):
+        return s
+    lead = r"(?:(?:да|нет|жок|иа|а|но|и|верно|правильно|бирак|только|все) )*"
+    al = rf"(?:{ALLERGY})"
+    for part in re.finditer(r"[^.!?,;]+", s):
+        said = " ".join(re.findall(r"\w+", part[0]))
+        m = re.fullmatch(
+            rf"{lead}(?:у меня )?(?:{al} )?на (?P<a>\w+(?: и(?: на)? \w+)*) (?:{al} )?нет"
+            rf"|{lead}(?:у меня )?нет {al} на (?P<b>\w+(?: и(?: на)? \w+)*)|нет на (?P<c>\w+)"
+            rf"|{lead}(?P<d>\w+(?:ке|ге|ка|га)) (?:{al} )?жок",
+            said,
+        )
+        if m:
+            foods = [w for w in re.findall(r"\w+", m["a"] or m["b"] or m["c"] or m["d"]) if w not in ("и", "на")]
+            if all(ingredient(w) for w in foods):
+                intent.not_allergic += [name for w in foods if (name := ingredient(w))]
+                s = mask(s, part)
+    # Only a message that says nothing else makes the list shorter: "нет, только орехи и мёд".
+    said = " ".join(re.findall(r"\w+", s))
+    some = r"\w+(?: (?:и на|и|на|мен|пен|жане) \w+| \w+)*"
+    m = re.fullmatch(
+        rf"(?:(?:нет|жок) )?(?:у меня )?(?:{al} )?(?:только|тек) (?:{al} )?(?:на )?(?P<a>{some})"
+        rf"|(?:(?:нет|жок) )?(?P<b>{some}) гана(?: {al})?(?: бар)?",
+        said,
+    )
+    words = re.findall(r"\w+", (m["a"] or m["b"]) if m else "")
+    foods = [w for w in words if w not in ("и", "на", "мен", "пен", "жане", "бар") and not re.fullmatch(ALLERGY, w)]
+    intent.allergy_only = bool(foods) and all(ingredient(w) for w in foods)
+    return s
+
+
+def unclear(s: str) -> bool:
+    """An allergy next to a denial, an exception or a doubt: the list is read back to the guest."""
+    denial = rf"(?:на|от) \w+ (?:\w+ )?{FREE}|\w+(?:ке|ге|ка|га) (?:аллергия\w* )?{FREE}|нет (?:аллергии )?на|нет (?:\w+ )?{ALLERGY}"
+    doubt = r"то ли|морск\w*(?!\w| рыб)|" + UNSURE + r"|кроме|вроде|кажется|наверн\w*|возможно|может|мумкин|сиякты|или"
+    return bool(find(ALLERGY, s) and find(denial + "|" + doubt, s))
 
 
 def allergens(s: str) -> list[str]:
@@ -1104,10 +1159,16 @@ def allergens(s: str) -> list[str]:
     food = r"\w+(?: (?:и|или|и на|или на) \w+)*"
     also = r"(?:а|и|еще|плюс|также|тоже)"
     heard = []
+    s = re.sub(rf"(?<=\w) {UNSURE}(?= *(?:$|[.!?,;]))", lambda m: " " * len(m[0]), s)
+    if denied := re.search(r"(?:ни на что|ничего|никаких|нет)[^.!?;]*? кроме (?:на )?(\w+(?: и \w+)*)", s):
+        heard += [w for w in re.findall(r"\w+", denied[1]) if ingredient(w)]  # "нет аллергии ни на что, кроме рыбы"
+    heard += [m[1] for m in re.finditer(r"(?<!\w)(\w+(?:ке|ге|ка|га)) бар(?!\w)", s) if ingredient(m[1])]
     for part in re.findall(r"[^.!?,;]+", re.sub(r"(?<=\w) (?=и (?:еще )?у \w+)", ",", s)):
         if find(WISH + "|" + SWAP + "|нет|жок|не|" + HEALTHY, part):
             continue
-        clause = " ".join(re.findall(r"\w+", part))
+        clause = re.sub(r" (?:есть|бар|да|точно)$", "", " ".join(re.findall(r"\w+", part)))
+        if re.search(r"(?<!\w)на {3,}\w", part):
+            continue  # a time stood here: "на сегодня курицу" is an order
         named = re.fullmatch(
             rf"(?:{also} )*(?P<who>{who} )?(?:{also} )*(?:на|непереносимост\w*) (?P<food>{food})(?: {also})*", clause
         )
@@ -1166,12 +1227,34 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
 
     def record(word: str, target: list[str]) -> None:
         name = ingredient(word) or word
-        if name not in target and len(target) < 10 and name not in ("разницы", "острого", "скидки", "скидок"):
+        if name not in target and len(target) < 10 and not re.fullmatch(NOT_NAMED, name):
             target.append(name)
 
     heard = allergens(s)
+    mixed = unclear(s)
     if find(ALLERGY, s):  # "аллергия на орехи, на рыбу нет": fish is neither an allergen nor an order
-        s = re.sub(r"(?<=[,.;] )(?:а )?на \w+ (?:нет|жок)(?!\w)(?! ли| аллерг)", lambda m: " " * len(m[0]), s)
+        free = r"(?<=[,.;] )(?:а |бирак )?(?:на \w+ (?:нет|жок)|\w+(?:ке|ге|ка|га) жок)(?!\w)(?! ли| аллерг)"
+        s = re.sub(free, lambda m: " " * len(m[0]), s)
+        for m in re.finditer(rf"(?:{ALLERGY}) на (?:все|всю|любые|любую|любой) (\w+)|(?<!\w)морск\w*(?!\w| рыб)", s):
+            record("морепродукты" if "морск" in m[0] else m[1], intent.allergies)
+            s = mask(s, m)
+        for m in re.finditer(rf"(?:{ALLERGY}) на (\w+) (\w+)", s):  # "на морскую рыбу", "на кокосовое молоко"
+            adjective = re.fullmatch(r"\w{2,}(?:ую|юю|ое|ее|ый|ий|ые|ие)", m[1]) and len(m[2]) > 3
+            if ingredient(m[2]) or (adjective and m[2] not in lex.STOP and m[2] not in lex.NUMBERS):
+                record(m[2], intent.allergies)
+                if re.fullmatch(
+                    r"(?:морск|свеж|сыр|жарен|варен|жирн|красн|бел|коров|любо)\w*", m[1]
+                ) and not ingredient(m[1]):
+                    s = mask(s, m)  # any other first word is an allergen of its own and is read below
+    if (m := find(rf"(?:{KITCHEN}) (?:про|о|об|насчет) (\w+)", s)) and ingredient(m[1]):
+        record(m[1], intent.allergies)  # "предупредите кухню про орехи"
+        s = mask(s, m)
+    for m in re.finditer(
+        r"(?<!\w)не (?:клад\w*|класть|полож\w*|добавля\w*|сып\w*) (\w+)|(\w+) (?:салма|коспа|болма)\w*", s
+    ):
+        if ingredient(m[1] or m[2]):
+            record(m[1] or m[2], intent.exclude)
+            s = mask(s, m)
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
@@ -1210,6 +1293,7 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         record(word, intent.allergies)
         s = re.sub(rf"(?<!\w){word}(?!\w)", " " * len(word), s)
     intent.exclude = [name for name in intent.exclude if name not in intent.allergies or not heard]
+    intent.allergy_doubt = mixed and any(name != UNNAMED for name in intent.allergies)
     return s
 
 
@@ -1482,7 +1566,127 @@ def cart_count(s: str, i: Intent) -> None:
         i.corrected = not i.additive
 
 
+# A number that belongs to a name of the menu: "Комбо №1 на двоих". A stand-in word keeps it whole while the rest
+# of the message is read, so neither the number nor the guests in the name are counted twice.
+COMBO = r"(?:комбо|combo)"
+STAND_IN = dict(zip(("комбоперв", "комбовтор", "комботрет", "комбочетв", "комбопят"), range(1, 6), strict=True))
+DIGITS = {"один": 1, "бир": 1, "два": 2, "еки": 2, "три": 3, "уш": 3, "четыре": 4, "торт": 4, "пять": 5, "бес": 5}
+lex.DISHES.update(STAND_IN)
+
+
+def combos(text: str) -> str:
+    words = "|".join(DIGITS)
+    number = rf"(?:(?:№|#|номер|нөмір|no?\.?)\s*(?P<a>[1-5]|{words})|(?P<b>[1-5])(?=\s+(?:на|с)\s|\s*(?:$|[.,!?;])))"
+    whole = rf"(?<!\w){COMBO}\s*{number}(?!\d|\w)(?:\s+с\s+(?:бургерами|завтраками))?(?:\s+на\s+двоих)?"
+
+    def stand(m: re.Match[str]) -> str:
+        said = (m["a"] or m["b"]).lower()
+        n = int(said) if said.isdecimal() else DIGITS[said]
+        return list(STAND_IN)[n - 1]
+
+    return re.sub(whole, stand, text, flags=re.I)
+
+
+def named_combos(value: str) -> str:
+    return re.sub("|".join(STAND_IN), lambda m: f"комбо №{STAND_IN[m[0].lower()]}", value, flags=re.I)
+
+
+# What a guest asks of the staff while agreeing to the order.
+KITCHEN = (
+    r"(?:предупред|переда|скаж|сообщ|попрос)\w* (?:пожалуйста )?(?:на |в )?(?:кухн|повар|курьер|оператор)\w*|"
+    r"(?:асхана|аспаз|курьер|оператор)\w* (?:\w+ )?(?:айт|жеткиз|ескерт)\w*"
+)
+SERVICE = (
+    r"прибор\w*|салфет\w*|вилк\w*|ложк\w*|палочк\w*|(?:по|пере)?звон\w*|наберите|упак\w*|сдач\w*|опазд\w*|задерж\w*|"
+    r"двер\w*|побыстре\w*|поскоре\w*|быстре\w*|скоре\w*|горяч\w*|конырау|звандан\w*|майлык\w*|касык\w*|шанышкы\w*|"
+    r"тез(?:ирек)?|кешик\w*|ыстык\w*"
+)
+STAFF = KITCHEN + "|" + SERVICE + r"|отдельно|болек\w*"
+# A request made of these words only changes neither the order nor the consent. Any other word may: "без лука",
+# "сначала", "соседей", "не уверен". So the list says what is harmless, not what is dangerous.
+HARMLESS = (
+    SERVICE
+    + r"|и|а|но|да|только|пожалуйста|плиз|спасибо|рахмет|отиниш|пусть|соус\w*|что|чтоб\w*|не|забуд\w*|полож\w*|клад\w*|на|в|у|за|до|мне|нам|"
+    r"его|все|мин\w*|скаж\w*|переда\w*|попрос\w*|сообщ\w*|предупред\w*|повар\w*|кухн\w*|курьер\w*|оператор\w*|домофон\w*|"
+    r"оставьте|оставит\w*|привез\w*|когда|как|можно|приед\w*|приех\w*|подъед\w*|будет|было|заранее|отдельно|"
+    r"бурын|аспаз\w*|асхана\w*|айт\w*|ескерт\w*|жеткиз\w*|шал\w*|еси\w*|алды\w*|калдыр\w*|сал\w*|болсын|маган|бизге|келгенде|болек\w*"
+)
+
+
+def remark(text: str) -> tuple[str, str, bool]:
+    """The rest of the text, the request to the staff and whether the agreement next to it still stands."""
+    parts = [m for m in re.finditer(r"[^.!?,;\n]+[.!?,;\n]*", re.sub(r"(?<=\w) (?=(?:и|а|но|только) )", ", ", text))]
+    rest: list[str] = []
+    asked: list[str] = []
+    sure = True
+    number = r"(?:\d{1,2}|" + "|".join(lex.NUMBERS) + ")"
+    facts = "|".join((ADDRESS, STREET, HOUSE, PAYMENT, DELIVER, PICKUP, ZONE, r"адрес\w*|мекенжай\w*|врем\w*|час\w*"))
+    for part in parts:
+        s = fold(part[0])
+        plain = re.sub(rf"(?:за |через )?(?<!\w){number} мин\w*(?: бурын)?", " ", s)
+        words = re.findall(r"\w+", plain)
+        joins = asked and re.match(r"\W*(?:что|чтоб\w*)\b", s)
+        known = HARMLESS + (r"|без|нужн\w*|надо" if find(r"прибор\w*|салфет\w*|вилк\w*|ложк\w*|палочк\w*", s) else "")
+        harmless = all(re.fullmatch(known, w) for w in words) and "?" not in s
+        # "Отдельно" alone may be about a dish, a call to nobody about nothing is not a request.
+        if harmless and (find(SERVICE, s) or joins or find(KITCHEN + r"|соус\w* отдельно|отдельно соус\w*", s)):
+            asked.append(part[0].strip(" .!?,;\n"))
+            continue
+        rest.append(part[0].strip())  # everything else is read as a part of the order
+        if not find(STAFF, s):
+            continue
+        sure = False
+        dish = any(lex.dish_word(w) for w in words) and not find(KITCHEN, s)
+        other = (
+            find(ALLERGY + "|" + REACTION + "|" + BAN, s) or "?" in s or re.search(r"\d", plain) or find(facts, plain)
+        )
+        clock = Intent()
+        timing(plain, clock, NluContext())
+        if not (dish or other or clock.time or find(number, plain)):
+            asked.append(part[0].strip(" .!?,;\n"))
+    said = re.sub(r"^(?:и|а|но|только)\s+", "", ", ".join(asked), flags=re.I)
+    return " ".join(rest).strip(" ,"), said[:120], sure
+
+
 def parse(text: str, ctx: NluContext) -> Parsed:
+    whole = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
+    rest, asked, sure = remark(whole) if ctx.pending == ["confirm"] else (whole, "", True)
+    if asked or not sure:
+        result = read(rest, ctx) if rest else Parsed(intent=Intent(action="answer", lang=ctx.lang), confident=True)
+        intent = result.intent
+        intent.remark, intent.hold = asked or None, not sure
+        if intent.action == "unknown" and len(rest.split()) <= 2:
+            intent.action = "answer"
+        if not sure:
+            intent.yes_no, intent.consent = None, False
+        # The language of the whole message, not of a bare "ок".
+        intent.lang = read(whole, ctx).intent.lang
+        return Parsed(intent=intent, confident=result.confident, rest=rest or whole)
+    thirsty = r"(?:(?:чего|что|чем)[- ]?(?:нибудь|то|либо)?\\s+)?(?<!не )(?<!\\w)(?:попить|запить)(?!\\w)|^хочу пить$|^напитки$"
+    stood = combos(
+        re.sub(
+            thirsty,
+            "напиток",
+            re.sub(r"^что есть из напитков\\W*$|^напитки\\W*$", "хочу напиток", whole, flags=re.I),
+            flags=re.I,
+        )
+    )
+    result = read(stood, ctx)
+    if stood != whole:
+        i = result.intent
+        i.dish_query, i.replace, i.address = (v and named_combos(v) for v in (i.dish_query, i.replace, i.address))
+        for wish in i.also:
+            wish.query = named_combos(wish.query)
+        i.choice_words = re.findall(r"\w+", named_combos(" ".join(i.choice_words)))
+    # A condition is neither an allergy nor a food: the operator hears about it in the guest's own words.
+    if not result.intent.remark and (told := re.search(r"[^.!?,;\n]*(?<!\w)диабет[^.!?,;\n]*", whole, re.I)):
+        result.intent.remark = told[0].strip()[:120]
+        if result.intent.action == "unknown":
+            result.intent.action = "answer"
+    return result
+
+
+def read(text: str, ctx: NluContext) -> Parsed:
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if ctx.guided and ctx.pending:
         step, free = ctx.pending[0], ctx.model_copy(update={"guided": False})
@@ -1734,12 +1938,14 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         intent.address = intent.address or text[address.start() : address.end()][:300]
         s = mask(s, address)
     s = restaurant(s, text, intent)
+    manner = None
     for cuisine, pattern in lex.CUISINES.items():
         if m := find(pattern, s):
             previous = s[: m.start()].split()
             if previous and lex.dish_word(previous[-1]) and lex.dish_word(m[0]):
                 continue
             intent.cuisine = cuisine
+            manner = re.search(r"\w+$", m[0])  # "лагман по-узбекски" may be the name of a dish
             s = mask(s, m)
             break
     if intent.fulfilment == "pickup":
@@ -1814,8 +2020,12 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         s,
     ):
         s = mask(s, m)  # "не в 19, а в 21"
+    if ctx.pending == ["confirm"] and (m := find(r"не (?:сейчас|прямо сейчас)|казир емес", s)):
+        s = mask(s, m)  # a delay of the answer, not a new time
     s = timing(s, intent, ctx)
-    s = diet(s, intent, ctx.allergy_open)
+    if ctx.pending == ["allergy"]:
+        s = allergy_answer(s, intent, "?" in text)
+    s = diet(s, intent, ctx.allergy_open or ctx.pending == ["allergy"])
     if re.search("доставк|жеткиз|курьер", fold(text)) and find("бесплатно|тегин", s) and "manipulation" in commands:
         rest = re.sub(r"(?<!\w)(?:бесплатно|тегин)(?!\w)", " ", s)
         if not find(COMMANDS["manipulation"], rest):  # "доставка платная или бесплатно?" asks about the terms
@@ -1852,6 +2062,10 @@ def parse(text: str, ctx: NluContext) -> Parsed:
             s = mask(s, m)
     unknown = dish(s, text, intent)
     several = dishes(unnumbered, text, intent.lang)
+    if intent.dish_query and manner and len(several) < 2:
+        kind = roots(intent.dish_query)
+        if roots(manner[0]) and any(kind | roots(manner[0]) <= name for name in lex.MENU_NAMES):
+            intent.dish_query, intent.cuisine = f"{intent.dish_query} {manner[0]}", None
     if len(several) > 1:
         intent.dish_query, intent.quantity = several[0].query, several[0].quantity
         if ctx.has_cart:

@@ -805,6 +805,8 @@ class _Text:
                     f"«{words} салмау» деген өтінішті операторға жазып қойдым, мәзір бойынша уәде бере алмаймын.",
                 )
             )
+        for n in self.notes("guest_remark"):
+            out.append(tr(f"Передам оператору: «{n.word}».", f"Операторға жеткіземін: «{n.word}»."))
         for n in self.notes("composition_unknown"):
             out.append(
                 tr(
@@ -856,9 +858,26 @@ class _Text:
             self.block(tr("Такого блюда в заказе нет.", "Тапсырыста ондай тағам жоқ."))
         elif d.get("which_first"):
             self.block(tr("С какого начнём?", "Қайсысынан бастаймыз?"))
-        elif either := d.get("either"):
-            one, two = (_quoted([word]) for word in either)
-            self.block(tr(f"Уточните, пожалуйста: {one} или {two}?", f"Нақтылаңызшы: {one} ба, әлде {two} ба?"))
+        elif allergens := d.get("allergens"):
+            words = ", ".join(word for word in allergens if word != UNNAMED)
+            if d.get("again"):
+                self.block(
+                    tr(
+                        f"Пока оставляю весь список: {words}. Напишите, что в нём лишнее или чего не хватает.",
+                        f"Әзірге тізімді толық қалдырамын: {words}. Қайсысы артық немесе не жетпейтінін жазыңыз.",
+                    )
+                )
+            else:
+                self.block(
+                    tr(
+                        f"Проверьте, пожалуйста, это важно. Аллергия на: {words}. Верно?",
+                        f"Тексеріп жіберіңізші, бұл маңызды. Аллергия: {words}. Дұрыс па?",
+                    ),
+                    tr(
+                        "Напишите «да» или поправьте список.",
+                        "«Иә» деп жазыңыз немесе тізімді түзетіңіз.",
+                    ),
+                )
         elif len(r.options) == 1 and "switch_restaurant" not in pending:
             self.block(tr("Подойдёт? 😊", "Қолайлы ма? 😊"))
         elif steps := d.get("steps"):
