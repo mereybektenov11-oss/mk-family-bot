@@ -112,6 +112,7 @@ def _day(date: str, now: datetime) -> Literal["today", "tomorrow"] | None:
 
 
 SLOT = {"budget": "budget_kzt"}
+MEALS = ("main", "set", "breakfast")  # what "самое дорогое" is about when no dish is named
 FOR_PEOPLE = re.compile(r"\bна (?:одного|двоих|троих|четверых|компанию)|\d+ (?:персон|человек|чел)|на \d+")
 
 
@@ -664,6 +665,41 @@ class _Turn:
         if items and self.i.dish_query and not s.cart and s.stage in ("collecting", "proposed"):
             self.r.lines = []  # the choices list them already, with numbers
             return self.offer(_choices(items, self.menu, 1), "info", "dish_choice")  # "1" picks what was shown
+        return self.finish("info")
+
+    def extreme(self) -> StepResult:
+        """The dearest or the cheapest meals: of the whole menu, of one restaurant or of one dish."""
+        name = self.i.restaurant or self.x.restaurant
+        if self.i.dish_query:
+            items = _search(self.menu, self.i.dish_query, name)
+        else:
+            items = [item for item in self.menu.items if item.group in MEALS and (not name or item.restaurant == name)]
+        items = [item for item in items if planner.allowed(self.menu, item, self.x)]
+        dearest = self.i.inquiry == "priciest"
+        return self.show(sorted(items, key=lambda item: item.price_kzt, reverse=dearest)[:3])
+
+    def compare(self) -> StepResult:
+        """Two dishes side by side: what the menu says about each of them, with its price."""
+        name = self.i.restaurant or self.x.restaurant
+        items: list[MenuItem] = []
+        for query in (self.i.dish_query or "", *(wish.query for wish in self.i.also)):
+            found = [item for item in _search(self.menu, query) if planner.allowed(self.menu, item, self.x)]
+            found = [item for item in found if item not in items]
+            items += sorted(found, key=lambda item: item.restaurant != name)[:1]
+        self.r.data["texts"] = [(item.name, _facts(item)) for item in items]
+        return self.show(items)
+
+    def show(self, items: list[MenuItem]) -> StepResult:
+        """Dishes a question is about. With nothing in the cart "1" picks one, an order in progress stays as it is."""
+        lines = [self.menu.line(item.id, 1) for item in items]
+        options = [
+            ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves)
+            for item, line in zip(items, lines, strict=True)
+        ]
+        if options and not self.s.cart and self.s.stage in ("collecting", "proposed"):
+            return self.offer(options, "info", "dish_choice")
+        self.r.options = options
+        self.r.data["listed"] = True  # no numbers: there is nothing to choose by number
         return self.finish("info")
 
     def portion(self) -> StepResult:
@@ -1235,6 +1271,7 @@ class _Turn:
             return self.finish("refusal")
         if a == "manipulation":
             self.note("no_discount")
+            r.data["discount"] = i.inquiry == "discount"
             return self.finish("refusal")
         if i.asks_discount:
             self.note("no_discount")
@@ -1258,6 +1295,10 @@ class _Turn:
                 return self.portion()
             if i.inquiry == "composition":
                 return self.composition()
+            if i.inquiry in ("priciest", "cheapest"):
+                return self.extreme()
+            if i.inquiry == "compare":
+                return self.compare()
             if i.inquiry == "privacy":
                 return self.finish("refusal")
             if i.inquiry == "branches":

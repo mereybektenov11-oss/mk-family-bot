@@ -165,7 +165,7 @@ class MoodReader(Protocol):
 
 def suitable(reply: Reply, text: str, state: SessionState) -> bool:
     return (
-        reply.kind in KINDS
+        (reply.kind in KINDS or bool(reply.data.get("howareyou") or reply.data.get("praise")))
         and (reply.kind != "refusal" or bool(reply.data.get("off_topic")))
         and {note.code for note in reply.notes} <= NEUTRAL
         and not (state.slots.allergies or state.slots.exclude or state.slots.vegetarian)

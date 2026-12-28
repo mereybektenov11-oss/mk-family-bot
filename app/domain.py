@@ -124,6 +124,7 @@ class TimeWish(BaseModel):
 Inquiry = Literal[
     "area", "how", "popular", "branches", "documents", "privacy", "portion", "composition",
     "order", "eta", "delivery", "payment", "menu", "unlisted", "wait", "my_order", "more",
+    "priciest", "cheapest", "compare", "howareyou", "praise", "rude", "discount",
 ]  # fmt: skip
 
 
