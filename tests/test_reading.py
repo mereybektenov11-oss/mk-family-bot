@@ -153,10 +153,24 @@ def test_meter_moves_to_the_spare_model_and_keeps_a_reserve() -> None:
         "тоқтап тұрыңыз",
         "тоқташы",
         "...",
+        "стойте",
+        "да секунду",
+        "no",
+        "қоя тұр",
+        "вечером решу",
+        "обсужу с мужем",
+        "сабыр етіңіз",
+        "hold on",
+        "ага щас",
     ],
 )
 def test_model_cannot_turn_a_delay_into_a_consent(text: str) -> None:
     assert read(text, ["confirm"], action="answer", yes_no="yes").yes_no != "yes"
+
+
+@pytest.mark.parametrize("text", ["ну всё верно, оформляйте", "осыған тоқтадық", "мне подходит, спасибо", "ладно"])
+def test_model_may_read_an_unusual_consent(text: str) -> None:
+    assert read(text, ["confirm"], action="answer", yes_no="yes").yes_no == "yes"
 
 
 def test_overloaded_model_is_replaced_at_once() -> None:

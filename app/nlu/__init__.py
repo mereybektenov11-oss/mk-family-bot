@@ -68,19 +68,19 @@ HONORIFICS = ("хана ", "хан ", "батыра ", "батыр ", "би ", "
 
 
 CONTACT = re.compile(
-    r"\b(?:номер\w*|телефон\w*|тел)\b\D{0,12}\d(?:[\s().-]*\d){3}|\b(?:инстаграм|инста|телеграм|телеграмм|instagram|telegram)\w*|"
+    r"\b(?:номер\w*|телефон\w*|тел)\b\D{0,12}\d(?:[\s()./–—-]*\d){3}|\b\d\d[-–—]\d\d[-–—]\d\d\b|\b(?:инстаграм|инста|телега|телеграм|телеграмм|instagram|telegram)\w*|"
     r"\b(?:у|возле|напротив) [а-я]{3,}(?:ского|ова|ева)\b"  # "жду у маяковского"
 )
 
 
 def dictated(s: str) -> bool:
-    """A phone in words: six numbers in a row or more."""
-    run = 0
+    """A phone in words: six numbers in a row, or three next to the word "номер"."""
+    run, enough = 0, 3 if re.search(r"\b(?:номер|телефон)", s) else 6
     for word in re.findall(r"\w+", s):
         if word in ("и", "плюс"):
             continue
         run = run + 1 if spelled(word) or word.isdecimal() or word in ("ноль", "нол", "ноля", "нуль", "жуз") else 0
-        if run >= 6:
+        if run >= enough:
             return True
     return False
 
@@ -187,7 +187,7 @@ def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
 
 
 def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
-    from app.nlu.rules import objects
+    from app.nlu.rules import objects, willing
 
     asked = ctx.pending[0] if ctx.pending else ""
     if model.yes_no == "no":
@@ -197,6 +197,8 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
     said = (model.model_dump(exclude_defaults=True).keys() | base.model_dump(exclude_defaults=True).keys()) - {
         "lang", "action", "yes_no", "choice_words",
     }  # fmt: skip
+    if asked == "confirm" and not willing(text):
+        return False
     return not said and not objects(text) and model.action in ("answer", "checkout", "thanks", "unknown")
 
 

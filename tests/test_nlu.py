@@ -267,7 +267,8 @@ def asked(text: str, pending: str, **model: object) -> Intent:
 
 
 def test_model_answers_only_the_question_that_was_asked() -> None:
-    assert asked("ыыы", "confirm", action="answer", yes_no="yes").yes_no == "yes"
+    assert asked("ладно", "confirm", action="answer", yes_no="yes").yes_no == "yes"
+    assert asked("ыыы", "confirm", action="answer", yes_no="yes").yes_no is None  # an order needs plain words
     assert asked("ыыы", "upsell", action="answer", yes_no="no").yes_no == "no"
     assert asked("ыыы", "time", action="answer", yes_no="yes").yes_no is None
     assert asked("ыыы", "switch_restaurant", action="answer", yes_no="yes").yes_no is None
@@ -283,5 +284,6 @@ def test_rules_veto_a_yes_of_the_model(text: str) -> None:
 
 
 def test_a_yes_with_news_does_not_place_the_order() -> None:
+    assert asked("ладно", "confirm", action="answer", yes_no="yes").yes_no == "yes"
     for news in ({"allergies": ["орехи"]}, {"people": 3}, {"dish_query": "чай"}, {"fulfilment": "pickup"}):
-        assert asked("ыыы", "confirm", action="answer", yes_no="yes", **news).yes_no != "yes"
+        assert asked("ладно", "confirm", action="answer", yes_no="yes", **news).yes_no != "yes"
