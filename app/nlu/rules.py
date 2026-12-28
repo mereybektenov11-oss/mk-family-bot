@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from typing import Literal
 
-from app.domain import UNNAMED, Action, DishWish, Intent, Lang, TimeWish
+from app.domain import UNNAMED, Action, DishWish, Inquiry, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
@@ -103,13 +103,17 @@ COMMANDS: dict[Action, str] = {
     "off_topic": (
         r"(?:напиши|сочини|придумай)\w* (?:\w+ ){0,3}(?:пост|код|стих|стихотворени|сочинени|текст|песн|программ|эссе|реферат)\w*|"
         r"(?:реши|решить) (?:\w+ ){0,3}(?:задач|уравнени|пример)\w*|расскажи\w* (?:\w+ ){0,2}(?:анекдот|шутк|сказк|истори)\w*|"
-        r"переведи\w* (?:\w+ ){0,3}(?:на|текст)|(?:какая|кандай) (?:\w+ )?(?:погода|ауа райы)|курс (?:доллар|валют|рубл)\w*|такси|"
+        r"переведи\w* (?:\w+ ){0,3}(?:на|текст)|(?:какая|кандай) (?:\w+ )?(?:погода|ауа райы)|погода (?:сегодня|завтра|на улице)|ауа райы кандай|курс (?:доллар|валют|рубл)\w*|такси|"
         r"(?:вызов\w*|вызвать|вызови\w*) (?!оператор)\w+"
     ),
     "cancel": r"отбой|отмена|тапсырыс\w* керек емес|заказ не нужен|отмени(?:те|ть)?(?: (?:мой|весь|этот|наш))?(?: заказ)?|токтат\w*|бас тарту\w*|отменя\w*",
     "operator": (
         r"оператор\w*|менеджер\w*|жив\w* человек\w*|с человеком|позовите \w*|жалоб\w*|пожаловаться|"
-        r"тири адам\w*|адаммен сойлес\w*"
+        r"тири адам\w*|адаммен сойлес\w*|"
+        # A complaint about an order on its way is for a human.
+        r"не (?:привезли|привозят|доставили)|(?:заказ|еду|еда|курьер\w*) (?:\w+ ){0,2}(?:не приехал\w*|не приш\w*|опазд\w*|задерж\w*)|"
+        r"(?:опазд\w*|задерж\w*) курьер\w*|привез\w* (?:\w+ )?(?:не то|холодн\w*)|перепутали (?:\w+ )?заказ\w*|"
+        r"курьер (?:\w+ )?келмеди|тапсырыс\w* (?:\w+ )?(?:келмеди|келген жок)|перезвоните(?=\W*$)|^(?:а |ну )?позвоните(?: мне| нам)?(?: пожалуйста)?\W*$|свяжитесь (?:со мной|с нами)"
     ),
     "remove": r"убер\w*|убрать|удали\w*|алып таста\w*|не нуж\w* больше",
     "show_cart": r"корзин\w*|что в заказе|себет",
@@ -119,7 +123,8 @@ COMMANDS: dict[Action, str] = {
         r"багасы|кашан жеткиз\w*|где вы находитесь|калай жумыс истейсиндер|"
         r"курьер\w* канша|доставк\w* (?:платн|сколько|почем)\w*|жеткизу (?:акылы|канша|тегин)\w*|бесплатн\w* доставк\w*|доставк\w* бесплатн\w*|часы работы"
     ),
-    "cheaper": r"(?:по)?дешевле|недорог\w*|арзан\w*",
+    "cheaper": r"(?:по)?дешевле|сам\w+ дешев\w*|что[- ]нибудь дешев\w*|недорог\w*|арзан\w*",
+    "recommend": r"посовет\w*|порекоменд\w*|что (?:\w+ )?(?:предлагаете|предложите)|что (?:у вас )?вкусн\w*|не кенес бересиз",
     "another": (
         r"друг(?:ой|ие|ое) (?:вариант\w*|набор\w*)|что[- ]нибудь друго\w*|что еще есть|еще вариант\w*|"
         r"баска (?:нуска|вариант|не бар)\w*"
@@ -142,6 +147,8 @@ YES_STRONG = set(
         "да",
         "ага",
         "ок",
+        "окей",
+        "конечно",
         "ok",
         "давай",
         "давайте",
@@ -347,7 +354,7 @@ COMPANION = r"(?:муж|жен|друг|подруг|брат|сестр|мам|
 # At the confirmation step any clear "go ahead" counts, unless the message changes or asks something.
 AGREE = (
     r"готовь(?:те)?|цифр[аы] сход(?:ятся|ится)|делай(?:те)?|все совпад(?:ает|ают)|(?:точно|именно) так|(?:дал|тура) солай|макул|келисемин|келисемиз|дайындай бер(?:иниз(?:дер)?(?:ши)?)?|солай (?:жаса(?:ндар|ныз)?|расимде(?:низ)?)|тамаша|"
-    r"да|ага|угу|ок|верно|дурыс|иа|ия|болды|болады|жарайды|го|погнали|поехали|согласен|согласна|хорошо|"
+    r"да|ага|угу|ок|окей|океи|конечно|верно|дурыс|иа|ия|болды|болады|жарайды|го|погнали|поехали|согласен|согласна|хорошо|"
     r"(?:о?форм(?:и(?:те|м)?|ля(?:й(?:те)?|ем|ю))|подтвержд?а(?:ю|ем)|подтверд(?:и(?:те|ть|м)?|ю)|отправ(?:ь(?:те)?|ляй(?:те)?|ляем)|(?:пробива|заказыва|запуска)(?:ю|ем|й(?:те)?)|пробей(?:те)?|раста(?:ймын|ймыз|ныз\w*)?|расимде(?:й|низ\w*|ймин)?|жибер(?:е|иниз\w*)?|беремиз)|"
     r"берем|беру|тапсырыс бер(?:емин|емиз|иниз(?:дер)?(?:ши)?)?"
 )
@@ -401,12 +408,19 @@ PICKUP = (
     r"(?:сам[аи]? )?забер(?:у|ем)(?: сам[аи]?)?|забира?ть (?:буду|будем)|алып кет\w*|акет(?:ем\w*|у)"
 )
 ORDER_MARK = r"закаж\w*|заказат\w*|хоч\w*|хотим|добав\w*|дай(?:те)?|возьм\w*|бериниз\w*|косыныз\w*|керек|еще|тагы"
+# "Is it hot?" asks about a dish on the screen; "anything hot?" is a wish.
+HEAT_WORD = r"(?<!\w)(?<!не)(?<!не )остр(?:ый|ая|ое|ые|оват\w*)(?!\w)"
+THAT = r"(?:это|этот|эта|эти|он|она|оно|они|там|тут|в (?:нем|ней|них|заказе))"
+HEAT = (
+    rf"{THAT} (?:\w+ ){{0,2}}{HEAT_WORD}(?=[^?]*\?)|{HEAT_WORD} (?:ли )?{THAT}(?: есть)?(?!\w)(?=[^?]*\?)|"
+    rf"(?<!есть ){HEAT_WORD}(?: ли| или нет)? ?(?=\?)|ащы (?:ма|емес пе)(?!\w)"
+)
 PORTION = (
     r"(?:на )?(?:сколько|скольких|скольки) (?:человек|чел|персон|людей|гостей)(?: \w+){0,2} (?:хватит|рассчитан\w*|хватает)|"
     r"на (?:сколько|скольких) (?:человек|персон|людей)|(?:хватит|хватает)(?: ли)? (?:на|для|нам|одному|двоим|троим)[^?]*\?|"
     r"(?:порци\w* (?:большая|маленькая|какая)|какая порци\w*|больш(?:ая|ие) порци\w*)|"
     r"(?:неше|канша) (?:адамга|кисиге)(?: (?:жетеди|арналган|есептелген))|порция\w* (?:улкен|канша|кандай)|салмагы канша|"
-    r"сколько (?:грамм|весит|граммов)"
+    r"сколько (?:грамм|весит|граммов)|(?:сколько|скольких) (?:человек|людей|гостей) (?:\w+ )?(?:наест\w*|наедят\w*|накорм\w*)"
 )
 NAMED = (
     r"(?:меня|нас|мое|мой|менин) (?:зовут|имя|атым|есимим)|атым|есимим|аты-жоним|имя|фио|"
@@ -426,8 +440,79 @@ COUNTED = (
 COMPOSITION = (
     r"(?:что|какой|какои|какие)(?: там| у (?:вас|него|нее))? (?:в составе|внутри|состав\w*|ингредиент\w*)|состав\w*|из чего(?: (?:сделан\w*|готов\w*|состоит))?|"
     r"курамы\w*(?: кандай)?|(?:ишинде|курамында) (?:не бар|\w+ бар ма)|не косылган|"
-    r"(?<=[а-я] )есть(?= (?:" + "|".join(lex.INGREDIENTS.values()) + r") ?\?)|есть ли(?= (?:в|во) )|содерж\w*|кладете"
+    r"(?<=[а-я] )есть(?= (?:"
+    + "|".join(lex.INGREDIENTS.values())
+    + r") ?\?)|есть ли(?= (?:в|во) )|содерж\w*|кладете|что такое|это что(?: такое)?|с чем(?=\s*(?:\?|$))|что за блюдо"
 )
+# Questions that change nothing: about the guest's order, about the service, about data we do not have.
+ASIDES: dict[Inquiry, str] = {
+    "order": (
+        r"где (?:же )?(?:мой|наш) заказ|(?:мой|наш) заказ где|что (?:я|мы) (?:\w+ )?заказал\w*|что у (?:меня|нас) в заказе|"
+        r"какой (?:\w+ )?номер (?:\w+ )?заказа|номер (?:моего|нашего) заказа|(?:мой|наш) номер заказа|номер заказа\s*\?|"
+        r"статус (?:моего |нашего )?заказа|"
+        r"сколько (?:\w+ )?с (?:меня|нас)|с (?:меня|нас) сколько|сколько (?:я|мы) долж\w*|сколько (?:вышло|получилось)|"
+        r"какая (?:\w+ ){0,2}сумма|какой (?:\w+ ){0,2}итог|(?:какой|на какой) у (?:меня|нас) (?:\w+ )?адрес|на какой адрес|"
+        r"какой (?:адрес )?я (?:указал\w*|дал\w*|написал\w*)|мой адрес какой|какой мой адрес|"
+        r"тапсырыс\w* (?:\w+ )?(?:кайда|не болды|номир\w*)|не (?:заказ|тапсырыс) бердим|канша (?:болды|толеу\w*)|жалпы канша"
+    ),
+    "eta": (
+        r"когда (?:\w+ ){0,2}(?:привез\w*|достав\w*|приед\w*|будет(?: готов\w*)?|ждать|готов\w*)|через сколько(?: \w+){0,2}|"
+        r"как скоро|долго (?:еще )?(?:ждать|будет)|сколько (?:еще )?ждать|сколько по времени|"
+        r"(?<!как )(?:(?:по)?раньше (?:можно|нельзя|получится)|(?:можно|а) (?:по)?раньше)|"
+        r"кашан (?:жеткиз\w*|келед\w*|келеди\w*|акелед\w*|экелед\w*|алып келед\w*|дайын болад\w*)|"
+        r"канша (?:уакыт\w*|кутем\w*|кутеди\w*|кутуге)"
+        r"|кашан (?:акел\w*|жетки[зс]\w*|келеди|алып келесиз)"
+    ),
+    "delivery": (
+        r"(?:сколько|почем|какая цена) (?:\w+ )?доставк\w*|доставк\w* (?:\w+ )?(?:сколько|стоит|платн\w*|бесплатн\w*|почем)|"
+        r"бесплатн\w* доставк\w*|минимальн\w* (?:сумм\w*|заказ\w*)|минималк\w*|курьер\w* (?:сколько|канша|стоит|берет)|"
+        r"сколько (?:стоит|берет) курьер\w*|жеткизу (?:канша|акылы|тегин|акысы|багасы)(?: \w+)?"
+        r"|доставляете(?= (?:в|во|до|по|на|за) [^?]*\?)"
+    ),
+    "payment": (
+        r"как (?:\w+ ){0,2}(?:оплатить|оплачивать|платить|расплатиться)|(?:какая|какие) (?:\w+ )?оплата|способ\w* оплат\w*|"
+        r"(?:принимаете|берете) (?:\w+ ){0,2}(?:карт\w*|каспи|kaspi|халык\w*|halyk|наличн\w*|перевод\w*)|"
+        r"оплат\w* (?:при получении|на месте|переводом|по qr)|переводом можно|можно переводом|халык банк\w*|halyk|"
+        r"толем (?:калай|кандай|турлери)|калай толе\w*"
+    ),
+    "menu": r"(?<!в )(?<!из )(?<!детское )(?<!детского )(?<!спешл )меню|мазир(?:и|ди|ин|иниз\w*)?",
+    "unlisted": (
+        r"(?:ваш|какой|дайте|скажите|есть) (?:\w+ ){0,2}телефон\w*|телефон (?:ресторана|кафе|заведения)|"
+        r"номер (?:телефона )?(?:ресторана|кафе|заведения)|парковк\w*|парковочн\w*|стоянк\w*|"
+        r"(?:за)?брон\w* (?:\w+ )?(?:стол\w*|мест\w*)|столик\w*|wi-?fi|вай[ -]?фай|калор\w*|кбжу|ккал|"
+        r"акци(?:я|и|ю|й)|вакансии\w*|кальян\w*|банкет\w*|детск\w* (?:стуль\w*|комнат\w*|площадк\w*)|жив\w* музык\w*|"
+        r"орын брондау|устел брон\w*"
+    ),
+}
+
+
+# Words of those questions are not typos: "парковка" must not be repaired into "пара".
+ASIDE_WORDS = (
+    r"парков\w*|стоянк\w*|вайфай|калори\w*|кбжу|ккал|столик\w*|кальян\w*|банкет\w*|ваканси\w*|минималк\w*|меню"
+)
+
+
+def aside(s: str) -> tuple[Inquiry, re.Match[str]] | None:
+    return next(((kind, m) for kind, pattern in ASIDES.items() if (m := find(pattern, s))), None)
+
+
+def drinks_asked(text: str) -> str:
+    """ "Что из напитков есть в Wok Point?" is a wish for a drink: the menu answers with real drinks."""
+    m = re.match(
+        r"(?:а )?(?P<before>(?:в|во) [\w'&\- ]+? )?(?:что (?:\w+ ){0,2}из напитков|(?:какие (?:\w+ ){0,2})?напитки|сусындар)"
+        r"(?P<after>[^,.!?]*)\W*$",
+        text,
+        re.I,
+    )
+    if not m:
+        return text
+    after = re.sub(r"(?<!\w)(?:у вас|у них|есть|имеются|бар ма|бар|кандай|там)(?!\w)", " ", m["after"], flags=re.I)
+    after = " ".join(after.split())
+    if after and not re.match(r"(?:в|во|из) [\w'&\- ]+$", after, re.I):
+        return text  # "напитки не нужны" is not a question
+    return " ".join(f"хочу напиток {(m['before'] or '').strip()} {after}".split())
+
+
 FAMILY = r"family|ф[аеэ]мил[иы]"
 FINISH = (
     r"(?:вс[еьо]+|усе)(?: (?:пока|что|вроде|спасибо)|$|[,.!])|весь заказ|"
@@ -461,7 +546,8 @@ SERVICE_WORD = (
 
 
 def familiar(word: str) -> bool:
-    return word in FRAGMENTS or bool(re.fullmatch(SERVICE_WORD + "|" + OTHER_CITY + "|" + FAMILIAR, word))
+    known = "|".join((SERVICE_WORD, OTHER_CITY, FAMILIAR, ASIDE_WORDS))
+    return word in FRAGMENTS or bool(re.fullmatch(known, word))
 
 
 def before_number(word: str) -> bool:
@@ -1633,8 +1719,9 @@ def remark(text: str) -> tuple[str, str, bool]:
             continue
         sure = False
         dish = any(lex.dish_word(w) for w in words) and not find(KITCHEN, s)
+        foreign = "?" in s and not all(re.fullmatch(known, w) for w in words)  # "приборы положите?" is a request
         other = (
-            find(ALLERGY + "|" + REACTION + "|" + BAN, s) or "?" in s or re.search(r"\d", plain) or find(facts, plain)
+            find(ALLERGY + "|" + REACTION + "|" + BAN, s) or foreign or re.search(r"\d", plain) or find(facts, plain)
         )
         clock = Intent()
         timing(plain, clock, NluContext())
@@ -1658,15 +1745,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         # The language of the whole message, not of a bare "ок".
         intent.lang = read(whole, ctx).intent.lang
         return Parsed(intent=intent, confident=result.confident, rest=rest or whole)
-    thirsty = r"(?:(?:чего|что|чем)[- ]?(?:нибудь|то|либо)?\\s+)?(?<!не )(?<!\\w)(?:попить|запить)(?!\\w)|^хочу пить$|^напитки$"
-    stood = combos(
-        re.sub(
-            thirsty,
-            "напиток",
-            re.sub(r"^что есть из напитков\\W*$|^напитки\\W*$", "хочу напиток", whole, flags=re.I),
-            flags=re.I,
-        )
-    )
+    thirsty = r"(?:(?:чего|что|чем)[- ]?(?:нибудь|то|либо)?\s+)?(?<!не )(?<!\w)(?:попить|запить)(?!\w)|^хочу пить$"
+    stood = combos(re.sub(thirsty, "напиток", drinks_asked(whole), flags=re.I))
     result = read(stood, ctx)
     if stood != whole:
         i = result.intent
@@ -1868,7 +1948,9 @@ def read(text: str, ctx: NluContext) -> Parsed:
         elif find(r"чек[аиуы]?|накладн(?:ая|ую|ые)|шот-фактура", s) and not any(map(lex.dish_word, said)):
             intent.inquiry = "documents"
         elif find(
-            r"по какому адресу|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*", s
+            r"по какому адресу|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*|"
+            r"какой у вас адрес|адрес ресторана",
+            s,
         ):
             intent.inquiry = "branches"
         elif (
@@ -1882,6 +1964,19 @@ def read(text: str, ctx: NluContext) -> Parsed:
             asked = [w for w in re.findall(r"\w+", s) if ingredient(w)]
             intent.asks_about = list(dict.fromkeys(ingredient(w) or w for w in asked))
             s = re.sub(r"\w+", lambda w: " " * len(w[0]) if w[0] in asked else w[0], s)
+        elif (
+            (m := find(HEAT, s))
+            and (ctx.has_cart or ctx.pending or any(map(lex.dish_word, said)))
+            and not find(
+                r"нибудь|что[- ]то|как(?:ие|ой|ое|ая)|посовет\w*|хоч\w*|хотим|можно|закаж\w*|добав\w*|дай(?:те)?", s
+            )
+        ):
+            intent.inquiry = "heat"
+            intent.action = "info"
+            s = mask(s, m)
+        elif found := aside(s):
+            intent.inquiry, m = found
+            s = mask(s, m)
         elif m := find(PORTION, s):
             intent.inquiry = "portion"
             s = mask(s, m)
@@ -2306,6 +2401,19 @@ def read(text: str, ctx: NluContext) -> Parsed:
         if "свинина" not in intent.exclude:
             intent.exclude.append("свинина")
     intent.action = next((action for action in priority if action in commands), "unknown")
+    if intent.inquiry in ASIDES:
+        stated = intent.dish_query or intent.yes_no or intent.option or intent.address
+        if intent.inquiry != "unlisted":
+            stated = stated or intent.people or intent.budget_kzt
+        if intent.time and (intent.time.at or intent.time.in_minutes is not None):
+            stated = True  # "привезите к семи" sets a time, it does not ask for one
+        answered = (intent.inquiry == "payment" and intent.payment and "payment" in ctx.pending) or (
+            intent.inquiry == "eta" and intent.time and "time" in ctx.pending
+        )
+        if stated or answered or commands & {"operator", "remove"}:
+            intent.inquiry = None
+        else:
+            intent.action = "info"
     if intent.inquiry:
         wish = intent.dish_query or intent.people or intent.cuisine or intent.budget_kzt or intent.restaurant
         if intent.inquiry == "how" and wish:
@@ -2314,4 +2422,12 @@ def read(text: str, ctx: NluContext) -> Parsed:
             intent.action = "info"
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
+    bare = intent.model_dump(exclude_defaults=True).keys() <= {"action", "lang"} and intent.action in (
+        "info",
+        "unknown",
+    )
+    have = find(r"есть ли у вас|(?:у вас есть|есть у вас|у вас [^?]{1,40} есть)(?=[^?]*\?)", whole)
+    if bare and unknown and have and not find(r"что|как\w*|кто|где|когда|сколько|почем|нибудь|еще", whole):
+        # Something we have never heard of: say so instead of reciting addresses. The model may know the word.
+        intent.action, intent.inquiry, confident = "info", "unlisted", False
     return Parsed(intent=intent, confident=confident)

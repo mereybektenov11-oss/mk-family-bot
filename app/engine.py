@@ -30,6 +30,7 @@ from app.domain import (
     RestaurantName,
     SessionState,
     Slot,
+    SlotInfo,
     Slots,
     StepResult,
     TimeWish,
@@ -129,6 +130,10 @@ def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
             ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves * qty)
         )
     return result
+
+
+# A quote waits for the answer while its time is still this far ahead.
+ANSWER_TIME = timedelta(minutes=45)
 
 
 class _Turn:
@@ -279,6 +284,15 @@ class _Turn:
             value = getattr(i, key)
             if key in ("exclude", "allergies", "vegetarian", "spicy"):
                 continue
+            if (
+                key == "time"
+                and value
+                and value.day == "today"
+                and not (value.at or value.asap or value.in_minutes is not None)
+                and x.time
+                and (x.time.asap or x.time.in_minutes is not None)
+            ):
+                continue  # "today" adds nothing to "as soon as possible"
             if key == "time" and value and value.at and not value.day and x.time and x.time.day:
                 x.time = value.model_copy(update={"day": x.time.day})  # "tomorrow", then "better at 13:00"
             elif key == "time" and value and value.day and not (value.at or value.asap) and x.time and x.time.at:
@@ -353,7 +367,7 @@ class _Turn:
             item = self.menu.get(line.item_id)
             if item.spicy_warning:
                 self.note("spicy_warning", item, item.spicy_warning)
-            if item.spicy and not x.spicy:
+            if item.spicy and not x.spicy and not r.data.get("heat"):
                 self.note("spicy_dish", item)
             if item.serves_estimated:
                 self.note("serves_estimated", item)
@@ -567,6 +581,15 @@ class _Turn:
             self.r.data["portion"] = True
         return self.finish("info")
 
+    def heat(self) -> StepResult:
+        """Whether a dish is hot: the menu's tag; the dish's own warning is added like on any reply."""
+        items = self.asked_items()
+        self.r.data["heat"] = {
+            "hot": [item.name for item in items if item.spicy],
+            "mild": [item.name for item in items if not item.spicy],
+        }
+        return self.finish("info")
+
     def two_places(self) -> StepResult | None:
         """Dishes that no single restaurant has: one order is from one restaurant, so ask which comes first."""
         i = self.i
@@ -651,6 +674,12 @@ class _Turn:
             sized = [item for item in allowed if item.serves == size and FOR_PEOPLE.search(fold(item.name))]
             if len(sized) == 1:
                 allowed, i.quantity = sized, None if i.quantity == size else i.quantity
+        over, several = False, len(allowed) > 1
+        if x.budget_total and not self.s.cart and not missing and i.action != "info":
+            # Dishes within the budget; if there is none, the cheapest first and nothing is added unasked.
+            within = [item for item in allowed if item.price_kzt * (i.quantity or 1) <= x.budget_total]
+            over = not within
+            allowed = within or sorted(allowed, key=lambda item: item.price_kzt)
         opts = _choices(allowed[:2] if missing else allowed, self.menu, i.quantity or 1)
         for option in opts:
             option.replacing = replacing
@@ -658,11 +687,10 @@ class _Turn:
         self.r.data["found"] = len(allowed)
         if self.s.cart and opts and all(o.restaurant != x.restaurant for o in opts):
             self.note("one_restaurant")
-        if len(opts) == 1 and not missing and not i.unknown_restaurant and i.action == "add":
+        if len(opts) == 1 and not (several or over or missing or i.unknown_restaurant) and i.action == "add":
             return self.put(opts[0])
-        return self.offer(
-            opts, "not_found" if missing else "info" if i.action == "info" else "dish_choice", "dish_choice"
-        )
+        kind: ReplyKind = "not_found" if missing else "info" if i.action == "info" else "dish_choice"
+        return self.offer(opts, "impossible_budget" if over else kind, "dish_choice")
 
     def cart(self) -> None:
         r, x = self.r, self.x
@@ -719,7 +747,9 @@ class _Turn:
             return self.finish("details")
         assert x.restaurant and x.payment and x.fulfilment
         self.times(x.restaurant)
-        slot = r.slots[0]
+        slot = self.held(r.slots[0])
+        if slot != r.slots[0]:
+            r.slots = [slot]
         quote = Quote(
             id="",
             restaurant=x.restaurant,
@@ -735,11 +765,59 @@ class _Turn:
         data = quote.model_dump(mode="json", exclude={"id", "restaurant", "total", "people"})
         data.update(session_id=s.session_id, order_seq=s.order_seq)
         quote.id = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        s.quote = r.quote = quote
+        s.quote = r.quote = s.promised = quote
         s.stage = "quote"
         s.pending = ["confirm"]
         self.note("payment_simulated")
         return self.finish("quote")
+
+    def held(self, slot: SlotInfo) -> SlotInfo:
+        """A time already shown holds while it is still possible: a drink added later must not move the order."""
+        kept, x = self.s.promised, self.x
+        if not kept or (x.time and not x.time.asap):
+            return slot  # an exact time is computed the same way every time
+        old = kept.slot
+        same = (kept.restaurant, old.fulfilment, old.branch) == (x.restaurant, slot.fulfilment, slot.branch)
+        return old if same and self.now + ANSWER_TIME <= old.at <= slot.at else slot
+
+    def requote(self) -> StepResult:
+        """The promised time can no longer be kept: a new one, and the guest is told why it moved."""
+        self.s.promised = None
+        self.r.data["expired"] = True
+        return self.details()
+
+    def waiting(self, kind: ReplyKind = "question") -> StepResult:
+        """Nothing about the order changed: the same quote and the same time wait for the answer."""
+        q = self.s.quote
+        assert q
+        if q.slot.at < self.now + ANSWER_TIME:
+            return self.requote()
+        self.r.data["waiting"] = q.restaurant
+        self.r.lines, self.r.total = q.lines, q.total  # carried, not listed again
+        self.r.slots = [q.slot.model_copy(update={"adjusted": False, "reason": "ok"})]
+        return self.finish(kind)
+
+    def order_status(self, asked: str) -> StepResult:
+        """Where the order is and what is in it, read from what is stored: nothing is recalculated."""
+        s, r = self.s, self.r
+        sent = s.stage == "handed_off" or not (s.cart or (s.stage == "quote" and s.quote))
+        quote = (s.last_order or s.quote) if sent else (s.quote if s.stage == "quote" else None)
+        if quote:
+            r.data["order_state"] = "sent" if sent else "waiting"
+            r.data["restaurant"] = quote.restaurant
+            if sent:
+                r.order_number = s.last_order_number
+            r.slots = [quote.slot.model_copy(update={"adjusted": False, "reason": "ok"})]
+            if asked == "order":
+                r.quote, r.lines, r.total, r.delivery = quote, quote.lines, quote.total, quote.delivery
+        else:
+            if s.cart:
+                self.cart()
+            else:
+                r.data["no_order"] = True
+            if asked == "eta":
+                self.times(self.x.restaurant)
+        return self.finish("info")
 
     def confirm(self, q: Quote) -> StepResult:
         # Validate the absolute promise, allowing up to 15 minutes to respond.
@@ -752,9 +830,10 @@ class _Turn:
             cutoff,
             TimeWish(at=q.slot.at.strftime("%H:%M"), day="today" if cutoff.date() == q.slot.at.date() else "tomorrow"),
         )
-        if q.slot.at < self.now + timedelta(minutes=45) or check.at != q.slot.at or check.branch != q.slot.branch:
-            return self.details()
-        self.order = q
+        if q.slot.at < self.now + ANSWER_TIME or check.at != q.slot.at or check.branch != q.slot.branch:
+            return self.requote()
+        self.order = self.s.last_order = q
+        self.s.promised = None
         self.s.stage = "handed_off"
         self.s.pending = []
         self.r.quote = q
@@ -1008,12 +1087,26 @@ class _Turn:
             self.note("no_discount")
         if i.inquiry == "popular" and a != "info":
             r.data["popular"] = True  # an honest answer next to the options the guest asked for
+        elif i.inquiry in ("order", "eta"):
+            return self.order_status(i.inquiry)
         elif i.inquiry:
             r.data[i.inquiry] = True
+            if i.inquiry == "delivery":
+                r.data["terms"] = [rules.delivery_info(0, "city"), rules.delivery_info(0, "suburb")]
+                if s.cart and x.zone and x.fulfilment != "pickup" and s.stage != "handed_off":
+                    total = sum(self.menu.get(line.item_id).price_kzt * line.qty for line in s.cart)
+                    r.delivery = rules.delivery_info(total, x.zone)
+            if i.inquiry == "menu":
+                if place := i.restaurant or x.restaurant:
+                    r.data["sections"] = (place, list(dict.fromkeys(item.category for item in self.menu.of(place))))
+                else:
+                    r.data["directory"] = True
             if i.inquiry == "portion":
                 return self.portion()
             if i.inquiry == "composition":
                 return self.composition()
+            if i.inquiry == "heat":
+                return self.heat()
             if i.inquiry == "privacy":
                 return self.finish("refusal")
             if i.inquiry == "branches":
@@ -1028,9 +1121,15 @@ class _Turn:
             return self.finish("info")
         if a == "cancel":
             s.deferred_choices = []
-            if s.stage == "handed_off":
+            if s.last_order:
+                r.order_number = s.last_order_number
+            if s.stage == "handed_off" or (s.last_order and not s.cart):
+                if s.stage != "handed_off":  # a choice for one more order is dropped, the accepted one is not
+                    s.options, s.pending, s.dish_queue = [], [], []
                 r.data["cancel_operator"] = True
                 return self.finish("operator")
+            r.data["previous"] = bool(s.last_order)
+            s.promised = None
             s.cart = []
             s.dish_queue = []
             s.pending = []
@@ -1061,20 +1160,23 @@ class _Turn:
         if s.guided and not s.cart and not plain and a in ("add", "recommend", "answer") and not self.answered():
             s.guided = False  # free text is understood again
         if a == "unknown":
+            if s.stage == "handed_off":
+                r.order_number = s.last_order_number
+                r.data["unclear"] = True
+                return self.finish("already_confirmed")
             s.guided = True
             if not s.pending and not s.cart:
                 s.pending = [next((q for q in FIRST if not getattr(x, SLOT.get(q, q))), FIRST[0])]
                 s.steps_asked = s.pending.copy()
             if s.cart and not s.pending and not s.options and s.stage not in ("handed_off", "cancelled"):
                 return self.details()  # nothing was asked, so ask for what is missing
+            if s.stage == "quote" and s.quote:
+                return self.waiting("fallback")
             self.cart()  # say what is understood so far
             return self.finish("fallback")
         if a == "operator":
             if len(s.operator_notes) < 2 * MAX_NOTES:
                 s.operator_notes.append("Гость просит связаться с оператором")
-            if s.quote and s.stage == "quote":
-                self.details()
-                return self.finish("operator")
             return self.finish("operator")
         if i.dish_query or i.restaurant or i.cuisine or i.unknown_restaurant:
             self.events.append(
@@ -1098,7 +1200,14 @@ class _Turn:
             return self.finish("info")
         if s.stage in ("handed_off", "cancelled"):
             r.order_number = s.last_order_number
-            return self.finish("already_confirmed" if s.stage == "handed_off" else "cancelled")
+            if s.stage == "cancelled":
+                return self.finish("cancelled")
+            if a == "show_cart":
+                return self.order_status("order")
+            if a == "remove" or i.change or any((i.time, i.address, i.payment, i.fulfilment, i.zone)):
+                r.data["change_operator"] = True
+                return self.finish("operator")
+            return self.finish("already_confirmed")
 
         if i.time and i.time.date:
             day = _day(i.time.date, self.now)
@@ -1341,6 +1450,8 @@ class _Turn:
                 r.data["edit"] = True
                 return self.finish("question")
         if s.cart:
+            if s.stage == "quote" and s.quote and s.pending == ["confirm"] and s.cart == self.cart_before:
+                return self.waiting()
             return self.details()
         return self.recommend()
 
@@ -1349,7 +1460,7 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
-    food = intent.action == "add" or (
+    food = (intent.inquiry in (None, "popular") and intent.action == "add") or (
         intent.action == "recommend"
         and any(
             (
@@ -1366,7 +1477,11 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             )
         )
     )
-    if s.stage in ("handed_off", "cancelled") and food:
+    asks_price = intent.action == "info" and bool(intent.dish_query) and not intent.inquiry
+    after = None
+    if s.stage in ("handed_off", "cancelled") and (food or asks_price):
+        sent = s.stage == "handed_off"
+        after = (s.last_order_number or True) if sent and intent.action == "add" else None
         notes = [n for n in s.operator_notes if n.startswith("Аллергия: ")]
         allergies = list(dict.fromkeys([*s.slots.allergies, *(n.split(": ", 1)[1] for n in notes)]))
         s = SessionState(
@@ -1374,7 +1489,11 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             lang=intent.lang,
             order_seq=s.order_seq + 1,
             last_order_number=s.last_order_number,
+            last_order=s.last_order or (s.quote if sent else None),
             slots=Slots(allergies=allergies),
             operator_notes=notes,
         )
-    return _Turn(menu, s, intent, now).run()
+    turn = _Turn(menu, s, intent, now)
+    if after:
+        turn.r.data["after_order"] = after
+    return turn.run()

@@ -371,7 +371,7 @@ class _Text:
             )
         if d.get("popular"):
             self.block(tr("У меня пока нет статистики продаж 🤷", "Менде әзірге сатылым статистикасы жоқ 🤷"))
-        if d.get("portion"):
+        if d.get("portion") and not (self.r.lines or self.r.options):
             self.block(tr("Назовите блюдо, и я напишу его вес.", "Тағамды атаңыз, салмағын жазамын."))
         if d.get("identity"):
             self.block(
@@ -502,11 +502,27 @@ class _Text:
                         "Тапсырыс тоқтатылды 🙌 Тамақ керек болса, жаза салыңыз.",
                     )
                 )
+                if d.get("previous"):
+                    self.block(
+                        tr(
+                            f"А заказ{number} уже принят: отменить его может только оператор.",
+                            f"Ал{number} тапсырыс қабылданып қойған: оны тек оператор тоқтата алады.",
+                        )
+                    )
             case "operator" if d.get("cancel_operator"):
                 self.block(
                     tr(
-                        "Заказ уже передан, отменить его может только оператор.",
-                        "Тапсырыс берілді, енді оны тек оператор тоқтата алады.",
+                        f"Заказ{number} уже передан, отменить его может только оператор.",
+                        f"Тапсырыс{number} берілді, енді оны тек оператор тоқтата алады.",
+                    )
+                )
+            case "operator" if d.get("change_operator"):
+                self.block(
+                    tr(
+                        f"Заказ{number} уже передан, изменить его может только оператор. "
+                        "Это прототип, поэтому сам оператор здесь не ответит.",
+                        f"Тапсырыс{number} берілді, енді оны тек оператор өзгерте алады. "
+                        "Бұл сынақ нұсқасы, сондықтан оператор осында жауап бермейді.",
                     )
                 )
             case "operator":
@@ -521,6 +537,15 @@ class _Text:
                 self.block(
                     tr(f"*Заказ{number} принят, спасибо!* 🎉", f"*Тапсырысыңыз{number} қабылданды, рахмет!* 🎉"),
                 )
+            case "already_confirmed" if d.get("unclear"):
+                self.block(
+                    tr(
+                        f"Не совсем понял вас 🤔 Заказ{number} уже принят. Спросите, что в нём и когда привезут, "
+                        "или напишите, что хотите заказать ещё.",
+                        f"Дұрыс түсінбедім 🤔 Тапсырысыңыз{number} қабылданған. Ішінде не барын, қашан келетінін "
+                        "сұраңыз немесе тағы не керегін жазыңыз.",
+                    )
+                )
             case "already_confirmed":
                 self.block(
                     tr(
@@ -531,8 +556,86 @@ class _Text:
             case "cart" if not r.lines:
                 self.block(tr("В заказе пока ничего нет 🛒", "Тапсырыста әзірге ештеңе жоқ 🛒"))
 
+    def about_order(self) -> None:
+        """Short words about an order that already exists: the accepted one or the one waiting for consent."""
+        r, d, tr = self.r, self.d, self.tr
+        number = f" №{r.order_number}" if r.order_number else ""
+        if after := d.get("after_order"):
+            earlier = "" if after is True else f" №{after}"
+            self.block(
+                tr(
+                    f"Заказ{earlier} уже принят, это будет новый, отдельный заказ.",
+                    f"Тапсырыс{earlier} қабылданған, бұл жаңа, бөлек тапсырыс болады.",
+                )
+            )
+        if d.get("expired") and r.kind == "quote":
+            self.block(
+                tr(
+                    "Прежнее время уже не успеть, поэтому пересчитал ⏱",
+                    "Бұрынғы уақытқа үлгермейміз, сондықтан қайта есептедім ⏱",
+                )
+            )
+        where = f" {_bold(d['restaurant'])}" if d.get("restaurant") and not r.quote else ""
+        place = f":{where}" if where else ""
+        match d.get("order_state"):
+            case "sent":
+                self.block(
+                    tr(f"Ваш заказ{number} принят ✅{where}", f"Тапсырысыңыз{number} қабылданды ✅{where}"),
+                )
+            case "waiting":
+                self.block(
+                    tr(f"Заказ ещё не подтверждён{place}", f"Тапсырыс әлі расталмаған{place}"),
+                )
+        if restaurant := d.get("waiting"):
+            total = _bold(_money(r.total or 0))
+            self.block(
+                tr(
+                    f"Ваш заказ ждёт подтверждения: {_bold(restaurant)}, {total}.",
+                    f"Тапсырысыңыз растауды күтіп тұр: {_bold(restaurant)}, {total}.",
+                )
+            )
+        if d.get("no_order"):
+            self.block(tr("Принятого заказа пока нет 🙂", "Әзірге қабылданған тапсырыс жоқ 🙂"))
+
     def info(self) -> None:
         d, tr = self.d, self.tr
+        self.about_order()
+        if heat := d.get("heat"):
+            hot, mild = (", ".join(f"«{name}»" for name in heat[key]) for key in ("hot", "mild"))
+            if hot:
+                self.block(tr(f"По меню острое: {hot} 🌶️", f"Мәзірде ащы деп белгіленген: {hot} 🌶️"))
+            if mild:
+                self.block(tr(f"В меню не отмечено как острое: {mild}.", f"Мәзірде ащы деп белгіленбеген: {mild}."))
+            if not (hot or mild):
+                ask_ru, ask_kk = "Напишите блюдо, и я скажу, острое ли оно.", "Тағамды жазыңыз, ащы ма, айтып беремін."
+                self.block(tr(ask_ru, ask_kk))
+        if d.get("payment"):
+            self.block(
+                tr(
+                    "Оплатить можно наличными, картой или через Kaspi. Это прототип, оплата имитируется. "
+                    "Другие способы уточнит оператор.",
+                    "Қолма-қол, картамен немесе Kaspi арқылы төлеуге болады. Бұл сынақ нұсқасы, төлем шартты түрде. "
+                    "Басқа тәсілдерді оператор нақтылайды.",
+                )
+            )
+        if d.get("unlisted"):
+            self.block(
+                tr(
+                    "В моих данных этого нет 🙏 Это уточнит оператор. "
+                    "А я помогу с блюдами, ценами, доставкой и заказом.",
+                    "Бұл туралы дерегім жоқ 🙏 Оны оператор нақтылайды. Ал мен тағам, баға, жеткізу және тапсырыс "
+                    "бойынша көмектесемін.",
+                )
+            )
+        if sections := d.get("sections"):
+            name, listed = sections
+            self.block(
+                tr(f"Разделы меню {_bold(name)}: ", f"{_bold(name)} мәзірінің бөлімдері: ") + ", ".join(listed) + ".",
+                tr(
+                    "Напишите, что интересно: раздел или блюдо.",
+                    "Қайсысы қызық екенін жазыңыз: бөлім немесе тағам.",
+                ),
+            )
         if d.get("privacy"):
             self.block(tr("Данные других клиентов не выдаём.", "Басқа клиенттердің жеке деректерін бермейміз."))
         if d.get("documents"):
@@ -662,7 +765,8 @@ class _Text:
     def order(self) -> None:
         r, d, tr = self.r, self.d, self.tr
         self.opening()
-        if r.lines:
+        # The receipt is not repeated while it waits for consent; "1 × dish" under an answer would look like an edit.
+        if r.lines and not (d.get("waiting") or d.get("heat")):
             full = r.kind != "details" or d.get("cart_changed", True)
             group = (d.get("people") or 0) >= 8
             if full:
@@ -714,7 +818,9 @@ class _Text:
         tr = self.tr
         out: list[str] = []
         allergy = ""
-        repeated = self.r.kind == "details" and not self.d.get("cart_changed", True)
+        repeated = bool(self.d.get("waiting") or self.d.get("order_state")) or (
+            self.r.kind == "details" and not self.d.get("cart_changed", True)
+        )
         if self.notes("drink_replaced"):
             out.append(
                 tr("Чайных напитков здесь нет, поэтому предлагаю другое.", "Мұнда шай жоқ, сондықтан басқасын ұсындым.")
@@ -848,7 +954,7 @@ class _Text:
     def question(self) -> None:
         r, d, tr = self.r, self.d, self.tr
         pending = r.questions or d.get("pending", [])
-        if r.kind in ("confirmed", "already_confirmed", "cancelled"):
+        if r.kind in ("confirmed", "already_confirmed", "cancelled") or d.get("order_state") == "sent":
             return
         if d.get("edit") or "no_more_options" in self.codes:
             self.block(
@@ -919,7 +1025,7 @@ def render(reply: Reply) -> str:
     text.problems()
     text.info()
     text.intro()
-    if reply.kind == "confirmed":
+    if reply.kind == "confirmed" or reply.data.get("order_state"):
         text.order()
         text.times()
     else:

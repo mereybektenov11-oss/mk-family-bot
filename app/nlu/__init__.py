@@ -263,6 +263,7 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
         elif base.dish_query:
             patch.pop("also", None)  # the rules have already split the dishes
         merged = patch | known
+    asked(merged, base, model)
     if base.action == "cancel" and model.action in ("add", "remove", "answer", "checkout", "show_cart"):
         merged |= {key: patch[key] for key in ("action", "dish_query", "quantity", "also") if key in patch}
     edits(merged, patch, base, model, ctx)
@@ -274,6 +275,28 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
     if "confirm" in ctx.pending and merged.get("yes_no") == "yes" and (model.yes_no == "no" or CHANGES & patch.keys()):
         merged.pop("yes_no")  # "да, но две порции" changes the order first
     return merged
+
+
+# A message with one of these says what to do: it is not only a question.
+STATED = ("dish_query", "yes_no", "option", "address", "replace", "change", "time", "people", "budget_kzt", "cuisine")
+
+
+def asked(merged: dict[str, Any], base: Intent, model: Intent) -> None:
+    """The model names the question the rules missed, but never in place of something the guest said to do."""
+    if base.inquiry == "unlisted" and model.dish_query:  # the rules did not know the word, the model names a dish
+        merged.pop("inquiry", None)
+        merged["action"] = model.action
+        return
+    if base.inquiry:
+        return
+    merged.pop("inquiry", None)
+    if not model.inquiry or model.action != "info":
+        return
+    if base.action in ("add", "remove", "cancel", "operator", "checkout") or any(
+        getattr(base, key) not in (None, []) for key in STATED
+    ):
+        return
+    merged |= {"action": "info", "inquiry": model.inquiry}
 
 
 def in_cart(query: str, ctx: NluContext) -> bool:

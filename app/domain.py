@@ -120,6 +120,13 @@ class TimeWish(BaseModel):
     date: str | None = Field(default=None, max_length=5, description="31-12, or wd1..wd7, or +2 for послезавтра.")
 
 
+# What a message asks about, when it is a question rather than a change of the order.
+Inquiry = Literal[
+    "area", "how", "popular", "branches", "documents", "privacy", "portion", "composition",
+    "order", "eta", "delivery", "payment", "menu", "unlisted", "heat",
+]  # fmt: skip
+
+
 class DishWish(BaseModel):
     """One more dish named in the same message: "плов и два чая"."""
 
@@ -144,9 +151,7 @@ class Intent(BaseModel):
     last_quantity: int | None = Field(default=None, ge=1, le=100, exclude=True)
     repaired_dish: bool = Field(default=False, exclude=True)
     choice_words: list[str] = Field(default_factory=list, exclude=True)
-    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy", "portion", "composition"] | None = (
-        None
-    )
+    inquiry: Inquiry | None = None
     pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     places: list[RestaurantName] = Field(default_factory=list, exclude=True, description="Two restaurants at once.")
@@ -319,6 +324,8 @@ class SessionState(BaseModel):
     steps_asked: list[Pending] = Field(default_factory=list)
     order_seq: int = 0
     last_order_number: int | None = None
+    last_order: Quote | None = Field(default=None, description="The accepted order: questions about it are answered.")
+    promised: Quote | None = Field(default=None, description="The last quote shown: its time holds while possible.")
 
 
 # --- Reply -------------------------------------------------------------------------------------
