@@ -144,7 +144,7 @@ _FOOD = set(
 )
 _AROUND_ORDER = _AGAIN | _AROUND | {"да", "к"}
 _REMOVE = {"убери", "уберите"}
-_UNCLEAR = {"не", "нет", "без", "где", "есть", "надо", "нужно", "хочу"}
+_UNCLEAR = {"не", "нет", "без", "где", "есть"}
 _NOT_WANTED = r"(?:не надо|не нужно|не нужна|не нужен|не хочу|нет)"
 _SOMETHING = r"\bч(?:то|его)-(?:то|нибудь)\b"
 
@@ -169,13 +169,13 @@ def at_address(text: str) -> Intent | str | None:
         return ask
     plain = " ".join(words)
     food = rf"((?:кока )?(?:{'|'.join(foods)}))"
-    refused = re.fullmatch(rf"(?:{_NOT_WANTED}|без) {food}|{food} {_NOT_WANTED}", plain)
-    # "нет, колу" is a choice, not a refusal: the comma tells them apart.
-    if refused and not re.match(r"\s*нет\s*[,.!]", low):
+    refused = re.fullmatch(rf"(?:не надо|не нужно|не нужна|не нужен|не хочу|без) {food}|{food} {_NOT_WANTED}", plain)
+    # "нет колу" is no refusal: it is "no, a cola" without the comma.
+    if refused:
         return Intent(action="remove", dish_query=refused[1] or refused[2])
     if "где" in words:
         return Intent(action="info", inquiry="my_order")
-    if _UNCLEAR & set(words):
+    if _UNCLEAR & set(words) or "?" in low:
         return ask
     counted = {word: "чай" for word in ("чая", "чаю")}  # the rules do not count "2 чая"
     counted |= {word: str(value) for word, value in NUMBERS.items() if word not in _FOOD}
