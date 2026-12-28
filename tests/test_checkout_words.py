@@ -100,3 +100,8 @@ def test_closed_is_said_once() -> None:
     reply = Chat(now=at(0, 30, day=29)).say("самовывоз из Friday в 1:45")
     assert reply.text.lower().count("закрыт") == 1, reply.text
     assert {raw()[line.item_id]["restaurant"] for line in reply.lines} <= {"Friday"}
+
+
+def test_a_vegetarian_wish_does_not_hide_a_fish_allergy() -> None:
+    reply = Chat().say("на двоих без мяса, у меня аллергия на рыбу")
+    assert "рыб" in reply.text.lower()

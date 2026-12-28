@@ -447,9 +447,10 @@ class _Turn:
             if _meats(item.name) and _meats(item.description) - _meats(item.name):
                 self.note("same_text_operator", item)
         told = any(n.code == "allergy_operator" for n in r.notes)
-        unknown = one_each([*x.exclude, *([] if told else x.allergies)])
-        if x.vegetarian:  # "етсіз" is one wish: the diet warning below already covers it
-            unknown = [word for word in unknown if not re.match("мяс|рыб|куриц|морепрод", word)]
+        # "етсіз" is one wish: the diet warning below covers it. An allergy is never dropped this way.
+        diet = x.vegetarian
+        exclude = [word for word in x.exclude if not (diet and re.match("мяс|рыб|куриц|морепрод", word))]
+        unknown = one_each([*exclude, *([] if told else x.allergies)])
         if r.options and unknown and not r.data.get("restricted"):
             self.note("composition_unknown", word=", ".join(unknown))
         if r.options and (x.vegetarian or any(o.veg_items for o in r.options)) and not r.data.get("restricted"):
