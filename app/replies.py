@@ -375,7 +375,7 @@ class _Text:
                 )
             case "fallback":
                 pending = d.get("pending", [])
-                listed = d.get("steps") or d.get("count")
+                listed = d.get("steps") or d.get("count") or d.get("consent")
                 example = EXAMPLES.get(pending[0], ("", ""))[self.kk] if pending and not listed else ""
                 if d.get("repeat"):
                     self.block(tr("Всё ещё не понял, простите.", "Кешіріңіз, әлі түсінбедім."), example)
@@ -738,6 +738,14 @@ class _Text:
         elif steps := d.get("steps"):
             self.block(QUESTIONS[pending[0]][self.kk], *(f"{n}. {title}" for n, title in enumerate(steps, 1)))
             self.block(tr("Напишите номер.", "Нөмірін жазыңыз."))
+        elif d.get("consent"):
+            self.block(
+                QUESTIONS["confirm"][self.kk],
+                tr(
+                    "Напишите «да», чтобы заказать, или «отмена».",
+                    "Растау үшін «иә», тоқтату үшін «бас тарту» деп жазыңыз.",
+                ),
+            )
         elif d.get("count"):
             self.block(QUESTIONS["people"][self.kk], tr("Напишите число, например 4.", "Санын жазыңыз, мысалы 4."))
         elif pending:
