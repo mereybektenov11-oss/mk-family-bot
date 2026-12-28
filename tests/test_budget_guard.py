@@ -106,3 +106,54 @@ def test_one_drink_for_all_stays_one() -> None:
     chat.say("нет")
     chat.say("один компот из сухофруктов на всех")
     assert dict(cart(chat))["Компот из сухофруктов"] == 1
+
+
+def waiting() -> Chat:
+    chat = Chat()
+    chat.say("два чайханских плова, потолок 6780")
+    chat.say("нет")
+    chat.say("ещё один")
+    return chat
+
+
+@pytest.mark.parametrize("text", ["до 15000, у меня аллергия на орехи", "нет, у меня аллергия на арахис"])
+def test_an_allergy_said_with_the_answer_is_not_lost(text: str) -> None:
+    chat = waiting()
+    chat.say(text)
+    assert chat.state.slots.allergies and any("Аллергия" in note for note in chat.state.operator_notes)
+
+
+@pytest.mark.parametrize("text", ["отмените заказ, 15000 это слишком", "позовите оператора, у меня есть 15000"])
+def test_a_sum_said_with_another_request_is_not_consent(text: str) -> None:
+    chat = waiting()
+    chat.say(text)
+    assert spent(chat) <= 6780
+
+
+def test_a_bare_new_number_voids_the_announced_total() -> None:
+    chat = Chat()
+    chat.say("плов чайханский")
+    chat.say("нет")
+    chat.say("самовывоз в 19:00 картой")
+    assert chat.state.quote
+    chat.say("передумал, давай три")
+    chat.say("да")
+    assert not chat.orders
+
+
+def test_a_held_change_leaves_no_note_for_the_kitchen() -> None:
+    chat = Chat()
+    chat.say("один чайханский плов до 3390")
+    notes = list(chat.state.operator_notes)
+    assert chat.say("добавь еще один плов без лука").kind == "over_budget"
+    assert [n for n in chat.state.operator_notes if "лук" in n] == [n for n in notes if "лук" in n]
+    chat.say("да")
+    assert any("лук" in n for n in chat.state.operator_notes)
+
+
+def test_yes_to_the_offered_drink_does_not_accept_more_portions() -> None:
+    chat = Chat()
+    reply = chat.say("один чайханский плов до 3390")
+    assert reply.upsell
+    chat.say("да, и плова три")
+    assert spent(chat) <= 3390 + reply.upsell[0].amount

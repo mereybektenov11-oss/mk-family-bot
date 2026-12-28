@@ -1183,6 +1183,7 @@ class _Turn:
         if i.remark:
             self.remark(i.remark)
         if i.count_unclear and s.cart and s.stage not in ("handed_off", "cancelled"):
+            s.quote, s.pending, s.options, s.stage = None, [], [], "details"  # an old yes must not confirm it
             self.cart()
             r.data["count_unclear"] = i.count_unclear
             return self.finish("question")
@@ -1640,7 +1641,12 @@ def _sum(menu: Menu, lines: list[CartLine]) -> int:
 
 def _settle_budget(menu: Menu, s: SessionState, held: HeldCart, intent: Intent, now: datetime) -> StepResult | None:
     """ "да" right after the question, or the new sum named, takes exactly that change. Anything else drops it."""
-    named = bool(intent.budget_kzt and intent.budget_kzt >= held.total and not intent.dish_query)
+    # Anything more than an answer (an allergy, a wish, another request) goes the usual way and drops the change.
+    if intent.action not in ("answer", "recommend", "checkout", "unknown") or intent.dish_query or intent.remark:
+        return None
+    if intent.allergies or intent.exclude or intent.vegetarian is not None or intent.spicy != "unknown":
+        return None
+    named = bool(intent.budget_kzt and intent.budget_kzt >= held.total)
     agreed = intent.yes_no != "no" and (intent.yes_no == "yes" or intent.consent or named)
     if not agreed and intent.yes_no != "no":
         return None
@@ -1648,6 +1654,8 @@ def _settle_budget(menu: Menu, s: SessionState, held: HeldCart, intent: Intent, 
     if agreed:
         s.cart, s.later, s.counted_for = held.cart, held.later, held.counted_for
         s.slots.budget_kzt, s.slots.budget_scope = held.total, "total"
+        s.operator_notes = list(dict.fromkeys([*s.operator_notes, *held.operator_notes]))
+        s.slots.restaurant, s.dish_queue = held.restaurant or s.slots.restaurant, held.dish_queue
     if s.cart or s.later:
         return turn.details()
     turn.r.data["edit"] = True
@@ -1664,8 +1672,22 @@ def _within_budget(menu: Menu, before: SessionState, result: StepResult, intent:
         return result
     # The excess of the offered drink or dessert was named with the offer, so a plain "да" accepts it.
     if before.pending == ["upsell"] and not intent.dish_query and (intent.yes_no == "yes" or intent.option == 1):
-        return result
-    held = HeldCart(cart=s.cart, later=s.later, total=total, counted_for=s.counted_for)
+        offered = sum(menu.line(item_id, 1).amount for item_id in before.upsell_items)
+        if total <= old + offered:
+            return result
+    held = HeldCart(
+        cart=s.cart,
+        later=s.later,
+        total=total,
+        counted_for=s.counted_for,
+        operator_notes=s.operator_notes,
+        restaurant=s.slots.restaurant,
+        dish_queue=s.dish_queue,
+    )
+    # The kitchen hears nothing about a dish not yet agreed to; what the guest said about themselves stays.
+    said = [n for n in s.operator_notes if n.startswith(("Аллерг", "Просьба гостя: "))]
+    s.operator_notes = list(dict.fromkeys([*before.operator_notes, *said]))
+    s.slots.restaurant, s.dish_queue = before.slots.restaurant, before.dish_queue
     s.cart, s.later, s.counted_for = before.cart, before.later, before.counted_for
     s.upsell_offered, s.upsell_items = before.upsell_offered, before.upsell_items
     s.held_cart, s.quote, s.options, s.deferred_choices, s.cart_edit = held, None, [], [], None

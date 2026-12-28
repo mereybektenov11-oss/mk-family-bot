@@ -318,6 +318,9 @@ class HeldCart(BaseModel):
     later: list[CartLine] = Field(default_factory=list)
     total: int
     counted_for: int | None = None
+    operator_notes: list[str] = Field(default_factory=list)
+    restaurant: RestaurantName | None = None
+    dish_queue: list[DishWish] = Field(default_factory=list)
 
 
 class SessionState(BaseModel):
