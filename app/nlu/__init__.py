@@ -116,10 +116,10 @@ def unbranded(text: str) -> str:
 def named(text: str) -> bool:
     """ "Я Айгуль", "везите на Маресьева": a capital letter on an unknown word that does not open a sentence."""
     from app.nlu import lexicon as lex
-    from app.nlu.rules import RU_WORDS, before_number
+    from app.nlu.rules import RU_WORDS, ZONE, before_number
     from app.text import fold
 
-    known = "|".join((*lex.RESTAURANTS.values(), *lex.CUISINES.values(), lex.FOOD, lex.PREFERENCE, RU_WORDS))
+    known = "|".join((*lex.RESTAURANTS.values(), *lex.CUISINES.values(), lex.FOOD, lex.PREFERENCE, RU_WORDS, ZONE))
     capital = r"[А-ЯЁӘҒҚҢӨҰҮҺІA-Z]"
     words = re.findall(rf"(?<=[^\s.!?\n])[ \t]+({capital}\w{{2,}})", text)  # not the first word of a sentence
     words += re.findall(rf"(?:^|[.!?\n])\s*({capital}\w{{2,}})\s*(?=[-.!?,;:\n—–]|$)", text)  # "Здравствуйте. Айгуль"
@@ -209,7 +209,8 @@ CHANGES = {"quantity", "additive", "corrected", "replace", "dish_query", "time",
 
 
 def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: bool) -> dict[str, Any]:
-    from app.nlu.rules import real_dish
+    from app.nlu.rules import partial, real_dish
+    from app.text import fold
 
     known = base.model_dump(exclude_defaults=True)
     patch = model.model_dump(exclude_defaults=True, exclude={"lang", "address", "option", "consent", "keep_only"})
@@ -219,6 +220,9 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
         return known  # both read a consent
     if "payment" not in ctx.pending and not ctx.has_cart:
         patch.pop("payment", None)
+    if model.people and not base.people and partial(fold(text)):
+        model = model.model_copy(update={"people": None})  # "у одного аллергия": the group stays
+        patch.pop("people", None)
     if model.yes_no and not may_answer(model, base, text, ctx):
         patch.pop("yes_no")
     if not ctx.has_cart:

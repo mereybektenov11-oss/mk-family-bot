@@ -53,9 +53,28 @@ class GeminiWriter:
 
 CALLS_A_DAY = 40  # the live chat needs the free quota more than the dashboard does
 NAME = re.compile(r"«[^»]*»")
-# Claims that the facts never make, so the text must not make them either.
-INVENTED = re.compile(r"!|%|процент|половин|вдвое|втрое|вырос|рост|сниз|упал|больше|меньше|рекоменд|стоит|нужно", re.I)
 DENIAL = re.compile(r"\b(?:не|ни|нет|без|никто|никогда)\b", re.I)
+# What each conclusion is about, in the words the model may choose from: "реже всего" or "отказались" is not it.
+TOPICS = {
+    "Средний чек": r"средн\w* чек\w*",
+    "Чаще всего": r"чаще всего|больше всего|чаще других|популярн\w*|лидер\w*|хит\w*",
+    "Самый загруженный": r"загруженн\w*|пик\w*|больше всего|наибольш\w*",
+    "На допродажу": r"соглас\w*|принял\w*|воспользова\w*|откликну\w*",
+    "[A] не заказали": r"(?:не|ни разу не) (?:был\w* )?(?:заказ\w*|выбра\w*|выбирал\w*|купил\w*|покупал\w*)",
+    "Искали": r"(?:не|ни разу не) (?:был\w* )?(?:нашл\w*|найд\w*|наш[её]л|смогли найти)",
+}
+# Any other word may carry a claim that the fact does not make: a comparison, a reason, a judgement.
+PLAIN = re.compile(
+    r"в|во|на|из|с|со|к|о|об|от|по|при|за|и|а|но|хотя|что|как|его|её|ее|их|этом|этого|эту|это|был\w*|есть|"
+    r"составля\w*|составил\w*|равен|явля\w*|станов\w*|стал\w*|приход\w*|пришл\w*|оформ\w*|сдела\w*|зафиксирова\w*|получ\w*|"
+    r"общ\w*|всего|итог\w*|числ\w*|количеств\w*|объ[её]м\w*|раз\w{0,2}|порци\w*|заказ\w*|отмен\w*|отмен[её]нн\w*|позици\w*|блюд\w*|"
+    r"ресторан\w*|меню|гост\w*|клиент\w*|пользовател\w*|покупател\w*|посетител\w*|люди|бот\w*|предлага\w*|предлож\w*|"
+    r"допродаж\w*|случа\w*|час\w*|врем\w*|нагрузк\w*|сам\w{2,3}|наиболее|ни|не|нет|без|искал\w*|запрос\w*|запрашива\w*",
+    re.I,
+)
+
+
+AMOUNT = re.compile(r"(\d[\d ]*) ₸")
 
 
 def hide_names(fact: str) -> str:
@@ -68,12 +87,19 @@ def show_names(text: str, fact: str) -> str:
     """The model's text with the names in place. Raises when the text says something that the fact does not."""
     names = NAME.findall(fact)
     marks = [f"[{letter}]" for letter in "ABCDEF"[: len(names)]]
+    plain = hide_names(fact)
+    topic = next(words for start, words in TOPICS.items() if plain.startswith(start))
+    left = re.sub(topic, " ", text, flags=re.I)
+    known = set(re.findall(r"[^\W\d_]+", plain.lower()))
     honest = (
         len(text) <= 180
         and sorted(re.findall(r"\[[^\]]*\]", text)) == marks
-        and numbers(text) == numbers(hide_names(fact))
-        and not INVENTED.search(text)
-        and bool(DENIAL.search(text)) == bool(DENIAL.search(hide_names(fact)))
+        and numbers(text) == numbers(plain)
+        and AMOUNT.findall(text.replace("\u00a0", " ")) == AMOUNT.findall(plain.replace("\u00a0", " "))
+        and re.search(topic, text, re.I) is not None
+        and all(w.lower() in known or PLAIN.fullmatch(w) for w in re.findall(r"[^\W\d_]+", left.replace("[A]", " ")))
+        and not re.search(r"[!%]", text)
+        and bool(DENIAL.search(text)) == bool(DENIAL.search(plain))
     )
     if not honest:
         raise ValueError
@@ -126,7 +152,7 @@ def conclusions(m: dict[str, Any]) -> list[tuple[str, str]]:
     found = [(f"Средний чек {money(m['average'])} ₸, заказов без отмен {m['count']}.", "Сумма заказов ÷ число заказов")]
     if m["sold"]:
         top = m["sold"][0]
-        text = f"Чаще всего берут «{top['name']}» из {top['restaurant']}, порций: {top['sold']}."
+        text = f"Чаще всего берут {quoted(top['name'])} из {top['restaurant']}, порций: {top['sold']}."
         found.append((text, "Количество по блюду в заказах без отмен"))
     if m["hours"]:
         hour, orders = max(m["hours"].items(), key=lambda pair: pair[1])
@@ -135,12 +161,17 @@ def conclusions(m: dict[str, Any]) -> list[tuple[str, str]]:
         found.append((f"На допродажу согласились {m['accepted']} из {m['offered']}.", "Согласились ÷ предложили"))
     if m["unchosen"]:
         shown = m["unchosen"][0]
-        text = f"«{shown['name']}» не заказали ни разу. Сколько раз бот предлагал: {shown['proposed']}."
+        text = f"{quoted(shown['name'])} не заказали ни разу. Сколько раз бот предлагал: {shown['proposed']}."
         found.append((text, "Предложения блюда при нуле продаж"))
     if m["missing"]:
         word, times = next(iter(m["missing"].items()))
-        found.append((f"Искали и не нашли «{word}», раз: {times}.", "Запросы, на которые в меню нет блюда"))
+        found.append((f"Искали и не нашли {quoted(word)}, раз: {times}.", "Запросы, на которые в меню нет блюда"))
     return found
+
+
+def quoted(name: str) -> str:
+    """Quotes inside a name are of the other kind, so the whole name can be found and hidden."""
+    return "«" + name.replace("«", "„").replace("»", "“") + "»"
 
 
 def money(amount: float) -> str:

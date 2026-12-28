@@ -79,6 +79,11 @@ def test_model_words_the_facts_and_never_sees_a_guest() -> None:
         lambda fact: fact + " Это больше обычного.",
         lambda fact: fact.replace("не нашли", "нашли"),
         lambda fact: fact.replace("[A]", "Плов"),
+        lambda fact: fact.replace("Чаще всего", "Реже всего"),
+        lambda fact: fact.replace("согласились", "ответили отказом"),
+        lambda fact: fact.replace("загруженный", "спокойный"),
+        lambda fact: fact.replace("₸", "рублей"),
+        lambda fact: fact + " Это лучше, чем вчера.",
     ],
 )
 def test_false_text_is_replaced_by_the_fact(change: Callable[[str], str]) -> None:

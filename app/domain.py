@@ -349,6 +349,7 @@ NoteCode = Literal[
     "budget_total",  # budget is read as the whole order
     "serves_estimated",  # item: a dish for company, the menu gives only its weight
     "serves_stated",  # item, amount: the menu itself says how many people it is for
+    "recount_over_budget",  # the new portions cost this much more than the budget
     "recounted",  # amount: portions of the set now match this number of people
     "portions_kept",  # amount: the number of people changed, dishes named by the guest did not
     "no_such_restaurant",  # word

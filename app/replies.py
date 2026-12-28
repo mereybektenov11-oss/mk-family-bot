@@ -282,6 +282,13 @@ class _Text:
                     self.block(
                         tr(f"Пересчитал порции на {_people(n.amount)}.", f"Мөлшерін {n.amount} адамға қайта есептедім.")
                     )
+                case "recount_over_budget":
+                    self.block(
+                        tr(
+                            f"Это на {_money(n.amount or 0)} больше вашего бюджета. Можно убрать что-то из заказа.",
+                            f"Бюджеттен {_money(n.amount or 0)} артық. Тапсырыстан бірдеңе алып тастауға болады.",
+                        )
+                    )
                 case "portions_kept":
                     self.block(
                         tr(

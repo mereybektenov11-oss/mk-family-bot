@@ -497,6 +497,12 @@ class _Turn:
                 return self.offer(_choices(fits, self.menu, wish.quantity or 1), "dish_choice", "dish_choice")
         return self.details()
 
+    def same_dish(self, query: str) -> bool:
+        """The guest names one more kind of the dish that is being chosen: that answers the choice."""
+        offered = [roots(o.lines[0].name) for o in self.s.options]
+        found = [roots(item.name) for item in _search(self.menu, query, None)]
+        return bool(offered and found and frozenset.intersection(*offered, *found))
+
     def recount(self) -> None:
         """A set offered for N people follows the number of people; dishes named by the guest do not."""
         s, new = self.s, self.x.people
@@ -515,6 +521,9 @@ class _Turn:
         s.counted_for = new
         s.quote = None
         self.note("recounted", amount=new)
+        total = sum(self.menu.get(line.item_id).price_kzt * line.qty for line in s.cart)
+        if self.x.budget_total and total > self.x.budget_total:
+            self.note("recount_over_budget", amount=total - self.x.budget_total)
 
     def asked_items(self) -> list[MenuItem]:
         """Dishes a question is about: named ones, else those on the screen."""
@@ -1130,7 +1139,8 @@ class _Turn:
             if s.pending == ["dish_choice"] and not i.replace and i.yes_no != "no":
                 if len(s.deferred_choices) >= 8:
                     return self.offer(s.options, "dish_choice", "dish_choice")
-                s.deferred_choices.append(s.options)
+                if i.additive or not self.same_dish(i.dish_query):
+                    s.deferred_choices.append(s.options)
                 s.options = []
                 s.pending = []
             if i.replace:

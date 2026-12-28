@@ -464,3 +464,74 @@ def test_allergy_of_one_guest_keeps_the_size_of_the_group(text: str) -> None:
 def test_short_name_of_the_bakery() -> None:
     reply = Chat().say("менемен с сыром из Cakes&Bakes")
     assert reply.kind != "not_found" and "Cakes»" not in reply.text
+
+
+@pytest.mark.parametrize(
+    ("text", "people"),
+    [
+        ("Нет, будет трое гостей, аллергия на орехи", 3),
+        ("у четверых аллергия на рыбу", 12),
+        ("один человек с аллергией на орехи", 12),
+        ("нас пятеро, у одного аллергия на рыбу", 5),
+    ],
+)
+def test_part_of_the_group_is_not_the_group(text: str, people: int) -> None:
+    chat = Chat()
+    chat.say("Нас 12, офисный обед, бюджет 40 000 ₸")
+    chat.say(text)
+    assert chat.state.slots.people == people
+
+
+@pytest.mark.parametrize("joint", [", у двоих", " и у двоих", ", а у троих гостей", ", у двоих аллергия"])
+def test_allergies_of_several_guests(joint: str) -> None:
+    chat = Chat()
+    chat.say(f"у одного аллергия на орехи{joint} на рыбу")
+    assert chat.state.slots.allergies == ["орехи", "рыба"] and not chat.state.cart
+
+
+def test_refused_dish_is_not_ordered() -> None:
+    assert Chat().say("шашлық емес, кебаб с фри алайық").lines[0].name == "Кебаб с фри"
+    chat = Chat()
+    chat.say("плов")
+    reply = chat.say("а давайте вместо плова лагман")
+    assert not chat.state.cart and "агман" in reply.text and "Плов" not in reply.text
+
+
+def test_option_named_inside_a_sentence() -> None:
+    chat = Chat()
+    chat.say("Нас двое, хотим азиатское, до 7 000 ₸")
+    second = chat.state.options[1].lines[0].item_id
+    chat.say("мне нравится где воккер, это вроде под номером два")
+    assert chat.state.cart[0].item_id == second
+
+
+@pytest.mark.parametrize("text", ["не в 19, а в 21 давайте", "19-да емес, 21-де болсын"])
+def test_corrected_time(text: str) -> None:
+    chat = Chat()
+    for said in ("шакшука", "нет", "самовывоз", "19:00", "картой"):
+        chat.say(said)
+    chat.say(text)
+    assert chat.state.slots.time and chat.state.slots.time.at == "21:00" and chat.state.cart[0].qty == 1
+
+
+@pytest.mark.parametrize("text", ["Нур-Ситиге", "за городом"])
+def test_suburb_with_an_ending(text: str) -> None:
+    chat = Chat()
+    for said in ("шакшука", "нет", "доставка", text):
+        chat.say(said)
+    assert chat.state.slots.zone == "suburb"
+
+
+def test_food_with_an_allergen_is_refused_not_the_order() -> None:
+    chat = Chat()
+    chat.say("Нас двое, хотим азиатское, до 7 000 ₸")
+    reply = chat.say("жаңғақ бар тағамның бәрін алып тастаңыз, аллергия")
+    assert reply.kind == "proposal" and chat.state.slots.allergies == ["орехи"]
+
+
+def test_new_number_of_guests_over_the_budget() -> None:
+    chat = Chat()
+    chat.say("Нас двое, хотим азиатское, до 7 000 ₸")
+    chat.say("1")
+    reply = chat.say("нас будет четверо, бюджет до 12000")
+    assert "больше вашего бюджета" in reply.text
