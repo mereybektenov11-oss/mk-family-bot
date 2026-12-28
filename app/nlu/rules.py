@@ -1084,6 +1084,10 @@ def allergens(s: str) -> list[str]:
             unknown = named and named["who"] and len(word) > 3 and word not in lex.STOP | lex.NUMBERS.keys()
             if ingredient(word) or (unknown and not find(NO_FOOD, word)):
                 heard.append(word)
+        for m in re.finditer(r"(?<!\w)на (?:(\w+) )?(?=(\w+))", clause):  # "у жены сильная на морскую рыбу"
+            between = m[1] or ""
+            if ingredient(m[2]) and not find(NO_FOOD, between) and between not in lex.NUMBERS and m[2] not in heard:
+                heard.append(m[2])
     return heard
 
 
