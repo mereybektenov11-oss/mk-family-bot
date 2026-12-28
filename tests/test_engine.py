@@ -584,6 +584,9 @@ def test_a_number_of_an_option_is_not_always_a_choice(text: str) -> None:
         "аллергия на орехи. У двоих на рыбу.",
         "один с аллергией на орехи, двое на рыбу",
         "у двух девушек аллергия на рыбу, у одного парня на орехи",
+        "на рыбу аллергия, на орехи тоже",
+        "рыба - аллергия, на орехи тоже",
+        "аллергия на орехи, у жены на рыбу, у остальных нет аллергии",
     ],
 )
 def test_second_allergy_is_not_lost(text: str) -> None:
@@ -597,3 +600,22 @@ def test_another_dish_after_a_refused_one() -> None:
     chat.say("плов")
     reply = chat.say("плов не надо, лагман")
     assert reply.kind == "dish_choice" and all("агман" in o.lines[0].name for o in reply.options)
+
+
+@pytest.mark.parametrize("text", ["аллергия на орехи, хочу на ужин рыбу", "аллергия на орехи, доставка на Рыбачий 5"])
+def test_a_wish_after_an_allergy_is_no_allergy(text: str) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert chat.state.slots.allergies == ["орехи"]
+
+
+def test_unknown_allergen_of_the_second_guest_reaches_the_operator() -> None:
+    chat = Chat()
+    chat.say("аллергия на орехи, у мужа на кинзу")
+    assert len(chat.state.slots.allergies) == 2
+
+
+def test_food_without_an_allergy_is_not_ordered() -> None:
+    chat = Chat()
+    chat.say("аллергия на орехи, на рыбу нет")
+    assert chat.state.slots.allergies == ["орехи"] and not chat.state.cart

@@ -1058,6 +1058,35 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
     return s
 
 
+NO_FOOD = (
+    r"заказ\w*|завтра\w*|сегодня|вечер\w*|утр\w*|обед\w*|ужин\w*|полдник\w*|ноч\w*|час\w*|врем\w*|доставк\w*|самовывоз\w*|адрес\w*|"
+    r"дом\w*|работ\w*|офис\w*|улиц\w*|кажд\w*|все\w*|стол\w*|сумм\w*|столько|кухн\w*|что|перв\w*|втор\w*|десерт\w*|гарнир\w*"
+)
+
+
+def allergens(s: str) -> list[str]:
+    """ "У меня аллергия на орехи, у жены на рыбу и мёд": each clause that only names a food after an allergy counts."""
+    if not find(ALLERGY, s):
+        return []
+    who = rf"(?:у {EATERS}|у \w+|{EATERS}|двое|трое|один|одна)(?: {PERSON}| из \w+| \w+)?"
+    food = r"\w+(?: (?:и|или|и на|или на) \w+)*"
+    also = r"(?:а|и|еще|плюс|также|тоже)"
+    heard = []
+    for part in re.findall(r"[^.!?,;]+", re.sub(r"(?<=\w) (?=и (?:еще )?у \w+)", ",", s)):
+        if find(WISH + "|" + SWAP + "|нет|жок|не|" + HEALTHY, part):
+            continue
+        clause = " ".join(re.findall(r"\w+", part))
+        named = re.fullmatch(
+            rf"(?:{also} )*(?P<who>{who} )?(?:{also} )*(?:на|непереносимост\w*) (?P<food>{food})(?: {also})*", clause
+        )
+        words = re.findall(r"\w+", named["food"] if named else clause if find(ALLERGY, clause) else "")
+        for word in words:
+            unknown = named and named["who"] and len(word) > 3 and word not in lex.STOP | lex.NUMBERS.keys()
+            if ingredient(word) or (unknown and not find(NO_FOOD, word)):
+                heard.append(word)
+    return heard
+
+
 def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     if m := find(
         NOT_SPICY,
@@ -1104,14 +1133,9 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         if name not in target and len(target) < 10 and name not in ("разницы", "острого", "скидки", "скидок"):
             target.append(name)
 
-    heard: list[str] = []
-    if (told := find(ALLERGY, s)) and not find(SWAP, s) and not find(HEALTHY, s):
-        # "у меня аллергия на орехи, у жены на рыбу": every food named this way counts, a false alarm is no harm
-        for m in re.finditer(r"(?<!\w)(?:на|непереносимост\w*) (?:\w+ )?(\w+)", s[told.start() :]):
-            words = m[0].split()[1:]
-            for word in words:
-                if ingredient(word):
-                    heard.append(word)
+    heard = allergens(s)
+    if find(ALLERGY, s):  # "аллергия на орехи, на рыбу нет": fish is neither an allergen nor an order
+        s = re.sub(r"(?<!\w)на \w+ (?:нет|жок)(?!\w)(?! аллерг)", lambda m: " " * len(m[0]), s)
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
