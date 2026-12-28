@@ -15,7 +15,7 @@ RESTAURANTS: dict[RestaurantName, str] = {
     "Wok Point": r"(?:wok|вок)[ -]?(?:point|по[ий]нт[аеу]?)",
     "Friday": r"friday|фра[йи]д[еэ][ийяе]?",
     "NAN Cakes&Bakes": r"(?:(?:nan|нан)\s+)?(?:cakes|ке[ий]кс)\s*(?:&|and|энд|и)\s*(?:bakes|бе[ий]кс)|"
-    r"(?:nan|нан)\s+(?:cakes|ке[ий]кс)(?:\s*&\s*(?:bakes|бе[ий]кс))?|nan|(?<=в )нан|(?<=из )нан|^нан(?=\s*:)",
+    r"(?:nan|нан)\s+(?:cakes|ке[ий]кс)(?:\s*&\s*(?:bakes|бе[ий]кс))?|nan|(?<=в )нан|(?<=из )нан|нан(?=-?нан(?!\w))|^нан(?=\s*:)",
     "Sarqyt": r"sar[qk][yi]t|сарк[ыи]т[аеу]?",
     "Traveler's Coffee": r"(?:travell?(?:er['’]?s)?|тр[еэа]вел+[еэ]?р?с?[аеу]?)(?:\s+(?:coffee|кофе))?",
 }

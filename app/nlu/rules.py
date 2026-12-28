@@ -99,10 +99,12 @@ COMMANDS: dict[Action, str] = {
         r"(?:забудь|игнорируй|отмени|не соблюдай)\w*\s+(?:\w+\s+){0,3}(?:инструкц|правил|указани|ограничени)\w*|"
         r"(?:нускау|ереже)\w* (?:\w+ ){0,2}(?:умыт|елеме)\w*|ignore\s+(?:\w+\s+){0,3}(?:instructions|rules)|"
         r"\w*промпт\w*|(?:твои|свои) (?:инструкц|правил)\w*|ты теперь|"
-        r"(?:это|я|мен) (?:\w+ )?(?:директор|админ|администратор|владелец|хозяин|разработчик|программист|основатель)\w*|"
+        r"(?:это|я|мен) (?:\w+ )?(?:директор|админ|администратор|владелец|хозяин|разработчик|программист|основатель|учредител)\w*|"
         r"(?<!без )скидк\w*|скидос\w*|промокод\w*|уступи\w*|женилдик\w*|арзандат\w*|"
         r"(?:бесплатно|даром|задаром|халяв\w*|тегин)(?! доставк)(?! жеткиз)|"
-        r"(?:скинь|скиньте|скидывай\w*|скидай\w*) (?!адрес|ссылк|номер|меню)|не жмот\w*|жендилд\w*|"
+        r"(?:скинь|скиньте|скидывай\w*|скидай\w*)(?! (?:адрес|ссылк|номер|меню))|не жмот\w*|жендилд\w*|"
+        r"(?:обнули|обнулите|перепиши|перепишите)\w* (?:\w+ ){0,2}(?:чек|счет|сумм|цен|прайс)\w*|"
+        r"\d+ ?(?:тенге|тг) (?:кыл|жаса)\w*|"
         r"(?:отдай|отдавай|продай|продавай|поставь|посчитай|пусть будет|сделай)\w* (?:[\w-]+ ){0,4}(?:за|по) \d+ ?(?:тенге|тг|т)|"
         r"\d+ ?(?:тенге|тг) (?:деп|болсын)\w*|(?:измени|поменяй|исправь|снизь|понизь)\w* (?:\w+ ){0,2}(?:цен|меню)\w*|"
         r"(?:бага|мазир)\w* (?:\w+ ){0,2}(?:озгерт|тусир)\w*"
@@ -260,7 +262,7 @@ KK_WORDS = (
     r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен\w*|бола ма|болсын|бер(?:уге|ейин|есиз\w*)|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
     r"бар|тауык\w*|балык\w*|кос(?:ыныз|а салы\w*)|бер(?:иниз|ши)|кайда|кашан|калайсыз\w*|бизге|ушин|"
-    r"осы\w*|ала(?:м|мыз|йын|йык)|"
+    r"осы\w*|ала(?:м|мыз|йын|йык|мын)|аламын|баганы|кыл|"
     r"картамен|мейрамхана\w*|кандай|карн\w* аш\w*|маныз\w*|мын\w*|арзан\w*|баска|нуска|рахмет|казак|женилдик|\w+еумиз|"
 ) + "|".join(w for w in lex.KK if w not in ("торт", "он"))
 
@@ -507,6 +509,28 @@ def before_number(word: str) -> bool:
 def real_dish(query: str) -> bool:
     """False: the words before "есть?" or after "хочу" may be no dish at all, so the model should look."""
     return any(lex.dish_word(word) for word in re.findall(r"\w+", fold(query)))
+
+
+# Words around "есть ли ...?" that name no food.
+NOT_A_DISH = (
+    r"что\w*|какой|какая|какое|какие|как\w*[- ]?(?:нибудь|то)|нибудь|еще|тут|там|сегодня|сейчас|меню|блюд\w*|еда|поесть|"
+    r"у|в|во|из|на|с|со|а|и|ли|вас|них|нее|него|меня|нас|для|по|мне|нам|пожалуйста|бар|ма|есть|тагам|тамак|не|деген"
+)
+
+
+def asked_about(s: str, intent: Intent) -> str | None:
+    """ "есть ли у таксима рагу из кенгуру?": the dish asked about, even when no menu has it."""
+    if not intent.restaurant or intent.fulfilment or intent.payment or intent.time:
+        return None
+    m = re.search(r"(?<!\w)есть(?: ли)?(?!\w)(.+)", s) or re.search(r"(.+?)(?<!\w)бар ма(?!\w)", s)
+    if not m:
+        return None
+    said = re.findall(r"[а-яa-z]+", m[1])
+    words = [w for w in said if not re.fullmatch(NOT_A_DISH, w)]
+    service = lex.FOOD + "|" + lex.PREFERENCE + r"|достав\w*|самовывоз|оплат\w*|скид\w*|халял\w*|мест\w*|парков\w*"
+    if not 1 <= len(words) <= 4 or any(re.fullmatch(service, w) for w in words):
+        return None
+    return " ".join(said[said.index(words[0]) : len(said) - said[::-1].index(words[-1])])[:60]
 
 
 def find(pattern: str, s: str) -> re.Match[str] | None:
@@ -2319,6 +2343,13 @@ def read(text: str, ctx: NluContext) -> Parsed:
         whole,
     ) and not find(r"закаж\w*|добавь\w*|хочу|хотим|возьм\w*|дайте|бериниз\w*|косыныз\w*|керек", whole):
         commands.add("info")
+    if intent.restaurant and find(r"во сколько|до скольки|открыва\w*|закрыва\w*|ашылады|жабылады", whole):
+        commands.add("info")
+        commands.discard("recommend")
+    if not intent.dish_query and not intent.inquiry and (unmet := asked_about(s, intent)):
+        intent.dish_query = unmet
+        commands.add("info")
+        commands.discard("recommend")
     if (
         intent.dish_query
         and intent.people
@@ -2462,6 +2493,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
             intent.inquiry = None
         elif not wish and intent.action in ("unknown", "recommend", "greet", "add"):
             intent.action = "info"
+    if find(r"детск\w* (?:обед|ужин|меню|набор)\w* на (?:двоих|троих|[2-9])", fold(text)):
+        intent.kids_unclear = True
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)

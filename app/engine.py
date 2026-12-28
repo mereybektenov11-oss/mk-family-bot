@@ -52,12 +52,18 @@ def _plan(menu: Menu, key: str, closed: frozenset[RestaurantName], cheap: bool, 
 MAX_WORDS, MAX_WORD, MAX_NOTES = 20, 40, 30
 
 
+# A kind of dish a restaurant sells under other names: its cakes are cheesecakes and sponge rolls.
+KINDS = {"торт": r"чизкейк|бисквит"}
+
+
 @lru_cache(maxsize=512)
 def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[MenuItem]:
     """ "обычный" asks for the plainest variant, "-темпура" rules a variant out."""
     unwanted = roots(" ".join(re.findall(r"(?<!\S)-(\w+)", query)))
     found = menu.search(_shown(query), name, len(menu.items))
     found = [item for item in found if not unwanted & roots(item.name)]
+    if not found and name and (kind := KINDS.get(_shown(query))):
+        found = [item for item in menu.of(name) if re.search(kind, f"{item.name} {item.description}", re.I)]
     exact = [item for item in found if roots(item.name) == roots(_shown(query))]
     alike = [item for item in found if roots(item.name.split()[0]) & roots(_shown(query))]
     if exact and exact == alike:
@@ -70,7 +76,10 @@ def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[
 
 def _shown(query: str) -> str:
     """The guest's words without our own marks."""
-    return " ".join(word for word in query.split() if word != "обычный" and not word.startswith("-"))
+    words = [word for word in query.split() if word != "обычный" and not word.startswith("-")]
+    while len(words) > 1 and words[-1] in ("из", "в", "во", "у"):  # left over from "донер из таксима"
+        words.pop()
+    return " ".join(words)
 
 
 def one_each(words: list[str]) -> list[str]:
@@ -446,6 +455,12 @@ class _Turn:
                 self.note("serves_estimated", item)
             if _meats(item.name) and _meats(item.description) - _meats(item.name):
                 self.note("same_text_operator", item)
+        for note in self.s.operator_notes:  # "без лука", and the dish says it has onion: say so before the order
+            if word := note.partition(": без ")[2]:
+                for line in r.lines:
+                    item = self.menu.get(line.item_id)
+                    if roots(note.partition(":")[0]) & roots(item.name) and self.menu.mentions(item, word):
+                        self.note("contains", item, word)
         told = any(n.code == "allergy_operator" for n in r.notes)
         # "етсіз" is one wish: the diet warning below covers it. An allergy is never dropped this way.
         diet = x.vegetarian
@@ -693,11 +708,21 @@ class _Turn:
         i = self.i
         if not i.dish_query or not (i.also or i.places) or i.restaurant or i.replace or self.x.restaurant:
             return None
-        found = [_search(self.menu, query) for query in (i.dish_query, *(wish.query for wish in i.also))]
-        found = [items for items in found if items]
+        asked = [_shown(query) for query in (i.dish_query, *(wish.query for wish in i.also))]
+        found = [_search(self.menu, query) for query in asked]
         if i.places:
-            near = [[item for item in items if item.restaurant in i.places] for items in found]
+            # A dish a named place sells by that name is meant there; a kind ("торт") goes to the place left over.
+            named = [[x for p in i.places for x in _search(self.menu, q, p) if self.menu.search(q, p)] for q in asked]
+            covered = {x.restaurant for items in named for x in items}
+            near = [
+                items or [x for p in i.places if p not in covered for x in _search(self.menu, q, p)]
+                for q, items in zip(asked, named, strict=True)
+            ]
+            for place in i.places:  # a named restaurant with none of the dishes is said, not silently replaced
+                if not any(item.restaurant == place for part in near for item in part):
+                    self.note("not_at_place", word=place)
             found = [part or items for part, items in zip(near, found, strict=True)]
+        found = [items for items in found if items]
         if len(found) < 2:
             return None
         common = set.intersection(*({item.restaurant for item in items} for items in found))
@@ -762,6 +787,9 @@ class _Turn:
         if missing:
             self.missing(q, wanted)
             found = (_search(self.menu, q) or self.menu.similar(q))[:10]
+            if not found and wanted and i.restaurant:  # nothing alike: two real dishes of the place asked about
+                mains = [item for item in self.menu.of(wanted) if item.group == "main"]
+                found = sorted(mains, key=lambda item: item.price_kzt)[:2]
         allowed = [item for item in found if planner.allowed(self.menu, item, x)]
         if found and not allowed:
             if i.action != "info":
@@ -1190,6 +1218,8 @@ class _Turn:
             self.cart()
             r.data["count_unclear"] = i.count_unclear
             return self.finish("question")
+        if i.kids_unclear:
+            self.note("kids_unclear")
         if i.cuisine_asked:
             self.note("cuisine_nearest", word=i.cuisine_asked)
         if i.bad_people:
