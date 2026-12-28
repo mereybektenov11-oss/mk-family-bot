@@ -238,3 +238,10 @@ def test_pages_are_square_white_and_safe(page: str) -> None:
     assert "innerHTML" not in html and "/static/admin.css" in html and 'class="flow"' in html
     assert "backdrop-filter" in css and "/static/avatar.svg" in html
     assert "border-radius:0" in css and "--page:#FFFFFF" in css and "prefers-reduced-motion" in css
+
+
+def test_quoted_guest_words_are_hidden_with_the_demo_password() -> None:
+    from app.channels.admin import _note
+
+    assert _note("Просьба гостя: позовите Айгуль", True) == "Просьба гостя скрыта"
+    assert _note("Просьба гостя: без лука", False) == "Просьба гостя: без лука"

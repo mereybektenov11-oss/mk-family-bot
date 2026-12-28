@@ -161,6 +161,14 @@ def _photo(item_id: str) -> str | None:
     return f"/static/dishes/{item_id}.webp" if item_id in PHOTOS else None
 
 
+def _note(note: str, hide: bool) -> str:
+    if not hide:
+        return note
+    if note.startswith("Просьба гостя: "):
+        return "Просьба гостя скрыта"  # quoted words may hold a name, the demo password is public
+    return mask_numbers(note)
+
+
 def _order(row: OrderRow, hide: bool) -> dict[str, Any]:
     quote = row.quote
     phone = row.session_id.removeprefix("wa:")
@@ -194,7 +202,7 @@ def _order(row: OrderRow, hide: bool) -> dict[str, Any]:
         "at": quote.slot.at,
         "payment": quote.payment,
         "people": quote.people,
-        "notes": [mask_numbers(note) if hide else note for note in quote.operator_notes],
+        "notes": [_note(note, hide) for note in quote.operator_notes],
     }
 
 
