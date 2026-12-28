@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -300,7 +301,8 @@ class Store:
             if not ids:
                 return
             for table in (orders, events_table):
-                conn.execute(table.update().where(table.c.session_id.in_(ids)).values(is_test=True))
+                done = conn.execute(table.update().where(table.c.session_id.in_(ids)).values(is_test=True))
+                logging.getLogger(__name__).warning("Developer talks marked as tests: %s %s", done.rowcount, table.name)
 
     def count_test_orders(self, since: datetime) -> int:
         query = sa.select(sa.func.count()).where(orders.c.created_at >= _utc(since), orders.c.is_test.is_(True))
