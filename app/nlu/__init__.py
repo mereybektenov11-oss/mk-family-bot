@@ -69,6 +69,28 @@ def spelled(word: str) -> bool:
     return word in NUMBERS or word in AMOUNTS
 
 
+def large(word: str, text: str) -> bool:
+    """A house number in words, "маресьев сорок пять": tens or hundreds that count neither money nor people."""
+    from app.nlu.lexicon import HUNDREDS_RU, TENS_KK, TENS_RU
+
+    counted = r"(?: \w+)? (?:тыс\w*|мын|тенге\w*|тг|адам\w*|киси\w*|чел\w*|гост\w*|минут\w*|порци\w*)"
+    return word in {*TENS_RU, *TENS_KK, *HUNDREDS_RU} and not re.search(rf"\b{word}{counted}", text)
+
+
+def unbranded(text: str) -> str:
+    """The text without the names of our restaurants: "Friday-ден 2 бургер" holds no address."""
+    from app.nlu.lexicon import RESTAURANTS
+    from app.text import fold
+
+    s = fold(text)
+    if len(s) != len(text):
+        return text
+    for pattern in RESTAURANTS.values():
+        for m in re.finditer(rf"\b(?:{pattern})\w*(?:-?[дтн][ае]н\b)?", s):
+            text = text[: m.start()] + " " * len(m[0]) + text[m.end() :]
+    return text
+
+
 def named(text: str) -> bool:
     """ "Я Айгуль", "везите на Маресьева": a capital letter on an unknown word that does not open a sentence."""
     from app.nlu import lexicon as lex
@@ -90,6 +112,7 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if "address" in ctx.pending or base.address or sum(ch.isdigit() for ch in text) >= 7:
         return True
+    text = unbranded(text)
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):
         return True
     s = fold(text)
@@ -100,7 +123,7 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     pieces = re.findall(r"[^\W\d_]+|\d+|[\s,.№#-]+|.", s)
     word = ""
     for piece in pieces:
-        if piece.isdecimal() or piece in AMOUNTS or (piece in NUMBERS and STREET_CASE.search(word)):
+        if piece.isdecimal() or large(piece, s) or (piece in NUMBERS and STREET_CASE.search(word)):
             if len(word) > 2 and not before_number(word):
                 return True
             word = ""
