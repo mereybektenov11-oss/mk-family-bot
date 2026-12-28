@@ -1108,7 +1108,7 @@ def allergy_answer(s: str, intent: Intent) -> str:
 def unclear(s: str) -> bool:
     """An allergy next to a denial, an exception or a doubt: the list is read back to the guest."""
     denial = rf"(?:на|от) \w+ (?:\w+ )?{FREE}|\w+(?:ке|ге|ка|га) (?:аллергия\w* )?{FREE}|нет (?:аллергии )?на|нет (?:\w+ )?{ALLERGY}"
-    doubt = r"то ли|морск\w*|" + UNSURE + r"|кроме|вроде|кажется|наверн\w*|возможно|может|мумкин|сиякты|или"
+    doubt = r"то ли|морск\w*(?!\w| рыб)|" + UNSURE + r"|кроме|вроде|кажется|наверн\w*|возможно|может|мумкин|сиякты|или"
     return bool(find(ALLERGY, s) and find(denial + "|" + doubt, s))
 
 
@@ -1193,7 +1193,7 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     if find(ALLERGY, s):  # "аллергия на орехи, на рыбу нет": fish is neither an allergen nor an order
         free = r"(?<=[,.;] )(?:а |бирак )?(?:на \w+ (?:нет|жок)|\w+(?:ке|ге|ка|га) жок)(?!\w)(?! ли| аллерг)"
         s = re.sub(free, lambda m: " " * len(m[0]), s)
-        for m in re.finditer(rf"(?:{ALLERGY}) на (?:все|всю|любые|любую|любой) (\w+)|(?<!\w)морск\w*(?! рыб)", s):
+        for m in re.finditer(rf"(?:{ALLERGY}) на (?:все|всю|любые|любую|любой) (\w+)|(?<!\w)морск\w*(?!\w| рыб)", s):
             record("морепродукты" if "морск" in m[0] else m[1], intent.allergies)
             s = mask(s, m)
     s = allergy(s, record, intent, open_question)
