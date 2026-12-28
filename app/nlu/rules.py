@@ -47,8 +47,8 @@ def agrees(short: str) -> bool:
     first, *rest = re.findall(r"\w+", short) or [""]
     if first not in YES_STRONG | {"иә", "угу"} or len(rest) > 5:
         return False
-    promise = r"(?!\w*(?:май|мей|пай|пей|бай|бей))\w+(?:амын|емин|ймын|ймин|амыз|емиз|ймыз|ймиз)|осы\w*|"
-    return all(w in YES_STRONG | YES_FILL or re.fullmatch(promise + CHOICE_FILL, w) for w in rest)
+    promise = r"(?:келисе|токтай|ала|бере|растай|тандай|макулдай)(?:мын|мин|мыз|миз)|осы(?:ган|ны|нда)?"
+    return all(w in YES_STRONG | YES_FILL or re.fullmatch(promise, w) for w in rest)
 
 
 def chosen(short: str, sets: bool) -> int | None:
@@ -335,7 +335,7 @@ AGREE = (
 OBJECT = (
     r"(?:жаса|раста)ма\w*|(?:бер|жибер|расимде)ме\w*|"
     r"нет|не|жок|емес|без|но|только|лучше|еще|тагы|добав\w*|кос\w*|убер\w*|убра\w*|алып таста\w*|алмастыр\w*|"
-    r"измен\w*|помен\w*|замен\w*|адрес\w*|отмен\w*|бирак|подожд\w*|стоп|потом|сколько|канша|когда|кашан"
+    r"измен\w*|помен\w*|замен\w*|адрес\w*|отмен\w*|бирак|ойлан\w*|озгерт\w*|кут\w*|подума\w*|подожд\w*|стоп|потом|сколько|канша|когда|кашан"
 )
 
 
