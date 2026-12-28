@@ -999,6 +999,11 @@ class _Turn:
             if i.yes_no == "no" and not (i.allergies or i.not_allergic or i.dish_query) and not s.choice_missed:
                 s.choice_missed = True
                 return self.ask_allergies(again=True)
+            if i.allergy_only and not set(i.allergies) <= set(old.allergies):
+                i.allergy_only = False  # "только курицу" is a wish or a new allergen, not a correction of the list
+                if not s.choice_missed:
+                    s.choice_missed = True
+                    return self.ask_allergies(again=True)
             self.settle_allergies()
             i, a = self.i, self.i.action
         if a == "off_topic":

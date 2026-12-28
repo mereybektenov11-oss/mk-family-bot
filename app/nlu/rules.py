@@ -1111,19 +1111,19 @@ def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
     """The guest corrects the list: "только орехи", "на молоко нет", "сүтке жоқ".
 
     The whole message has to be one such correction. Any second thought ("у сына есть", "не помню", "но не ем"),
-    a question or a wish keeps the list: losing a real allergen is worse than keeping an extra one."""
+    an answer about oneself ("у меня только орехи": the list may hold the allergy of a child), a question or a wish keeps the list: losing a real allergen is worse than keeping an extra one."""
     said = re.sub(r"\s+", " ", s).strip(" .!")
     said = re.sub(r"^(?:да|нет|жок|иа)(?:, | (?=на |только |тек ))", "", said)
     if asks or "?" in said:
         return s
     foods = r"(?P<foods>\w+(?:(?:, | и на | и | на | мен | пен | жане )\w+){0,8})"
     none = re.fullmatch(
-        rf"(?:у меня )?(?:аллергии )?на {foods}(?: аллергии)? нет|(?:у меня )?нет аллергии на {foods.replace('foods', 'more')}"
+        rf"(?:аллергии )?на {foods}(?: аллергии)? нет|нет аллергии на {foods.replace('foods', 'more')}"
         rf"|(?P<kk>\w+(?:ке|ге|ка|га)) (?:аллергиям? )?жок",
         said,
     )
     only = re.fullmatch(
-        rf"(?:у меня )?(?:аллергия )?(?:только|тек) (?:аллергия )?(?:на )?{foods}|(?P<kk>\w+(?:ке|ге|ка|га)) гана(?: аллергиям?)?(?: бар)?",
+        rf"(?:аллергия )?(?:только|тек) (?:аллергия )?(?:на )?{foods}|(?P<kk>\w+(?:ке|ге|ка|га)) гана(?: аллергиям?)?(?: бар)?",
         said,
     )
     match = none or only
