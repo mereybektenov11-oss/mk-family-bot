@@ -913,8 +913,31 @@ class _Text:
             self.block(self.pick(("Что хотите заказать? 😋", "Чего вам хочется? 😋"), ("Не тапсырыс бересіз? 😋",)))
 
 
+def _aside(text: _Text) -> str:
+    r, tr, kk = text.r, text.tr, text.kk
+    if text.d.get("wait"):
+        return tr("Хорошо, не тороплю 🙂 Напишите, когда решите.", "Жарайды, асықпаңыз 🙂 Дайын болғанда жазыңыз.")
+    number = f" №{r.order_number}" if r.order_number else ""
+    if text.d.get("ordered"):
+        head = tr(f"Ваш заказ{number} принят.", f"Тапсырысыңыз{number} қабылданған.")
+    else:
+        head = tr("Заказ ещё не подтверждён, вот что в нём:", "Тапсырыс әлі расталмаған, ішінде:")
+    body = [f"*{text.d['restaurant']}*", *_lines(r.lines, r.total, kk, group=False)]
+    for slot in r.slots:
+        when = _date(slot, text.d.get("now"), kk)
+        if slot.fulfilment == "delivery":
+            address = r.quote.address if r.quote else None
+            body.append(tr(f"Доставка: *{when}*", f"Жеткізу: *{when}*") + (f", {address}." if address else "."))
+        else:
+            place = f", {slot.branch}" if slot.branch else ""
+            body.append(tr(f"Самовывоз: *{when}*{place}.", f"Өзіңіз алып кету: *{when}*{place}."))
+    return _fit([head, "\n".join(body)])
+
+
 def render(reply: Reply) -> str:
     text = _Text(reply)
+    if reply.data.get("wait") or reply.data.get("mine"):
+        return _aside(text)
     text.status()
     text.problems()
     text.info()

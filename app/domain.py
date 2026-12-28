@@ -144,9 +144,12 @@ class Intent(BaseModel):
     last_quantity: int | None = Field(default=None, ge=1, le=100, exclude=True)
     repaired_dish: bool = Field(default=False, exclude=True)
     choice_words: list[str] = Field(default_factory=list, exclude=True)
-    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy", "portion", "composition"] | None = (
-        None
-    )
+    inquiry: (
+        Literal[
+            "area", "how", "popular", "branches", "documents", "privacy", "portion", "composition", "wait", "my_order"
+        ]
+        | None
+    ) = None
     pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     places: list[RestaurantName] = Field(default_factory=list, exclude=True, description="Two restaurants at once.")

@@ -24,6 +24,7 @@ class NluContext(BaseModel):
     lang: Lang = "ru"
     pending: list[Pending] = Field(default_factory=list)
     has_cart: bool = False
+    ordered: bool = Field(default=False, description="An order was confirmed in this talk.")
     guided: bool = Field(default=False, description="The question had numbered answers.")
     allergy_open: bool = Field(default=False, description="An allergy was mentioned, but not to what.")
     # For the model only. Dish names come from the menu, guest messages have passed `private`.
@@ -51,6 +52,7 @@ def context(menu: Menu, state: SessionState) -> NluContext:
         lang=state.lang,
         pending=state.pending,
         has_cart=bool(state.cart),
+        ordered=state.stage == "handed_off" and state.quote is not None,
         guided=state.guided,
         allergy_open=UNNAMED in state.slots.allergies,
         cart=[f"{line.item_id} {menu.get(line.item_id).name} x{line.qty}" for line in state.cart[:12]],
@@ -348,7 +350,10 @@ def unlike(base: Intent, model: Intent) -> bool:
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
+    from app.nlu.talk import talk
 
+    if inquiry := talk(text, ctx.has_cart or ctx.ordered):
+        return Intent(action="info", inquiry=inquiry, lang=parse(text, ctx).intent.lang)
     result = parse(text, ctx)
     base = result.intent
     if result.rest:

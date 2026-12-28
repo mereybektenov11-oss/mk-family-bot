@@ -1345,10 +1345,36 @@ class _Turn:
         return self.recommend()
 
 
+def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
+    """An answer beside the order: nothing that was asked or collected changes."""
+    reply = Reply(kind="info", lang=s.lang)
+    if inquiry == "wait":
+        reply.data["wait"] = True
+    else:
+        reply.data["mine"] = True
+        ordered = s.stage == "handed_off"
+        quote = s.quote if ordered or s.stage == "quote" else None
+        if quote:
+            reply.quote, reply.lines, reply.total = quote, quote.lines, quote.total
+            reply.delivery, reply.slots = quote.delivery, [quote.slot]
+        else:
+            reply.lines = [menu.line(line.item_id, line.qty) for line in s.cart]
+            reply.total = sum(line.amount for line in reply.lines)
+        if reply.lines:
+            reply.data["restaurant"] = menu.get(reply.lines[0].item_id).restaurant
+        if ordered:
+            reply.data["ordered"] = True
+            reply.order_number = s.last_order_number
+    reply.text = replies.render(reply)
+    return StepResult(state=s, reply=reply)
+
+
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
+    if intent.inquiry in ("wait", "my_order"):
+        return _aside(menu, s, intent.inquiry)
     food = intent.action == "add" or (
         intent.action == "recommend"
         and any(
