@@ -96,3 +96,35 @@ def test_bad_shape(candidate: dict[str, object]) -> None:
 
     with pytest.raises(LLMOutputError):
         asyncio.run(call(httpx.MockTransport(respond)))
+
+
+def test_spare_model_answers_when_the_quota_is_over() -> None:
+    asked: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path.split("/")[-1].split(":")[0])
+        if asked[-1] == "first":
+            return httpx.Response(429)
+        return httpx.Response(
+            200, json={"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"people":4}'}]}}]}
+        )
+
+    async def run() -> None:
+        provider = GeminiProvider(KEY, "first", 1, httpx.MockTransport(respond), "spare")
+        for _ in range(2):
+            assert (await provider.extract("төртеуміз", NluContext())).people == 4
+        await provider.aclose()
+
+    asyncio.run(run())
+    assert asked == ["first", "spare", "spare"], "an exhausted model rests, so a guest does not wait for it"
+
+
+def test_both_models_over_quota() -> None:
+    async def run() -> None:
+        provider = GeminiProvider(KEY, "first", 1, httpx.MockTransport(lambda _: httpx.Response(429)), "spare")
+        for _ in range(2):
+            with pytest.raises(LLMTransientError):
+                await provider.extract("төртеуміз", NluContext())
+        await provider.aclose()
+
+    asyncio.run(run())

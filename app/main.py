@@ -1,5 +1,6 @@
 """Application wiring."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -13,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import dashboard
-from app.channels import twilio, web, whatsapp
+from app.channels import d360, twilio, web, whatsapp
 from app.channels.limits import SenderLimit
 from app.config import ROOT, Settings, get_settings
 from app.domain import Channel, Reply
@@ -25,12 +26,12 @@ MAX_BODY = 16_384
 
 
 class HideQuery(logging.Filter):
-    """Meta sends the verify token in the query string, the access log must not keep it."""
+    """Meta sends the verify token in the query string, the 360dialog address ends with a secret: keep both out."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple) and len(record.args) == 5:
             client, method, path, *rest = record.args
-            record.args = (client, method, str(path).split("?")[0], *rest)
+            record.args = (client, method, d360.hide_token(str(path).split("?")[0]), *rest)
         return True
 
 
@@ -72,6 +73,12 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                     config.whatsapp_phone_number_id,
                     config.whatsapp_api_version,
                 )
+            state.d360 = None
+            if config.d360_api_key:
+                state.d360 = d360.D360Client(config.d360_api_key.get_secret_value())
+                if config.public_url:  # the guest's messages come to the address where the service runs now
+                    hook = asyncio.create_task(state.d360.set_webhook(config.public_url))
+                    stack.callback(hook.cancel)
             state.twilio = None
             if config.twilio_account_sid and config.twilio_auth_token:
                 state.twilio = twilio.TwilioClient(
@@ -88,7 +95,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                         )
                         stack.push_async_callback(gemini.aclose)
                         providers.append(gemini)
-                state.bot = Bot(load_menu(), db, providers)
+                state.bot = Bot(load_menu(), db, providers, providers[-1] if providers else None)
             else:
                 state.bot = bot
             yield
@@ -98,6 +105,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     application.include_router(dashboard.router)
     application.include_router(whatsapp.router)
     application.include_router(twilio.router)
+    application.include_router(d360.router)
     application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
 
     @application.get("/health")
@@ -106,7 +114,8 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
         return {
             "status": "ok",
             "llm": config.llm_enabled,
-            "whatsapp": config.whatsapp_enabled or config.twilio_enabled,
+            "whatsapp": config.whatsapp_enabled or config.twilio_enabled or config.d360_enabled,
+            "d360": config.d360_enabled,
             "twilio": config.twilio_enabled,
             "storage": application.state.store.engine.dialect.name,
             "commit": (config.commit or "")[:7] or None,

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # The address Twilio calls; Render sets RENDER_EXTERNAL_URL by itself.
     public_url: str | None = Field(default=None, validation_alias=AliasChoices("public_url", "render_external_url"))
 
+    d360_api_key: SecretStr | None = None  # 360dialog Sandbox: comes in WhatsApp after START
+
     dashboard_password: SecretStr | None = None
     commit: str | None = Field(default=None, validation_alias=AliasChoices("render_git_commit", "git_commit"))
     database_url: str = f"sqlite:///{(ROOT / 'data' / 'local' / 'bot.db').as_posix()}"
@@ -46,6 +48,10 @@ class Settings(BaseSettings):
     @property
     def whatsapp_enabled(self) -> bool:
         return all((self.whatsapp_token, self.whatsapp_phone_number_id, self.whatsapp_app_secret))
+
+    @property
+    def d360_enabled(self) -> bool:
+        return self.d360_api_key is not None
 
     @property
     def twilio_missing(self) -> list[str]:

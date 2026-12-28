@@ -74,7 +74,9 @@ def large(word: str, text: str) -> bool:
     from app.nlu.lexicon import HUNDREDS_RU, TENS_KK, TENS_RU
 
     counted = r"(?: \w+)? (?:тыс\w*|мын|тенге\w*|тг|адам\w*|киси\w*|чел\w*|гост\w*|минут\w*|порци\w*)"
-    return word in {*TENS_RU, *TENS_KK, *HUNDREDS_RU} and not re.search(rf"\b{word}{counted}", text)
+    return word in {*TENS_RU, *TENS_KK, *HUNDREDS_RU} and len(re.findall(rf"\b{word}\b", text)) > len(
+        re.findall(rf"\b{word}{counted}", text)
+    )
 
 
 def unbranded(text: str) -> str:
@@ -86,8 +88,8 @@ def unbranded(text: str) -> str:
     if len(s) != len(text):
         return text
     for pattern in RESTAURANTS.values():
-        for m in re.finditer(rf"\b(?:{pattern})\w*(?:-?[дтн][ае]н\b)?", s):
-            text = text[: m.start()] + " " * len(m[0]) + text[m.end() :]
+        for m in re.finditer(rf"\b(?:{pattern})\w{{0,4}}(?:-?[дтн][ае]н\b)?", s):
+            text = text[: m.start()] + "…" * len(m[0]) + text[m.end() :]
     return text
 
 

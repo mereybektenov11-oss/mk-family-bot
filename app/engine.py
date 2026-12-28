@@ -675,6 +675,9 @@ class _Turn:
             if any(self.menu.mentions(item, w) for w in x.allergies):
                 r.data["conflict"] = item.name
                 return self.blocked(item)
+            if x.vegetarian and item.group != "drink" and item.protein != "none":
+                r.data.update(conflict=item.name, conflict_diet=item.protein)
+                return self.blocked(item)
         if not s.upsell_offered and not s.upsell_declined:
             s.upsell_offered = True
             r.upsell = planner.upsell(self.menu, s.cart, x)
@@ -1171,11 +1174,16 @@ class _Turn:
             if s.pending == ["proposal"]:
                 s.counted_for = x.people
             return self.put(chosen, s.pending == ["switch_restaurant"])
+        # "Feed three of us for 500" is a new request, not an answer to "which of these dishes?".
+        # A number of people or a restaurant from the list alone still answers it: "two", "the first, for two of us".
+        elsewhere = i.restaurant and i.restaurant not in {o.restaurant for o in s.options}
+        new_wish = a == "recommend" and not s.cart and not i.option and bool(i.budget_kzt or i.cuisine or elsewhere)
         if (
             s.pending in (["dish_choice"], ["switch_restaurant"])
             and s.options
             and i.yes_no is None
             and a in ("recommend", "answer", "checkout", "another", "cheaper")
+            and not new_wish
         ):
             r.data["saved_details"] = bool(i.address or i.payment or i.time)
             if i.time or i.fulfilment:
