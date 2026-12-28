@@ -375,7 +375,8 @@ class _Text:
                 )
             case "fallback":
                 pending = d.get("pending", [])
-                example = EXAMPLES.get(pending[0], ("", ""))[self.kk] if pending else ""
+                listed = d.get("steps") or d.get("count")
+                example = EXAMPLES.get(pending[0], ("", ""))[self.kk] if pending and not listed else ""
                 if d.get("repeat"):
                     self.block(tr("Всё ещё не понял, простите.", "Кешіріңіз, әлі түсінбедім."), example)
                 else:
@@ -734,6 +735,11 @@ class _Text:
             self.block(tr(f"Уточните, пожалуйста: {one} или {two}?", f"Нақтылаңызшы: {one} ба, әлде {two} ба?"))
         elif len(r.options) == 1 and "switch_restaurant" not in pending:
             self.block(tr("Подойдёт?", "Қолайлы ма?"))
+        elif steps := d.get("steps"):
+            self.block(QUESTIONS[pending[0]][self.kk], *(f"{n}. {title}" for n, title in enumerate(steps, 1)))
+            self.block(tr("Напишите номер.", "Нөмірін жазыңыз."))
+        elif d.get("count"):
+            self.block(QUESTIONS["people"][self.kk], tr("Напишите число, например 4.", "Санын жазыңыз, мысалы 4."))
         elif pending:
             self.block(" ".join(QUESTIONS[q][self.kk] for q in pending))
         elif d.get("conflict"):

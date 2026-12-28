@@ -64,6 +64,8 @@ def check_reply(reply: Reply, state: SessionState | None = None) -> None:
     known |= {value for value in (reply.total,) if value is not None}
     known |= {note.amount for note in reply.notes if note.amount is not None}
     known |= {reply.data["budget"]} if reply.data.get("budget") else set()
+    if reply.data.get("steps"):  # "до 10 000 ₸" is a numbered answer, not a price
+        known |= {5000, 10000, 20000, 50000}
     if reply.delivery:
         known |= {reply.delivery.missing, reply.delivery.subtotal, reply.delivery.free_from}
     if state and state.slots.budget_kzt:

@@ -24,6 +24,7 @@ class NluContext(BaseModel):
     lang: Lang = "ru"
     pending: list[Pending] = Field(default_factory=list)
     has_cart: bool = False
+    guided: bool = Field(default=False, description="The question had numbered answers.")
     allergy_open: bool = Field(default=False, description="An allergy was mentioned, but not to what.")
     # For the model only. Dish names come from the menu, guest messages have passed `private`.
     cart: list[str] = Field(default_factory=list)
@@ -49,6 +50,7 @@ def context(menu: Menu, state: SessionState) -> NluContext:
         lang=state.lang,
         pending=state.pending,
         has_cart=bool(state.cart),
+        guided=state.guided,
         allergy_open=UNNAMED in state.slots.allergies,
         cart=[f"{line.item_id} {menu.get(line.item_id).name} x{line.qty}" for line in state.cart[:12]],
         last_dish=menu.get(state.last_item).name if state.last_item else None,
@@ -93,7 +95,11 @@ def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
     """The rules read it with certainty: a button, a bare yes or no, the value that was just asked for."""
     from app.nlu.rules import real_dish
 
-    if base.inquiry or base.action in ("cancel", "manipulation", "identity", "greet", "thanks", "halal", "restaurants"):
+    if (
+        base.numbered
+        or base.inquiry
+        or base.action in ("cancel", "manipulation", "identity", "greet", "thanks", "halal", "restaurants")
+    ):
         return True
     said = base.model_dump(exclude_defaults=True).keys() - {"lang", "action", "choice_words", "budget_scope"}
     if said and said <= {"yes_no", "option"}:

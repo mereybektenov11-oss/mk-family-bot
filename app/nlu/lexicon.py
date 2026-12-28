@@ -16,7 +16,7 @@ RESTAURANTS: dict[RestaurantName, str] = {
     "Friday": r"friday|фра[йи]д[еэ][ийяе]?",
     "NAN Cakes&Bakes": r"(?:nan|нан)\s+(?:cakes|ке[ий]кс)(?:\s*&\s*(?:bakes|бе[ий]кс))?|nan|(?<=в )нан|(?<=из )нан|^нан(?=\s*:)",
     "Sarqyt": r"sar[qk][yi]t|сарк[ыи]т[аеу]?",
-    "Traveler's Coffee": r"(?:travell?(?:er['’]?s)?|тр[еэ]велл?(?:[еэ]рс?[аеу]?)?)(?:\s+(?:coffee|кофе))?",
+    "Traveler's Coffee": r"(?:travell?(?:er['’]?s)?|тр[еэа]вел+[еэ]?р?с?[аеу]?)(?:\s+(?:coffee|кофе))?",
 }
 # Kazakh case endings after a name: "Friday-ден", "сарқыттан".
 CASE = r"(?:-?(?:дан|ден|тан|тен|нан|нен|да|де|та|те|га|ге|ка|ке))?"

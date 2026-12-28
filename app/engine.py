@@ -35,6 +35,7 @@ from app.domain import (
     TimeWish,
 )
 from app.menu import Menu
+from app.steps import CHOICES, FIRST
 from app.text import fold, roots, tokens
 
 
@@ -106,6 +107,10 @@ def _day(date: str, now: datetime) -> Literal["today", "tomorrow"] | None:
         if date in (f"{day.day}-{day.month}", f"wd{day.isoweekday()}"):
             return cast(Literal["today", "tomorrow"], name)
     return None
+
+
+SLOT = {"budget": "budget_kzt"}
+FOR_PEOPLE = re.compile(r"\bна (?:одного|двоих|троих|четверых|компанию)|\d+ (?:персон|человек|чел)|на \d+")
 
 
 def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
@@ -412,6 +417,15 @@ class _Turn:
             ],
         }
         pending = s.pending[0] if s.pending else ""
+        if s.guided and pending and kind not in ("confirmed", "cancelled"):
+            if pending not in ("proposal", "dish_choice"):
+                s.pending = [pending]
+                r.questions = []
+            r.data["pending"] = s.pending.copy()
+            if pending == "people":
+                r.data["count"] = True
+            elif not (r.options and pending in ("proposal", "dish_choice")):
+                r.data["steps"] = [kk if s.lang == "kk" else ru for _, ru, kk in CHOICES.get(s.pending[0], ())]
         if pending in ("confirm", "switch_restaurant", "upsell", "proposal", "dish_choice"):
             if pending in ("proposal", "dish_choice") and len(s.options) > 1:
                 choices = [(str(k), str(k), str(k)) for k in range(1, len(s.options) + 1)]
@@ -621,6 +635,11 @@ class _Turn:
             self.r.data["restricted"] = True
             self.r.options = _choices(found[:2], self.menu, 1)
             return self.finish("info")
+        if (size := i.people or i.for_people) and len(allowed) > 1 and not missing:
+            # "Ташкентский на двоих" is a name on the menu, not only the number of guests.
+            sized = [item for item in allowed if item.serves == size and FOR_PEOPLE.search(fold(item.name))]
+            if len(sized) == 1:
+                allowed, i.quantity = sized, None if i.quantity == size else i.quantity
         opts = _choices(allowed[:2] if missing else allowed, self.menu, i.quantity or 1)
         for option in opts:
             option.replacing = replacing
@@ -734,8 +753,24 @@ class _Turn:
         )
         return self.finish("confirmed")
 
+    def answered(self) -> bool:
+        """The message has the value that was just asked for and nothing more."""
+        said = [q for q in FIRST if getattr(self.i, SLOT.get(q, q)) not in (None, "unknown")]
+        return bool(self.pending_before) and said == self.pending_before[:1]
+
+    def next_step(self) -> Slot | None:
+        s, x = self.s, self.x
+        if not s.guided or s.cart or s.options:
+            return None
+        return next((q for q in FIRST if q not in s.steps_asked and getattr(x, SLOT.get(q, q)) is None), None)
+
     def recommend(self) -> StepResult:
         s, i, x, r = self.s, self.i, self.x, self.r
+        if step := self.next_step():
+            s.steps_asked.append(step)
+            s.questions_asked = 2
+            s.pending, r.questions = [step], [step]
+            return self.finish("question")
         s.dish_queue = []
         wanted = x.restaurant or (planner._CUISINES[x.cuisine][0] if x.cuisine else None)
         slots = {
@@ -844,6 +879,8 @@ class _Turn:
         if a == "manipulation":
             self.note("no_discount")
             return self.finish("refusal")
+        if i.asks_discount:
+            self.note("no_discount")
         if i.inquiry == "popular" and a != "info":
             r.data["popular"] = True  # an honest answer next to the options the guest asked for
         elif i.inquiry:
@@ -891,7 +928,13 @@ class _Turn:
             s.pending, s.options, s.cart_edit = [], [], None
             if a == "unknown":
                 return self.details()
+        if s.guided and not s.cart and not i.numbered and a in ("add", "recommend", "answer") and not self.answered():
+            s.guided = False  # free text is understood again
         if a == "unknown":
+            s.guided = True
+            if not s.pending and not s.cart:
+                s.pending = [next((q for q in FIRST if not getattr(x, SLOT.get(q, q))), FIRST[0])]
+                s.steps_asked = s.pending.copy()
             self.cart()  # say what is understood so far
             return self.finish("fallback")
         if a == "operator":

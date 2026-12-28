@@ -14,11 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from app import engine, nlu
-from app.config import Settings
 from app.domain import Quote, SessionState
 from app.nlu import NluContext, understand
-from app.nlu.gemini import GeminiProvider
 from tests.helpers import at, menu
+from tests.recorded import provider as recorded
 
 NOON = at(13, 0)
 CHOICES = ("proposal", "dish_choice", "switch_restaurant")
@@ -98,24 +97,13 @@ class Guest:
         return [key for key, value in want.items() if key in checks and not checks[key](value)]
 
 
-def providers(config: Settings) -> Any:
-    assert config.llm_api_key, "LLM_API_KEY is empty"
-    key = config.llm_api_key.get_secret_value()
-    names = [config.llm_model, getattr(config, "llm_spare_model", None)]
-    return [GeminiProvider(key, name, config.llm_timeout_s) for name in names if name]
-
-
 async def main() -> None:
-    from app import service
-
     paths = [Path(a) for a in sys.argv[1:] if a.endswith(".json")]
     ids = {a for a in sys.argv[1:] if not a.startswith("--") and not a.endswith(".json")}
     talks = json.loads(paths[0].read_text(encoding="utf-8"))
     provider: Any = None
     if "--rules" not in sys.argv:
-        clients = providers(Settings())
-        meter = getattr(service, "Meter", None)
-        provider = meter(clients, 14) if meter else service._Meter(clients[0], 14, time.monotonic)  # type: ignore[attr-defined]
+        provider = recorded()
     good: dict[str, list[int]] = {}
     slow: list[float] = []
     for talk in talks:
@@ -133,7 +121,7 @@ async def main() -> None:
             if "--quiet" not in sys.argv:
                 print("\n".join(guest.log), "\n  want", talk["expect"], flush=True)
         if provider:  # a real evening is slower than this script: do not run out of the free minute
-            await asyncio.sleep(max(0.0, len(guest.seconds) * 2.2 - sum(guest.seconds)))
+            await asyncio.sleep(max(0.0, sum(s > 0.2 for s in guest.seconds) * 4.2 - sum(guest.seconds)))
     print({lang: f"{right}/{total}" for lang, (right, total) in good.items()})
     print("right", sum(r for r, _ in good.values()), "of", sum(t for _, t in good.values()))
     asked = sorted(s for s in slow if s > 0.05)
