@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime
 from uuid import uuid4
 
@@ -93,3 +94,31 @@ def test_flood_of_new_sessions_keeps_known_guests() -> None:
     with pytest.raises(HTTPException):
         limit.check("one more", "c")
     limit.check("guest", "a")
+
+
+def test_page_is_light_and_shows_marks() -> None:
+    with TestClient(create_app(settings(), FakeBot(), Store("sqlite://"))) as client:
+        page, theme = client.get("/").text, client.get("/static/theme.css").text
+    assert "color-scheme:light" in theme and "dark" not in theme
+    colors = dict(re.findall(r"--([\w-]+):(#[0-9A-Fa-f]{6})", theme))
+    for text, ground in (
+        ("text", "bg-1"),
+        ("text", "bg-3"),
+        ("muted", "bg-1"),
+        ("muted", "bg-3"),
+        ("on-sun", "sun-1"),
+        ("new", "bg-3"),
+        ("done", "bg-3"),
+    ):
+        assert contrast(colors[text], colors[ground]) >= 4.5, (text, ground)
+    assert "'b' : 'i'" in page and 'lang="kk"' in page and "не официальный" in page
+
+
+def contrast(one: str, two: str) -> float:
+    def light(color: str) -> float:
+        parts = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        red, green, blue = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    high, low = sorted((light(one), light(two)), reverse=True)
+    return (high + 0.05) / (low + 0.05)

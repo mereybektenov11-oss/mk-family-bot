@@ -900,6 +900,12 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         s,
     ):
         intent.vegetarian = True
+    if find(
+        r"мясо (?:уже )?(?:можно|подходит|ем|едим)|можно (?:и )?(?:с мясом|мясо)|(?<!не )(?:ем|едим) мясо|"
+        r"не вегетариан\w*|ет болады|ет жей\w+|вегетариан емес\w*",
+        s,
+    ):
+        intent.vegetarian = False
 
     if find(r"веган\w*", s):
         intent.vegetarian = True

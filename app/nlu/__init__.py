@@ -46,21 +46,26 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
     return not said and not objects(text) and model.action in ("answer", "checkout", "thanks", "unknown")
 
 
+def personal(text: str) -> bool:
+    """Looks like a phone or an address: such a text never goes to the model."""
+    return sum(ch.isdigit() for ch in text) >= 7 or bool(
+        re.search(
+            (
+                r"\b(?:ул|мкр|пр|д|дом|кв|подъезд|адрес|проспект|улица|көше|үй|пәтер)\b|"
+                r"\b[a-zа-яәғқңөұүіһ]{3,}\s*,?\s*\d"
+            ),
+            text,
+            re.I,
+        )
+    )
+
+
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse, real_dish
 
     result = parse(text, ctx)
     base = result.intent
-    if provider is None or result.confident or "address" in ctx.pending or base.address:
-        return base
-    if sum(ch.isdigit() for ch in text) >= 7 or re.search(
-        (
-            r"\b(?:ул|мкр|пр|д|дом|кв|подъезд|адрес|проспект|улица|көше|үй|пәтер)\b|"
-            r"\b[a-zа-яәғқңөұүіһ]{3,}\s*,?\s*\d"
-        ),
-        text,
-        re.I,
-    ):
+    if provider is None or result.confident or "address" in ctx.pending or base.address or personal(text):
         return base
     try:
         model = await provider.extract(text, ctx)

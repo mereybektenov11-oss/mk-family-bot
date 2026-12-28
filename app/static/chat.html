@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#FFFFFF">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>MK Family · Чат</title>
 <link rel="icon" href="/static/avatar.svg" type="image/svg+xml">
@@ -9,61 +10,77 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/theme.css">
 <style>
-main{max-width:720px;height:100dvh;margin:auto;padding:8px;display:grid;gap:16px;grid-template-rows:auto minmax(0,1fr) auto}
+body{background:var(--bg-1)}
+main{max-width:760px;height:100dvh;margin:auto;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 h1,h2,p{margin:0}
-h1{font-size:26px;line-height:1.2}
-h2{font-size:18px;font-weight:600}
-header{display:grid;gap:8px}
-header .row{gap:12px}
+h1{font-size:20px;line-height:1.2}
+h2{font-size:26px;line-height:1.2;text-wrap:balance}
+header{display:flex;gap:12px;align-items:center;padding:12px 16px;background:var(--bg-3);border-bottom:1px solid var(--edge)}
 header img{width:44px;height:44px;border-radius:50%;flex:none}
-header button{margin-left:auto;padding:8px;font-size:14px}
-.note,textarea::placeholder{color:var(--muted)}
+header button{margin-left:auto;padding:8px 14px;font-size:14px;flex:none}
+.note,textarea::placeholder{color:var(--muted);opacity:1}
 .note{font-size:14px}
-.chip{color:var(--sun-1);border-radius:var(--r-sm);padding:4px 8px}
-#log{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--edge-top) transparent;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere}
+header .note{line-height:1.35}
+.chip{color:var(--new);border-radius:var(--r-sm);padding:2px 8px}
+#log{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;overscroll-behavior:contain;
+display:flex;flex-direction:column;gap:12px;padding:20px 16px;overflow-wrap:anywhere}
 #log>*{flex:none}
-#examples{margin-block:auto;display:grid;gap:12px;justify-items:start}
-#log button{text-align:left;padding:8px 12px;overflow-wrap:anywhere}
-.message{align-self:flex-start;max-width:94%;white-space:pre-wrap;padding:12px 16px;animation:land var(--slow) var(--ease)}
-.guest{align-self:flex-end;background:var(--sun);color:var(--on-sun);border-radius:var(--r-md)}
+#log:focus-visible{outline-offset:-3px}
+#examples{margin-block:auto;display:grid;gap:16px;max-width:56ch}
+#examples div{display:grid;gap:8px;justify-items:start}
+#log button{text-align:left;padding:8px 16px;overflow-wrap:anywhere}
+.message{max-width:min(92%,56ch);white-space:pre-wrap;padding:12px 16px;animation:land var(--base) var(--ease)}
+.bot{align-self:flex-start;background:var(--bg-3);border:1px solid var(--edge);border-radius:4px 18px 18px 18px}
+.guest{align-self:flex-end;background:var(--sun-1);color:var(--on-sun);border-radius:18px 18px 4px 18px}
+.bot i{color:var(--muted);font-size:15px}
+/* A dish reads like a line of a menu: the name on the left, the price on the right. */
+.price{display:flex;gap:16px;justify-content:space-between;align-items:baseline;padding:4px 0}
+.price>b{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.total{margin-top:4px;padding-top:8px;border-top:1px solid var(--edge);font-size:18px}
 .message svg{width:24px;height:24px;vertical-align:middle;margin-right:8px;stroke:var(--done);fill:none;stroke-width:2;
 stroke-dasharray:32;animation:draw var(--base) var(--ease)}
 @keyframes draw{from{stroke-dashoffset:32}}
-form.glass{position:sticky;bottom:0;display:flex;gap:8px;align-items:end;padding:12px}
-textarea{background:var(--glass-inner);border:1px solid var(--edge);border-radius:var(--r-sm);font:inherit;
-color:inherit;flex:1;min-height:44px;max-height:20dvh;padding:8px 12px;resize:none;field-sizing:content}
-form button{padding:8px 12px}
-button:disabled{cursor:wait;filter:saturate(0)}
-@media(min-width:768px){main{padding:24px 0}form.glass{padding:20px;gap:16px}}
-@media(max-width:600px){h1{font-size:22px}header .row{flex-wrap:nowrap;gap:8px}header button,header .chip{white-space:nowrap;flex:none}main:has(.message) header .note{display:none}}
-@media(max-width:400px){h1{font-size:18px}header img{width:36px;height:36px}header button{font-size:13px}}
-@media(max-height:560px){main{gap:8px}header.glass{max-height:32dvh;overflow:auto;padding:8px 12px}}
+.typing{display:flex;gap:5px;align-items:center;min-height:48px}
+.typing span{width:8px;height:8px;border-radius:50%;background:var(--muted);animation:wait 1.1s ease-in-out infinite alternate}
+.typing span:nth-child(2){animation-delay:.18s}.typing span:nth-child(3){animation-delay:.36s}
+@keyframes wait{from{opacity:.25}}
+form{display:flex;gap:8px;align-items:end;padding:12px 16px max(12px,env(safe-area-inset-bottom));background:var(--bg-3);border-top:1px solid var(--edge)}
+textarea{background:var(--bg-1);border:1px solid #8D7A8A;border-radius:22px;font:inherit;color:inherit;flex:1;
+min-height:46px;max-height:20dvh;padding:10px 18px;resize:none;field-sizing:content}
+form button,.ghost{border-radius:22px}
+form button{background:var(--sun-1);color:var(--on-sun)}
+button:disabled{cursor:wait;filter:saturate(.3)}
+@media(min-width:800px){main{border-inline:1px solid var(--edge)}#log{padding:24px}}
+@media(max-width:420px){header{gap:8px;padding:8px 12px}header button{padding:8px 10px}h2{font-size:22px}form button{padding:10px 14px}}
 @media(prefers-reduced-motion:reduce){button:active{transform:none}}
 </style>
 </head>
 <body>
-<div class="field" aria-hidden="true"><i></i><i></i><i></i></div>
 <main>
-<header class="glass">
-  <div class="row">
-    <img src="/static/avatar.svg" width="44" height="44" alt=""><h1>MK Family</h1><span hidden class="chip" id="test">тест</span>
-    <button class="ghost" id="reset">Новый диалог</button>
+<header>
+  <img src="/static/avatar.svg" width="44" height="44" alt="">
+  <div>
+    <h1>MK Family <span hidden class="chip" id="test">тест</span></h1>
+    <p class="note" id="about">ИИ-помощник по ресторанам Актобе</p>
   </div>
-  <p id="about">AI-гид по ресторанам Актобе. Учебный прототип для хакатона, не официальный аккаунт.</p>
-  <p class="note">Напишите, чего хочется, на русском или казахском: кухня, сколько вас, бюджет. Подберу ресторан и блюда и оформлю тестовый заказ. Оплата имитируется, адреса нужны вымышленные.</p>
+  <button class="ghost" id="reset">Новый диалог</button>
 </header>
-<section class="glass" id="log" role="log" aria-label="Переписка" aria-live="polite" tabindex="0">
+<section id="log" role="log" aria-label="Переписка" aria-live="polite" tabindex="0">
   <div id="examples">
-    <h2>Что хотите заказать?</h2>
-    <button class="ghost">Нас двое, азиатское, до 7 000 ₸</button>
-    <button class="ghost">Нас 6, хотим казахскую кухню</button>
-    <button class="ghost" lang="kk">Маған екі адамға бірдеңе</button>
-    <button class="ghost">Донер из курицы</button>
+    <h2>Здравствуйте! 👋 Чего вам хочется?</h2>
+    <p>Напишите как другу, на русском или казахском: сколько вас, что любите, на какую сумму. Подберу ресторан и блюда и оформлю заказ.</p>
+    <div>
+      <button class="ghost" data-text="Нас двое, азиатское, до 7 000 ₸">🍜 Нас двое, азиатское, до 7 000 ₸</button>
+      <button class="ghost" data-text="Нас 6, хотим казахскую кухню">🥘 Нас 6, хотим казахскую кухню</button>
+      <button class="ghost" data-text="Маған екі адамға бірдеңе" lang="kk">😋 Маған екі адамға бірдеңе</button>
+      <button class="ghost" data-text="Донер из курицы">🌯 Донер из курицы</button>
+    </div>
+    <p class="note">Это учебный прототип для хакатона, не официальный аккаунт. Оплата имитируется, адрес пишите вымышленный.</p>
   </div>
 </section>
-<form class="glass">
-  <textarea rows="1" aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" required></textarea>
-  <button class="sun" type="submit">Отправить</button>
+<form>
+  <textarea rows="1" aria-label="Сообщение" placeholder="Напишите сообщение" maxlength="1000" required></textarea>
+  <button type="submit">Отправить</button>
 </form>
 </main>
 <template id="tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12l6 6L21 5"/></svg></template>
@@ -91,15 +108,36 @@ fetch('/api/meta').then(response => response.ok ? response.json() : null).then(d
   $('#about').textContent = $('#about').textContent.replace('ресторанам', n + ' ' + word);
 }).catch(() => {});
 
+// Replies use WhatsApp marks: *bold* and _italic_. Text nodes only, so nothing in a message can become markup.
+function marked(parent, text) {
+  text.split(/(\*[^*\n]+\*|_[^_\n]+_)/).forEach((part, i) => {
+    if (i % 2) parent.append(Object.assign(document.createElement(part[0] === '*' ? 'b' : 'i'), {textContent: part.slice(1, -1)}));
+    else parent.append(part);
+  });
+}
+const PRICE = /^(.+): \*(\d[\d\s]*₸)\*$/, TOTAL = /^\*([^*:]+): (\d[\d\s]*₸)\*$/;
 function append(text, className) {
   const row = document.createElement('div');
   row.className = className;
-  // Replies use WhatsApp marks: *bold*. Text nodes only, so nothing in a message can become markup.
-  if (className.includes('guest')) row.textContent = text;
-  else text.split(/^\*([^*\n]+)\*$/m).forEach((part, i) => {
-    if (i % 2) row.append(Object.assign(document.createElement('b'), {textContent: part}));
-    else row.append(part);
-  });
+  if (!className.includes('bot')) row.textContent = text;
+  else {
+    let inline = false;
+    for (const line of text.split('\n')) {
+      const price = line.match(PRICE), total = line.match(TOTAL);
+      if (price || total) {
+        const box = document.createElement('div'), name = document.createElement('span');
+        box.className = total ? 'price total' : 'price';
+        marked(name, price ? price[1] : '*' + total[1] + '*');
+        box.append(name, ' ', Object.assign(document.createElement('b'), {textContent: (price || total)[2]}));
+        row.append(box);
+        inline = false;
+      } else {
+        if (inline) row.append('\n');
+        marked(row, line);
+        inline = true;
+      }
+    }
+  }
   log.append(row);
   return row;
 }
@@ -119,7 +157,10 @@ function start(text, label = text) {
 }
 async function send(payload) {
   reset.disabled = form.querySelector('button').disabled = true;
-  const typing = append('Печатает…', 'note');
+  const typing = append('', 'message bot typing');
+  typing.setAttribute('role', 'img');
+  typing.setAttribute('aria-label', 'Печатает');
+  typing.append(...[1, 2, 3].map(() => document.createElement('span')));
   log.scrollTop = log.scrollHeight;
   let error = 'Не удалось получить ответ.';
   try {
@@ -133,7 +174,7 @@ async function send(payload) {
       append('Это сообщение уже принято. Чтобы увидеть заказ, напишите «что в заказе».', 'note');
       return;
     }
-    const bubble = append(reply.text, 'message inner');
+    const bubble = append(reply.text, 'message bot');
     bubble.lang = reply.lang;
     if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));
     if (reply.buttons?.length) {
@@ -149,7 +190,7 @@ async function send(payload) {
     log.scrollTop = log.scrollHeight;
   }
 }
-for (const button of examples.querySelectorAll('button')) button.onclick = () => start(button.textContent);
+for (const button of examples.querySelectorAll('button')) button.onclick = () => start(button.dataset.text);
 reset.onclick = () => {
   sid = session(true);
   input.value = '';

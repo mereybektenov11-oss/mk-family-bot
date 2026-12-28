@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import zlib
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -23,29 +24,45 @@ CUISINES_KK = [
     "қазақтың ұлттық тағамдары",
     "еуропа тағамдары мен кофе",
 ]
-QUESTIONS = {
-    "people": ("На сколько человек заказ?", "Неше адамға тапсырыс бересіз?"),
-    "spicy": ("Острое подойдёт?", "Ащы тағам жарай ма?"),
-    "budget": ("На какую сумму рассчитываете?", "Қанша теңгеге дейін қарайық?"),
-    "cuisine": ("Какую кухню хочется?", "Қандай тағам қалайсыз: қазақша, азиялық, түрікше?"),
-    "fulfilment": ("Доставка или самовывоз?", "Жеткізіп берейік пе, әлде өзіңіз алып кетесіз бе?"),
+# Russian and Kazakh wordings of one question. Each says the same, so any of them may be asked.
+QUESTIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "people": (
+        ("Сколько вас будет? 👥", "На сколько человек собираем? 👥"),
+        ("Неше адам боласыздар? 👥", "Неше адамға дайындайық? 👥"),
+    ),
+    "spicy": (("Острое подойдёт? 🌶️", "Острое вам можно? 🌶️"), ("Ащы тағам жарай ма? 🌶️",)),
+    "budget": (
+        ("На какую сумму рассчитываете? 💰", "В какую сумму хотите уложиться? 💰"),
+        ("Қанша теңгеге дейін қарайық? 💰",),
+    ),
+    "cuisine": (
+        ("Какую кухню хочется? 🍽️", "Что по настроению: казахское, азиатское, турецкое? 🍽️"),
+        ("Қандай тағам қалайсыз: қазақша, азиялық, түрікше? 🍽️",),
+    ),
+    "fulfilment": (
+        ("Доставка или самовывоз? 🛵", "Как удобнее: доставка или самовывоз? 🛵"),
+        ("Жеткізіп берейік пе, әлде өзіңіз алып кетесіз бе? 🛵",),
+    ),
     "zone": (
-        "Доставка в город или в пригород (Нур-Сити, Келешек, Заречный)?",
-        "Қалаға жеткізейік пе, әлде қала сыртына ма (Нур-Сити, Келешек, Заречный)?",
+        ("Доставка в город или в пригород (Нур-Сити, Келешек, Заречный)? 📍",),
+        ("Қалаға жеткізейік пе, әлде қала сыртына ма (Нур-Сити, Келешек, Заречный)? 📍",),
     ),
-    "address": ("По какому адресу доставить?", "Қай мекенжайға жеткізейік?"),
-    "time": ("К какому времени приготовить?", "Сағат нешеге дайындайық?"),
+    "address": (("По какому адресу привезти? 📍", "Куда везём, какой адрес? 📍"), ("Қай мекенжайға жеткізейік? 📍",)),
+    "time": (("К какому времени приготовить? ⏰", "К которому часу готовим? ⏰"), ("Сағат нешеге дайындайық? ⏰",)),
     "payment": (
-        "Как оплатите: наличными, картой или через Kaspi?",
-        "Қалай төлейсіз: қолма-қол, картамен әлде Kaspi арқылы ма?",
+        ("Как оплатите: наличными, картой или через Kaspi? 💳",),
+        ("Қалай төлейсіз: қолма-қол, картамен әлде Kaspi арқылы ма? 💳",),
     ),
-    "proposal": ("Какой вариант выбираете?", "Қай нұсқаны таңдайсыз?"),
-    "dish_choice": ("Что из этого добавить?", "Қайсысын қосайын?"),
-    "confirm": ("Всё верно, подтверждаете?", "Бәрі дұрыс па, растайсыз ба?"),
-    "upsell": ("Добавить?", "Қосайын ба?"),
+    "proposal": (("Какой вариант вам больше нравится? 😊", "Какой вариант берём? 😊"), ("Қай нұсқаны таңдайсыз? 😊",)),
+    "dish_choice": (("Что из этого добавить? 😋", "Что выбираете? 😋"), ("Қайсысын қосайын? 😋",)),
+    "confirm": (
+        ("Всё верно, подтверждаете? ✅", "Всё так, подтверждаете заказ? ✅"),
+        ("Бәрі дұрыс па, растайсыз ба? ✅",),
+    ),
+    "upsell": (("Добавить? 😋", "Добавим к заказу? 😋"), ("Қосайын ба? 😋",)),
     "switch_restaurant": (
-        "Убрать прежние блюда и оставить это?",
-        "Бұрынғы тағамдарды алып тастап, осыны қалдырайын ба?",
+        ("Убрать прежние блюда и оставить это? 🔄",),
+        ("Бұрынғы тағамдарды алып тастап, осыны қалдырайын ба? 🔄",),
     ),
 }
 EXAMPLES = {
@@ -78,20 +95,30 @@ def _name(name: str) -> str:
     return name.capitalize() if len(name) > 4 and name.isupper() else name
 
 
+def _bold(text: str) -> str:
+    """WhatsApp marks, the web chat understands the same ones."""
+    return "*" + text.replace("*", "") + "*"
+
+
+def _plain(text: str) -> str:
+    """Guest words without our marks and without a fake price."""
+    return text.replace("₸", "").replace("*", "").replace("_", " ")
+
+
 def _quoted(names: Iterable[str]) -> str:
     return ", ".join(name if "«" in name else f"«{name}»" for name in dict.fromkeys(map(_name, names)))
 
 
 def _portion(portion: str) -> str:
-    text = re.sub(r"(\d)\s*(?:грамм|гр|г)\b\.?", r"\1 г", portion)
-    text = re.sub(r"(\d)\s*мл\b\.?", r"\1 мл", text)
-    return re.sub(r"(\d)\s*(?:литр\w*|л)\b\.?", r"\1 л", text)
+    text = re.sub(r"(\d)\s*(?:грамм|гр|г)\b\.?", "\\1\u00a0г", portion)
+    text = re.sub(r"(\d)\s*мл\b\.?", "\\1\u00a0мл", text)
+    return re.sub(r"(\d)\s*(?:литр\w*|л)\b\.?", "\\1\u00a0л", text)
 
 
 def _dish(line: ReplyLine, always_qty: bool = True) -> str:
     qty = f"{line.qty} × " if always_qty or line.qty > 1 else ""
     portion = f", {_portion(line.portion)}" if line.portion else ""
-    return f"{qty}{_name(line.name)}{portion}"
+    return f"{qty}{_bold(_name(line.name))}{portion}"
 
 
 def _suffix(minute: int) -> str:
@@ -115,7 +142,7 @@ def _date(slot: SlotInfo, now: str | None, kk: bool) -> str:
 
 
 def _lines(lines: list[ReplyLine], total: int | None, kk: bool, group: bool) -> list[str]:
-    out = [f"{_dish(line)}: {_money(line.amount)}" for line in lines]
+    out = [f"{_dish(line)}: {_bold(_money(line.amount))}" for line in lines]
     if group:
         counts = {k: sum(line.qty for line in lines if line.group == k) for k in GROUPS}
         if sum(1 for n in counts.values() if n) > 1:
@@ -138,9 +165,15 @@ class _Text:
         if self.kk:
             self.cuisines = dict(zip(self.cuisines, CUISINES_KK, strict=False))
         self.codes = {n.code for n in reply.notes}
+        self.lead: str = self.d.get("lead") or ""  # chosen in `voice` by the guest's mood
 
     def tr(self, ru: str, kk: str) -> str:
         return kk if self.kk else ru
+
+    def pick(self, ru: tuple[str, ...], kk: tuple[str, ...]) -> str:
+        """One of equal wordings. The same reply always gives the same text: it is rendered twice for an order."""
+        options = kk if self.kk else ru
+        return options[zlib.crc32(f"{self.d.get('now')} {self.r.kind} {ru[0]}".encode()) % len(options)]
 
     def block(self, *lines: str) -> None:
         text = "\n".join(line for line in lines if line)
@@ -179,12 +212,19 @@ class _Text:
         r, tr = self.r, self.tr
         if r.kind != "proposal" or not r.options:
             return
+        self.block(
+            self.lead
+            or self.pick(
+                ("Есть отличная идея! 😋", "Кажется, нашёл то, что нужно 😋", "Смотрите, что подобрал для вас 😍"),
+                ("Жақсы ой бар! 😋", "Дәл сізге керегін таптым 😋", "Қараңызшы, мынаны таңдадым 😍"),
+            )
+        )
         wish = self.wish()
         names = list(dict.fromkeys(o.restaurant for o in r.options))
         if len(names) == 1:
             about = self.cuisines.get(names[0], "")
-            ru = f"{wish + ': подойдёт' if wish else 'вам подойдёт'} {names[0]}, это {about}."
-            kk = (f"{wish}: " if wish else "") + f"{names[0]} ұсынамын, мұнда {about} бар."
+            ru = f"{wish + ': подойдёт' if wish else 'вам подойдёт'} *{names[0]}*, это {about}."
+            kk = (f"{wish}: " if wish else "") + f"*{names[0]}* ұсынамын, мұнда {about} бар."
         else:
             ru = f"{wish}: подобрал два варианта." if wish else "подобрал два варианта."
             kk = f"{wish}: екі нұсқа таңдадым." if wish else "екі нұсқа таңдадым."
@@ -198,7 +238,10 @@ class _Text:
             match n.code:
                 case "no_discount":
                     self.block(
-                        tr("Скидку сделать не могу, цены беру из меню.", "Жеңілдік жасай алмаймын: баға мәзірден.")
+                        tr(
+                            "Скидку сделать не могу: цены беру прямо из меню 🙂",
+                            "Жеңілдік жасай алмаймын: баға мәзірден алынады 🙂",
+                        )
                     )
                 case "no_such_restaurant":
                     self.block(tr(f"Ресторана {word} в нашей группе нет.", f"Біздің топта {word} мейрамханасы жоқ."))
@@ -238,7 +281,7 @@ class _Text:
             n_people = d.get("people")
             who_ru = f" на {PEOPLE_RU.get(n_people) or f'{n_people} человек'}" if n_people else ""
             who_kk = f"{n_people} адамға " if n_people else ""
-            minimum = _money(min(o.total for o in r.options))
+            minimum = _bold(_money(min(o.total for o in r.options)))
             self.block(
                 tr(
                     f"На {budget} собрать заказ{who_ru} не получится. Самое недорогое, что нашёл, стоит {minimum}.",
@@ -247,10 +290,19 @@ class _Text:
             )
         if d.get("off_topic"):
             self.block(
+                self.lead,
                 tr(
-                    "С этим не помогу, я занимаюсь только заказами еды в MK Family.",
-                    "Бұған көмектесе алмаймын, мен тек MK Family мейрамханаларынан тапсырыс қабылдаймын.",
+                    "Я помогаю только с едой из ресторанов MK Family 🍽️",
+                    "Мен тек MK Family мейрамханаларының тағамы бойынша көмектесемін 🍽️",
                 )
+                if self.lead
+                else self.pick(
+                    (
+                        "Тут я не советчик 😅 Зато про еду в MK Family знаю всё, что есть в меню.",
+                        "С этим не помогу 😅 Я занимаюсь только заказами еды в MK Family.",
+                    ),
+                    ("Бұған көмектесе алмаймын 😅 Мен тек MK Family мейрамханаларынан тапсырыс қабылдаймын.",),
+                ),
             )
         if d.get("other_day"):
             self.block(
@@ -276,12 +328,12 @@ class _Text:
                 )
             )
         if d.get("popular"):
-            self.block(tr("У меня пока нет статистики продаж.", "Менде әзірге сатылым статистикасы жоқ."))
+            self.block(tr("У меня пока нет статистики продаж 🤷", "Менде әзірге сатылым статистикасы жоқ 🤷"))
         if d.get("identity"):
             self.block(
                 tr(
-                    "Я бот, AI-гид по ресторанам MK Family. Если нужен человек, напишите «оператор».",
-                    "Мен ботпын, MK Family мейрамханалары бойынша AI-көмекшімін. "
+                    "Я бот, AI-гид по ресторанам MK Family 🤖 Если нужен человек, напишите «оператор».",
+                    "Мен ботпын, MK Family мейрамханалары бойынша AI-көмекшімін 🤖 "
                     "Адам керек болса, «оператор» деп жазыңыз.",
                 )
             )
@@ -300,7 +352,26 @@ class _Text:
                     "Мәзірде халал туралы жазылмаған, оны оператор растайды.",
                 )
             )
-        if d.get("conflict"):
+        if d.get("conflict") and d.get("conflict_diet"):
+            dish = _quoted([d["conflict"]])
+            self.block(
+                tr(
+                    f"В заказе есть {dish}, а вы просили без мяса и рыбы. Оформление остановил.",
+                    f"Тапсырыста {dish} бар, ал сіз етсіз және балықсыз сұрадыңыз. Рәсімдеуді тоқтаттым.",
+                )
+                if d["conflict_diet"] != "unknown"
+                else tr(
+                    f"По описанию не понять, есть ли мясо или рыба в блюде {dish}. Оформление остановил.",
+                    f"Сипаттамасынан {dish} тағамында ет не балық бар-жоғы белгісіз. Рәсімдеуді тоқтаттым.",
+                )
+            )
+            self.block(
+                tr(
+                    "Напишите, что убрать, или «мясо можно», если всё подходит.",
+                    "Нені алып тастау керегін немесе бәрі жараса, «ет болады» деп жазыңыз.",
+                )
+            )
+        elif d.get("conflict"):
             dish = _quoted([d["conflict"]])
             self.block(
                 tr(
@@ -322,18 +393,23 @@ class _Text:
         match r.kind:
             case "greeting" if d.get("thanks"):
                 self.block(
-                    tr("Пожалуйста! Приятного аппетита.", "Оқасы жоқ! Ас болсын.")
+                    self.lead
+                    or self.pick(
+                        ("Пожалуйста! Приятного аппетита 😋", "Всегда рад! Пусть будет вкусно 😋"),
+                        ("Оқасы жоқ! Ас болсын 😋",),
+                    )
                     if d.get("ordered")
-                    else tr("Пожалуйста!", "Оқасы жоқ!")
+                    else self.lead or self.pick(("Пожалуйста! 😊", "Всегда рад помочь! 😊"), ("Оқасы жоқ! 😊",))
                 )
             case "greeting" if d.get("pending"):
-                self.block(tr("Здравствуйте!", "Сәлеметсіз бе!"))
+                self.block(self.lead or tr("Здравствуйте! 👋", "Сәлеметсіз бе! 👋"))
             case "greeting":
                 count = len(self.cuisines) or ""
+                self.block(self.lead or tr("Здравствуйте! 👋 Рад вас видеть.", "Сәлеметсіз бе! 👋 Қош келдіңіз."))
                 self.block(
                     tr(
-                        f"Здравствуйте! Помогу выбрать еду в {count} ресторанах MK Family в Актобе и оформить заказ.",
-                        f"Сәлеметсіз бе! Ақтөбедегі MK Family тобының {count} мейрамханасынан тағам таңдап, "
+                        f"Помогу выбрать еду в {count} ресторанах MK Family в Актобе и оформить заказ.",
+                        f"Ақтөбедегі MK Family тобының {count} мейрамханасынан тағам таңдап, "
                         "тапсырыс беруге көмектесемін.",
                     ),
                     tr(
@@ -346,10 +422,22 @@ class _Text:
             case "fallback":
                 pending = d.get("pending", [])
                 example = EXAMPLES.get(pending[0], ("", ""))[self.kk] if pending else ""
-                if d.get("repeat"):
-                    self.block(tr("Всё ещё не понял, простите.", "Кешіріңіз, әлі түсінбедім."), example)
+                if self.lead:
+                    self.block(self.lead)
+                    self.block(example)
+                elif d.get("repeat"):
+                    self.block(
+                        tr("Простите, всё ещё не понял 🙈 Давайте попробуем иначе.", "Кешіріңіз, әлі түсінбедім 🙈"),
+                        example,
+                    )
                 else:
-                    self.block(tr("Не совсем понял вас.", "Дұрыс түсінбедім."), example)
+                    self.block(
+                        self.pick(
+                            ("Не совсем понял вас 🤔", "Хочу понять вас правильно 🤔 Скажите чуть иначе."),
+                            ("Дұрыс түсінбедім 🤔",),
+                        ),
+                        example,
+                    )
                 if not pending:
                     self.block(
                         tr(
@@ -365,8 +453,8 @@ class _Text:
             case "cancelled":
                 self.block(
                     tr(
-                        "Заказ отменил. Захотите поесть, просто напишите.",
-                        "Тапсырыс тоқтатылды. Тамақ керек болса, жаза салыңыз.",
+                        "Отменил заказ, ничего страшного 🙌 Проголодаетесь, просто напишите.",
+                        "Тапсырыс тоқтатылды 🙌 Тамақ керек болса, жаза салыңыз.",
                     )
                 )
             case "operator" if d.get("cancel_operator"):
@@ -386,7 +474,7 @@ class _Text:
                 )
             case "confirmed":
                 self.block(
-                    tr(f"Заказ{number} принят, спасибо!", f"Тапсырысыңыз{number} қабылданды, рахмет!"),
+                    tr(f"*Заказ{number} принят, спасибо!* 🎉", f"*Тапсырысыңыз{number} қабылданды, рахмет!* 🎉"),
                 )
             case "already_confirmed":
                 self.block(
@@ -396,7 +484,7 @@ class _Text:
                     )
                 )
             case "cart" if not r.lines:
-                self.block(tr("В заказе пока ничего нет.", "Тапсырыста әзірге ештеңе жоқ."))
+                self.block(tr("В заказе пока ничего нет 🛒", "Тапсырыста әзірге ештеңе жоқ 🛒"))
 
     def info(self) -> None:
         d, tr = self.d, self.tr
@@ -461,7 +549,7 @@ class _Text:
                 )
             else:
                 label = tr("Доставка", "Жеткізу") if delivery else tr("Самовывоз", "Алып кету")
-            out.append(f"{label}: {when}{place}.")
+            out.append(f"{label}: {_bold(when)}{place}.")
         self.block(*out)
 
     def options(self) -> None:
@@ -495,31 +583,52 @@ class _Text:
     def short(self, number: int, o: ProposedSet, numbered: bool) -> str:
         line = o.lines[0]
         head = f"{number}. " if numbered else ""
-        return f"{head}{_dish(line, always_qty=False)}, {o.restaurant}: {_money(line.amount)}"
+        return f"{head}{_dish(line, always_qty=False)}, {o.restaurant}: {_bold(_money(line.amount))}"
+
+    def opening(self) -> None:
+        """A word before the order, so that a step does not start with a bare list."""
+        if self.r.kind == "quote":
+            self.block(
+                self.pick(
+                    ("Почти готово! Проверьте заказ 👇", "Всё собрал, взгляните ещё раз 👇"),
+                    ("Дайын дерлік! Тапсырысты тексеріңіз 👇",),
+                )
+            )
+        elif self.r.kind in ("upsell", "details") and self.d.get("cart_changed"):
+            self.block(
+                self.pick(
+                    ("Хорошо, вот ваш заказ 🛒", "Отлично, получается так 🛒"), ("Жақсы, тапсырысыңыз мынадай 🛒",)
+                )
+            )
+        elif self.r.kind == "details" and not self.blocks and "allergy_operator" not in self.codes:
+            self.block(self.pick(("Хорошо 👌", "Договорились 👌"), ("Жақсы 👌",)))
 
     def order(self) -> None:
         r, d, tr = self.r, self.d, self.tr
+        self.opening()
         if r.lines:
             full = r.kind != "details" or d.get("cart_changed", True)
             group = (d.get("people") or 0) >= 8
             if full:
                 name = r.quote.restaurant if r.quote else None
                 self.block(f"*{name}*" if name else "", *_lines(r.lines, r.total, self.kk, group))
-            else:
-                self.block(tr("Сумма заказа: ", "Тапсырыс сомасы: ") + _money(r.total or 0) + ".")
+            elif r.delivery and d.get("zone_changed"):  # the sum decides whether the delivery is free
+                self.block(tr("Сумма заказа: ", "Тапсырыс сомасы: ") + _bold(_money(r.total or 0)) + ".")
         if q := r.quote:
             suburb = bool(q.delivery and q.delivery.zone == "suburb")
             zone = tr("пригород", "қала сырты") if suburb else tr("город", "қала іші")
             pay = {"cash": tr("наличными", "қолма-қол"), "card": tr("картой", "картамен"), "kaspi": "Kaspi"}
             self.block(
-                tr("Адрес: ", "Мекенжай: ") + f"{q.address.replace('₸', '')} ({zone})" if q.address else "",
+                tr("Адрес: ", "Мекенжай: ") + f"{_plain(q.address)} ({zone})" if q.address else "",
                 tr("Оплата: ", "Төлем: ") + pay[q.payment],
-                (tr("Для оператора: ", "Операторға: ") + "; ".join(q.operator_notes)) if q.operator_notes else "",
+                (tr("Для оператора: ", "Операторға: ") + _plain("; ".join(q.operator_notes)))
+                if q.operator_notes
+                else "",
             )
         delivery = r.delivery
         if delivery and (r.kind != "details" or d.get("cart_changed", True) or d.get("zone_changed", True)):
             if delivery.free:
-                self.block(tr("Доставка бесплатная.", "Жеткізу тегін."))
+                self.block(tr("Доставка бесплатная 🎁", "Жеткізу тегін 🎁"))
             else:
                 price, missing = _money(delivery.courier_from), _money(delivery.missing)
                 self.block(
@@ -533,8 +642,8 @@ class _Text:
             line = r.upsell[0]
             self.block(
                 tr(
-                    f"К этому заказу подойдёт {_dish(line, always_qty=False)}: {_money(line.amount)}.",
-                    f"Осыған қоса {_dish(line, always_qty=False)} ұсынамын: {_money(line.amount)}.",
+                    f"К этому заказу подойдёт {_dish(line, always_qty=False)}: {_bold(_money(line.amount))}.",
+                    f"Осыған қоса {_dish(line, always_qty=False)} ұсынамын: {_bold(_money(line.amount))}.",
                 ),
                 *(
                     tr(
@@ -547,7 +656,8 @@ class _Text:
 
     def warnings(self) -> None:
         tr = self.tr
-        out = []
+        out: list[str] = []
+        allergy = ""
         repeated = self.r.kind == "details" and not self.d.get("cart_changed", True)
         if self.notes("drink_replaced"):
             out.append(
@@ -586,7 +696,7 @@ class _Text:
             )
         if found := self.notes("allergy_operator"):
             words = ", ".join(dict.fromkeys(n.word or "" for n in found if n.word != UNNAMED))
-            out.append(
+            allergy = (
                 tr(
                     "На что именно аллергия? Напишите, я передам оператору.",
                     "Нақты неге аллергия? Жазыңыз, операторға беремін.",
@@ -612,7 +722,7 @@ class _Text:
                     f"Сипаттамада жоқ: {n.word}. Толық құрамын тек оператор біледі.",
                 )
             )
-        if self.notes("diet_unknown"):
+        if self.notes("diet_unknown") and not self.r.data.get("conflict_diet"):
             out.append(
                 tr(
                     "Показал блюда, где мясо и рыба в описании не указаны. Полный состав уточнит оператор.",
@@ -630,7 +740,7 @@ class _Text:
             )
         elif self.notes("payment_simulated") and self.d.get("say_payment", True):
             out.append(tr("Оплата здесь имитируется, деньги не спишутся.", "Мұнда төлем шартты, ақша алынбайды."))
-        self.block(*out)
+        self.block(_bold(allergy) if allergy else "", *("_" + line.replace("_", " ") + "_" for line in out))
 
     def question(self) -> None:
         r, d, tr = self.r, self.d, self.tr
@@ -638,21 +748,31 @@ class _Text:
         if r.kind in ("confirmed", "already_confirmed", "cancelled"):
             return
         if d.get("edit") or "no_more_options" in self.codes:
-            self.block(tr("Что изменим: остроту, бюджет или кухню?", "Нені өзгертейік: ащылығын, бюджетті, ас түрін?"))
+            self.block(
+                tr("Что изменим: остроту, бюджет или кухню? 🙂", "Нені өзгертейік: ащылығын, бюджетті, ас түрін? 🙂")
+            )
         elif r.kind == "cart" and d.get("absent"):
             self.block(tr("Такого блюда в заказе нет.", "Тапсырыста ондай тағам жоқ."))
         elif len(r.options) == 1 and "switch_restaurant" not in pending:
-            self.block(tr("Подойдёт?", "Қолайлы ма?"))
+            self.block(tr("Подойдёт? 😊", "Қолайлы ма? 😊"))
         elif pending:
-            self.block(" ".join(QUESTIONS[q][self.kk] for q in pending))
+            if r.kind == "question" and not self.blocks:
+                self.block(
+                    self.lead
+                    or self.pick(
+                        ("С удовольствием помогу! 🙌", "Отлично, сейчас подберём 🙌", "Давайте найдём вкусное 🙌"),
+                        ("Қуана көмектесемін! 🙌", "Жақсы, қазір таңдаймыз 🙌"),
+                    )
+                )
+            self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
         elif d.get("conflict"):
             self.block(tr("Напишите, какое блюдо убрать.", "Қай тағамды алып тастайын?"))
         elif r.kind == "refusal" and d.get("off_topic"):
-            self.block(tr("Что хотите заказать?", "Не тапсырыс бересіз?"))
+            self.block(self.pick(("Что хотите заказать? 😋", "Чего вам хочется? 😋"), ("Не тапсырыс бересіз? 😋",)))
         elif r.kind == "refusal":
-            self.block(tr("Помочь подобрать заказ под ваш бюджет?", "Бюджетіңізге сай тағам таңдап берейін бе?"))
+            self.block(tr("Помочь собрать заказ под ваш бюджет? 😊", "Бюджетіңізге сай тағам таңдап берейін бе? 😊"))
         elif r.kind in ("not_found", "question", "cart", "info") or (r.kind == "greeting" and not d.get("thanks")):
-            self.block(tr("Что хотите заказать?", "Не тапсырыс бересіз?"))
+            self.block(self.pick(("Что хотите заказать? 😋", "Чего вам хочется? 😋"), ("Не тапсырыс бересіз? 😋",)))
 
 
 def render(reply: Reply) -> str:

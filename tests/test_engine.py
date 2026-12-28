@@ -425,3 +425,22 @@ def test_mentions_are_not_a_group() -> None:
     assert parse("мама просила чай и папа просил кофе", NluContext()).intent.people is None
     timed = parse("ертең дәл 18:15-те", NluContext()).intent
     assert timed.time and timed.time.at == "18:15" and not timed.dish_query
+
+
+def test_new_wish_replaces_an_open_choice() -> None:
+    chat = Chat()
+    assert chat.say("предложи варианты, где купить донер с курицей").kind == "dish_choice"
+    assert chat.say("Накорми троих на 500 ₸").kind == "impossible_budget"
+    assert chat.say("Нас двое, хотим азиатское, до 7 000 ₸").kind == "proposal"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["два", "екі", "на двоих", "екі адамға", "первый, нас двое", "1, на двоих", "біріншісі, екі адамға", "в AFSONA"],
+)
+def test_short_answer_keeps_the_open_choice(text: str) -> None:
+    chat = Chat()
+    before = {o.lines[0].item_id for o in chat.say("плов").options}
+    chat.say(text)
+    shown = {line.item_id for o in chat.state.options for line in o.lines} | {c.item_id for c in chat.state.cart}
+    assert shown and shown <= before

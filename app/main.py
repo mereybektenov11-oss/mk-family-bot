@@ -1,5 +1,6 @@
 """Application wiring."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -12,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.channels import twilio, web, whatsapp
+from app.channels import d360, twilio, web, whatsapp
 from app.channels.limits import SenderLimit
 from app.config import ROOT, Settings, get_settings
 from app.domain import Channel, Reply
@@ -70,6 +71,12 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                     config.whatsapp_phone_number_id,
                     config.whatsapp_api_version,
                 )
+            state.d360 = None
+            if config.d360_api_key:
+                state.d360 = d360.D360Client(config.d360_api_key.get_secret_value())
+                if config.public_url:  # the guest's messages come to the address where the service runs now
+                    hook = asyncio.create_task(state.d360.set_webhook(config.public_url))
+                    stack.callback(hook.cancel)
             state.twilio = None
             if config.twilio_account_sid and config.twilio_auth_token:
                 state.twilio = twilio.TwilioClient(
@@ -82,9 +89,10 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                         api_key=config.llm_api_key.get_secret_value(),
                         model=config.llm_model,
                         timeout_s=config.llm_timeout_s,
+                        spare=config.llm_spare_model,
                     )
                     stack.push_async_callback(provider.aclose)
-                state.bot = Bot(load_menu(), db, provider)
+                state.bot = Bot(load_menu(), db, provider, provider)
             else:
                 state.bot = bot
             yield
@@ -93,6 +101,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     application.include_router(web.router)
     application.include_router(whatsapp.router)
     application.include_router(twilio.router)
+    application.include_router(d360.router)
     application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
 
     @application.get("/health")
@@ -101,7 +110,8 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
         return {
             "status": "ok",
             "llm": config.llm_enabled,
-            "whatsapp": config.whatsapp_enabled or config.twilio_enabled,
+            "whatsapp": config.whatsapp_enabled or config.twilio_enabled or config.d360_enabled,
+            "d360": config.d360_enabled,
             "twilio": config.twilio_enabled,
             "storage": application.state.store.engine.dialect.name,
             "commit": (config.commit or "")[:7] or None,
