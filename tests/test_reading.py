@@ -310,7 +310,6 @@ def test_mixed_allergies_are_stored_and_read_back(text: str, allergies: set[str]
         ("не только, ещё мёд", {"орехи", "рыба", "мед"}),
         ("на рыбу нет", {"орехи"}),
         ("нет, только орехи", {"орехи"}),
-        ("только на орехи и мёд", {"орехи", "мед"}),
         ("правильно, только орехи сильнее", {"орехи", "рыба"}),
         ("да, только ещё мёд", {"орехи", "рыба", "мед"}),
         ("да, только орехи сильнее", {"орехи", "рыба"}),
@@ -623,3 +622,42 @@ def test_a_drink_next_to_a_wish_for_a_set_keeps_the_set() -> None:
     chat.say("шакшука")
     assert not chat.say("попить не надо").options
     assert Chat().say("что есть из напитков?").options
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "только курицу",
+        "только мясо",
+        "тек тауық",
+        "у меня только орехи",
+        "у меня на рыбу нет",
+        "у меня нет аллергии на рыбу",
+    ],
+)
+def test_a_wish_or_an_answer_about_oneself_keeps_the_allergies_of_the_others(text: str) -> None:
+    chat = Chat()
+    chat.say("у меня аллергия на орехи, у сына на рыбу, на молоко нет")
+    assert chat.state.pending == ["allergy"]
+    chat.say(text)
+    assert {"рыба", "орехи"} <= set(chat.state.slots.allergies)
+    chat.say("да")
+    chat.say("филадельфия из вок поинт")
+    assert not chat.state.cart
+
+
+def test_a_clear_correction_still_shortens_the_list() -> None:
+    for text in ("только орехи", "нет, только на орехи", "на рыбу нет", "балыққа жоқ"):
+        chat = Chat()
+        chat.say("аллергия на рыбу и орехи, на молоко нет")
+        chat.say(text)
+        assert chat.state.slots.allergies == ["орехи"]
+
+
+def test_only_with_a_new_allergen_asks_about_the_whole_list_again() -> None:
+    chat = Chat()
+    chat.say("аллергия на орехи, на молоко нет, на рыбу есть, хочу шашлык")
+    assert "весь список" in chat.say("только на орехи и мёд").text and chat.state.pending == ["allergy"]
+    reply = chat.say("да")
+    assert set(chat.state.slots.allergies) == {"орехи", "рыба", "мед"}
+    assert reply.options and all("шашлык" in o.lines[0].name.lower() for o in reply.options)

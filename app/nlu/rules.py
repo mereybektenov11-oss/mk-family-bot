@@ -705,15 +705,16 @@ def partial(s: str) -> list[re.Match[str]]:
 
 GUESTS = r"(?:человек\w*|чел(?!\w)|гост\w*|персон\w*|адам\w*|киси\w*)"
 # Only a number that is surely about the guests: "у нас 5000" is money, "на -2 этаже" is a floor, "5 -6" a range.
-ENDS = rf"(?=\s*(?:[,.!?;]|$)| {GUESTS})"
+# A masked word leaves spaces behind: "0 острого" must not look like "0" and the end.
+ENDS = rf"(?=[,.!?;]|$| {GUESTS})"
 BAD_GUESTS = (
-    rf"(?:^|(?<!\w)(?:нас|мы|на|будет|будем) )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d+{ENDS}|"
+    rf"(?:^|(?<!\w)(?:нас|мы|на|будет|будем) )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d{{1,3}}{ENDS}|"
     rf"(?<![\w.,-])(?<!\d )0+ {GUESTS}|(?<!\w)нас 0+{ENDS}"
 )
 
 
-# The whole answer is an impossible number: "-3", "0", "-3 острое", not "0 детей, 2 взрослых".
-BARE_BAD = rf"\W*?(?:[-−]\d+|0+)(?: ?{GUESTS})?(?:\W+(?:не )?остр\w*)?\W*"
+# The whole answer is an impossible number: "-3", "0", not "0 детей" or "0 острого".
+BARE_BAD = rf"\W*?(?:[-−]\d{{1,3}}|0+)(?: ?{GUESTS})?[.!?,)]*"
 
 
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
@@ -727,8 +728,6 @@ def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
         if int(crowd[1] or crowd[2]) > 500:
             intent.bad_people = True
             s = mask(s, crowd)
-    if m := find(r"бюджет\w* [-−]\d+", s):  # a negative sum is no sum
-        s = mask(s, m)
     per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
     if per and find(r"\d+|бюджет", s):
         s = mask(s, per)
@@ -1112,19 +1111,19 @@ def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
     """The guest corrects the list: "только орехи", "на молоко нет", "сүтке жоқ".
 
     The whole message has to be one such correction. Any second thought ("у сына есть", "не помню", "но не ем"),
-    a question or a wish keeps the list: losing a real allergen is worse than keeping an extra one."""
+    an answer about oneself ("у меня только орехи": the list may hold the allergy of a child), a question or a wish keeps the list: losing a real allergen is worse than keeping an extra one."""
     said = re.sub(r"\s+", " ", s).strip(" .!")
     said = re.sub(r"^(?:да|нет|жок|иа)(?:, | (?=на |только |тек ))", "", said)
     if asks or "?" in said:
         return s
     foods = r"(?P<foods>\w+(?:(?:, | и на | и | на | мен | пен | жане )\w+){0,8})"
     none = re.fullmatch(
-        rf"(?:у меня )?(?:аллергии )?на {foods}(?: аллергии)? нет|(?:у меня )?нет аллергии на {foods.replace('foods', 'more')}"
+        rf"(?:аллергии )?на {foods}(?: аллергии)? нет|нет аллергии на {foods.replace('foods', 'more')}"
         rf"|(?P<kk>\w+(?:ке|ге|ка|га)) (?:аллергиям? )?жок",
         said,
     )
     only = re.fullmatch(
-        rf"(?:у меня )?(?:аллергия )?(?:только|тек) (?:аллергия )?(?:на )?{foods}|(?P<kk>\w+(?:ке|ге|ка|га)) гана(?: аллергиям?)?(?: бар)?",
+        rf"(?:аллергия )?(?:только|тек) (?:аллергия )?(?:на )?{foods}|(?P<kk>\w+(?:ке|ге|ка|га)) гана(?: аллергиям?)?(?: бар)?",
         said,
     )
     match = none or only

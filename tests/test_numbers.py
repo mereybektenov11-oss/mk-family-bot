@@ -96,7 +96,7 @@ def test_a_grown_son_is_not_a_child() -> None:
     assert parse("сыну 25 лет, нас 10, до 50000", NluContext()).intent.children is None
 
 
-@pytest.mark.parametrize("text", ["-3", "0", "-3 острое"])
+@pytest.mark.parametrize("text", ["-3", "0"])
 def test_an_impossible_answer_to_the_guest_question_is_asked_again(text: str) -> None:
     intent = parse(text, NluContext(pending=["people"])).intent
     assert intent.bad_people and intent.people is None, intent
@@ -157,3 +157,51 @@ def test_a_hyphen_used_as_a_dash_is_not_a_minus(text: str, people: int) -> None:
 @pytest.mark.parametrize("text", ["-3 человека", "нас будет -3 человека", "мы -2 человека"])
 def test_a_negative_number_of_guests_is_still_asked_again(text: str) -> None:
     assert parse(text, NluContext()).intent.bad_people
+
+
+@pytest.mark.parametrize("text", ["бюджет -10000 на двоих", "нас двое, бюджет -10 000"])
+def test_a_dash_after_the_word_budget_keeps_the_sum(text: str) -> None:
+    intent = parse(text, NluContext()).intent
+    assert (intent.people, intent.budget_kzt) == (2, 10000), intent
+
+
+def test_a_long_number_with_a_dash_is_money_not_guests() -> None:
+    intent = parse("-5000", NluContext(pending=["people"])).intent
+    assert not intent.bad_people and intent.budget_kzt == 5000, intent
+
+
+@pytest.mark.parametrize("first", ["нас -3 человека, до 9000, азиатское", "азиатское до 9000, нас 0"])
+def test_what_came_with_a_bad_number_is_not_asked_again(first: str, say: Say) -> None:  # noqa: F811
+    session = "22222222-2222-4222-8222-222222222222"
+    say(first, session=session)
+    reply = say("4", session=session)
+    assert reply.kind == "proposal" and "9 000" in reply.text.replace("\xa0", " "), reply.text
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"), [("отмените заказ, нас 0 человек", "cancelled"), ("позовите оператора, нас 0", "operator")]
+)
+def test_a_bad_number_does_not_swallow_a_request(text: str, kind: str, say: Say) -> None:  # noqa: F811
+    session = "33333333-3333-4333-8333-333333333333"
+    say("нас двое, до 7000", session=session)
+    say("1", session=session)
+    assert say(text, session=session).kind == kind
+
+
+def test_a_named_dish_survives_a_bad_number(say: Say) -> None:  # noqa: F811
+    reply = say("нас -3, 2 донера", session="44444444-4444-4444-8444-444444444444")
+    assert "онер" in reply.text, reply.text
+
+
+@pytest.mark.parametrize(
+    "text", ["0 острого", "0 аллергий", "нас 3, у нас 0 аллергий, до 9000", "у нас 0 острого, нас 3"]
+)
+def test_a_zero_of_something_else_is_not_zero_guests(text: str) -> None:
+    for pending in ([], ["people"]):
+        assert not parse(text, NluContext(pending=pending)).intent.bad_people, pending
+
+
+@pytest.mark.parametrize("text", ["нас трое, у нас -9000", "у нас -9000, нас 3"])
+def test_a_long_number_after_us_is_money(text: str) -> None:
+    intent = parse(text, NluContext()).intent
+    assert (intent.people, intent.budget_kzt) == (3, 9000), intent
