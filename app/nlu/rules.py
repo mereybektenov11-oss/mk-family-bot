@@ -378,7 +378,7 @@ FRAGMENTS = frozenset(
 MAX_CHARS = 1000
 
 
-OTHER_CITY = r"(?:астан[аеуы]|алматы|алма-ата|орал|уральск|атырау|шымкент|караган[дт][ауеы]|костанай|актау|павлодар|тараз|кызылорд[аеу]|кокшетау|семей|туркестан|москв[аеу])(?:га|ге|да|де|ка|ке|та|те|дан|ден|а|е|у)?"
+OTHER_CITY = r"(?:" + "|".join(lex.TOWNS) + r")(?:га|ге|да|де|ка|ке|та|те|дан|ден|а|е|у)?"
 WITH = {
     "ет": "мясом",
     "аскабак": "тыквой",
@@ -1948,20 +1948,25 @@ def read(text: str, ctx: NluContext) -> Parsed:
         commands.discard("cancel")
         intent.fulfilment = "pickup"
     if "manipulation" not in commands and "cancel" not in commands:
-        # "орал", "семей" are also ordinary words: a city needs a preposition or a Kazakh case ending.
+        # Some names are also ordinary words: such a town needs a preposition or a case ending.
+        # "Мангал сет Ташкент" is a dish of the menu, not a town.
+        in_menu = {(a.strip('«»"'), b.strip('«»"')) for a, b in lex.MENU_PAIRS}
         location = next(
             (
                 city
-                for city in re.finditer(rf"\b{OTHER_CITY}\b", s)
+                for city in re.finditer(rf"\b(?:{OTHER_CITY}|{lex.ELSEWHERE})\b", s)
                 if (
-                    city[0] not in ("орал", "семей")
-                    or re.search(r"\b(?:в|во|из|до|город|городе) $", s[max(0, city.start() - 24) : city.start()])
+                    city[0] not in lex.TOWN_WORDS
+                    or re.search(
+                        r"\b(?:(?:в|во|из|до|город|городе) |г\.? ?)$", s[max(0, city.start() - 24) : city.start()]
+                    )
                 )
                 and not re.search(
-                    r"\b(?:ул|улиц[аеуы]|проспект\w*|пр|пр-т|переулок|мкр)\.? $",
+                    r"\b(?:ул|улиц[аеуы]|проспект\w*|пр|пр-т|переулок|мкр|микрорайоне?|жк|тк|тд|трц)\.? [«\"]?$",
                     s[max(0, city.start() - 24) : city.start()],
                 )
                 and not re.match(r" (?:кошеси|дангылы|улица|проспект|\d)", s[city.end() : city.end() + 20])
+                and not ((before := re.findall(r"\w+", s[: city.start()])) and (before[-1], city[0]) in in_menu)
                 and not (
                     lex.dish_word(city[0])
                     and any(
