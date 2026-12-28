@@ -299,3 +299,27 @@ def test_the_watcher_does_not_read_a_guest_s_own_words_in_the_demand_lists(clien
     sign_in(client, password="111")
     seen = client.get("/api/admin/data").text.lower()
     assert "сериковна" not in seen and "пицца с ананасами" in seen
+
+
+@pytest.mark.parametrize(
+    ("note", "shown"),
+    [
+        ("Гость просит связаться с оператором", "Гость просит связаться с оператором"),
+        ("Аллергия: орехи", "Аллергия: орехи"),
+        ("Аллергия: на то что ела Айгуль", "Аллергия: уточнить у гостя"),
+        ("плов: без лук", "плов: без лук"),
+        ("Просьба гостя: позвоните Айгуль", "Просьба гостя скрыта"),
+        ("что-то о Сериковне", "Примечание скрыто"),
+    ],
+)
+def test_the_watcher_sees_only_known_words_in_notes(note: str, shown: str) -> None:
+    from app.channels.admin import _note
+
+    assert _note(note, True) == shown and _note(note, False) == note
+
+
+@pytest.mark.parametrize(("name", "public"), [("пицца с ананасами", True), ("пицца для айгуль", False), ("kfc", True)])
+def test_a_demand_row_is_public_only_when_every_word_is_known(name: str, public: bool) -> None:
+    from app.channels.admin import _public
+
+    assert _public(name) is public

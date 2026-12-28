@@ -15,10 +15,10 @@ from app.config import DEMO_PASSWORD, ROOT, Settings
 from app.demand import CUISINES, analytics, period_start
 from app.domain import TZ, OrderStatus, RestaurantName
 from app.nlu import lexicon as lex
-from app.nlu.rules import real_dish
-from app.phones import mask_numbers, mask_phone
+from app.phones import mask_phone
 from app.replies import tidy_portion
 from app.store import OrderRow
+from app.text import fold
 
 router = APIRouter()
 COOKIE = "mk_admin"
@@ -181,17 +181,40 @@ def _photo(item_id: str) -> str | None:
     return f"/static/dishes/{item_id}.webp" if item_id in PHOTOS else None
 
 
+# Notes written by the bot itself, safe for anybody to read.
+OWN_NOTES = (
+    "Гость просит связаться с оператором",
+    "Аллергенов названо больше, чем помещается в заказ: уточнить у гостя",
+)
+
+
+def _known(text: str) -> bool:
+    """Every word is a dish, an ingredient or a joining word: no name or story can hide in it."""
+    words = re.findall(r"\w+", fold(text))
+    return bool(words) and all(
+        word in ("с", "со", "из", "по", "на", "и", "без")
+        or lex.dish_word(word)
+        or any(re.fullmatch(pattern, word) for pattern in lex.INGREDIENTS.values())
+        for word in words
+    )
+
+
 def _note(note: str, hide: bool) -> str:
-    if not hide:
+    """The published password reads only what the bot wrote or what is plainly food; the rest is hidden."""
+    if not hide or note in OWN_NOTES:
         return note
+    if note.startswith("Аллерг"):
+        allergen = note.partition(": ")[2]
+        return note if allergen and _known(allergen) else "Аллергия: уточнить у гостя"
     if note.startswith("Просьба гостя: "):
-        return "Просьба гостя скрыта"  # quoted words may hold a name, the demo password is public
-    return mask_numbers(note)
+        return "Просьба гостя скрыта"  # quoted words may hold a name
+    dish, mark, word = note.partition(": без ")
+    return note if mark and _known(dish) and _known(word) else "Примечание скрыто"
 
 
 def _public(name: str) -> bool:
-    """A word the guest typed reaches the watcher only if it is plainly food, a cuisine or another chain."""
-    return name in CUISINES.values() or real_dish(name) or bool(re.search(lex.OTHER_PLACES, name))
+    """A word the guest typed reaches the watcher only if all of it is food, a cuisine or another chain."""
+    return name in CUISINES.values() or _known(name) or bool(re.fullmatch(lex.OTHER_PLACES, name))
 
 
 def _order(row: OrderRow, hide: bool, moves: bool = True) -> dict[str, Any]:
