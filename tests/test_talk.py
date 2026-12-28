@@ -264,3 +264,56 @@ def test_remove_everything_empties_the_cart(text: str) -> None:
     chat = cart_chat((DONER, 1))
     intent = asyncio.run(nlu.understand(text, nlu.context(menu(), chat.state), None))
     assert engine.step(menu(), chat.state, intent, NOW).state.cart == []
+
+
+@pytest.mark.parametrize(
+    ("text", "address"),
+    [
+        ("Здравствуйте, ЖК Инфинити", "ЖК Инфинити"),
+        ("привет жк Инфинити", "жк Инфинити"),
+        ("Добрый вечер, напротив Байтерека", "напротив Байтерека"),
+        ("ЖК Лея, у меня аллергия на орехи", "ЖК Лея"),
+    ],
+)
+def test_a_place_said_with_other_words_is_still_the_address(text: str, address: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address == address
+    assert ("аллерги" in text) == bool(chat.state.slots.allergies)
+
+
+def test_a_cancellation_beside_a_place_cancels() -> None:
+    chat = at_the_address_question()
+    ask(chat, "ЖК Лея, отмена")
+    assert chat.state.stage == "cancelled"
+
+
+@pytest.mark.parametrize("text", ["бц закрыт, давайте отменим", "отель не подскажу"])
+def test_a_remark_about_a_place_is_not_the_address(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None
+
+
+@pytest.mark.parametrize(
+    "text", ["адрес потом скажу", "адрес позже", "улица какая?", "а на улицу Иманова везёте?", "кола холодная?"]
+)
+def test_a_question_or_a_later_address_saves_nothing(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None
+    assert [line.item_id for line in chat.state.cart] == [DONER]
+
+
+@pytest.mark.parametrize("text", ["мне айран", "нужен айран", "айран нужен"])
+def test_a_drink_asked_for_is_not_the_address(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None
+
+
+def test_taking_an_ingredient_out_keeps_the_dish() -> None:
+    chat = at_the_address_question()
+    ask(chat, "убери лук из донера")
+    assert [line.item_id for line in chat.state.cart] == [DONER]
+    assert chat.state.slots.address is None

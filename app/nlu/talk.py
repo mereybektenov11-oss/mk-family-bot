@@ -83,7 +83,24 @@ _SHOP = [
     "бірдеңе",
     "бірнәрсе",
 ]
-_AROUND = {"а", "ну", "и", "так", "возьму", "давай", "давайте", "хочу", "хотим", "можно", "надо", "нужно", "пожалуйста"}
+_AROUND = {
+    "а",
+    "ну",
+    "и",
+    "так",
+    "возьму",
+    "мне",
+    "нужен",
+    "нужна",
+    "давай",
+    "давайте",
+    "хочу",
+    "хотим",
+    "можно",
+    "надо",
+    "нужно",
+    "пожалуйста",
+}
 
 
 def more(text: str) -> bool:
@@ -192,8 +209,25 @@ _CHATTER = re.compile(
     r"|что|чего|какой|какая|какие|сколько|когда|почему|зачем|вы|вас|можно|подскажите|позже|потом"
     r"|аллерги\w*|убери|уберите)\b|^\s*без\b|\?"
 )
+_GREETING = re.compile(
+    r"^\s*(?:привет\w*|здравствуйте|здравствуй|салам\w*|сәлеметсіз бе|сәлем\w*|добрый (?:день|вечер))\b[\s,.!]*", re.I
+)
+# A question about a street, or "I will tell the address later": no address, although it has the word.
+_NOT_YET = re.compile(
+    r"(?=.*\?).*\b(?:вез[её]те|возите|доставляете|какая|какой)\b"
+    r"|\s*(?:а )?(?:адрес|мекенжай\w*) (?:я )?(?:позже|потом)(?: (?:скажу|напишу|сообщу))?[\s.!]*"
+)
 # Places of Astana that are named without a street or a number.
-_PLACE = re.compile(r"\s*(?:жк|тц|трц|бц|гостиница|отель)\s+\w.*", re.I)
+_PLACE = re.compile(r"(?:(?:напротив|возле|около) \w.*|(?:жк|тц|трц|бц|гостиница|отель) \w.*|.*тұрғын үйі)", re.I)
+
+
+def ungreeted(text: str) -> str:
+    """ "Здравствуйте, ЖК Инфинити": the greeting says nothing about what the rest is."""
+    return _GREETING.sub("", text).strip()
+
+
+def not_yet(text: str) -> bool:
+    return bool(_NOT_YET.match(text.lower()))
 
 
 def chatter(text: str) -> bool:
@@ -201,14 +235,31 @@ def chatter(text: str) -> bool:
     from app.nlu.rules import ADDRESS, HOUSE, STREET, find
     from app.text import fold
 
-    low = text.lower()
-    if any(c.isdigit() for c in low) or any(find(p, fold(text)) for p in (ADDRESS, STREET, HOUSE)):
+    if not_yet(text):
+        return True
+    low = ungreeted(text).lower()
+    if not low:
+        return True
+    if any(c.isdigit() for c in low) or any(find(p, fold(low)) for p in (ADDRESS, STREET, HOUSE)):
         return False
     return bool(_CHATTER.search(low))
 
 
-def place(text: str) -> bool:
-    return bool(_PLACE.fullmatch(text)) and "?" not in text
+def place(text: str) -> str | None:
+    """The part of the message that names a place without a street: "ЖК Лея, у меня аллергия" has one."""
+    part = re.split(r"[,;]", ungreeted(text))[0].strip(" .!")
+    if "?" in text or re.search(r"\b(?:не|закрыт\w*|работает|отмен\w*)\b", text.lower()) or not _PLACE.fullmatch(part):
+        return None
+    return part
+
+
+def without_ingredient(text: str) -> str:
+    """ "Убери лук из донера" asks for a dish without onion, not for no doner."""
+    from app.nlu.rules import ingredient
+    from app.text import fold
+
+    found = re.search(r"\b(?:убери|уберите) (\w+) из \w+", text.lower())
+    return f"без {found[1]}" if found and ingredient(fold(found[1])) else text
 
 
 _EVERYTHING = _whole((r"(?:убери|уберите|удали|удалите) вс[её](?: из корзины)?",))

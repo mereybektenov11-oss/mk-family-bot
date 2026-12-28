@@ -353,7 +353,18 @@ def unlike(base: Intent, model: Intent) -> bool:
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
-    from app.nlu.talk import at_address, chatter, dishes, everything, more, place, talk
+    from app.nlu.talk import (
+        at_address,
+        chatter,
+        dishes,
+        everything,
+        more,
+        not_yet,
+        place,
+        talk,
+        ungreeted,
+        without_ingredient,
+    )
 
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
@@ -367,17 +378,30 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if ctx.has_cart and more(text):  # at the address step any other text would be saved as the address
         return Intent(action="info", inquiry="more", lang=parse(text, ctx).intent.lang)
     asked = ctx.has_cart and "address" in ctx.pending
+    if asked:
+        text = without_ingredient(text)
+    named = place(text) if asked else None
+    if named and named != text.strip():
+        # "Здравствуйте, ЖК Лея, у меня аллергия": the place is the address, the rest is read on its own.
+        rest = parse(ungreeted(text).replace(named, "", 1).strip(" ,;.!"), ctx.model_copy(update={"pending": []}))
+        if rest.intent.action not in ("cancel", "operator"):
+            return rest.intent.model_copy(update={"action": "answer", "address": named[:300]})
     said = at_address(text) if asked else None
-    if said is None and asked and chatter(text):
-        said = text  # read as an ordinary message, so an allergy said here is not lost
     if isinstance(said, Intent):
         return said.model_copy(update={"lang": parse(text, ctx).intent.lang})
+    if said is None and asked and not named and chatter(text):
+        said = text  # read as an ordinary message, so an allergy said here is not lost
     if said:  # one more dish instead of the address
-        text, ctx = said, ctx.model_copy(update={"pending": []})
+        ctx = ctx.model_copy(update={"pending": []})
+        if chatter(said) and "?" in said and parse(said, ctx).intent.dish_query:
+            return Intent(action="info", inquiry="more", lang=parse(said, ctx).intent.lang)
+        text = said
     result = parse(text, ctx)
     result.intent = base = dishes(text, result.intent, ctx.has_cart)
-    if asked and not said and not base.address and place(text):
-        result.intent = base = base.model_copy(update={"action": "answer", "address": text.strip()[:300]})
+    if said and not_yet(text):
+        result.intent = base = base.model_copy(update={"action": "unknown", "address": None})
+    if named and not said and base.action in ("unknown", "answer"):
+        result.intent = base = base.model_copy(update={"action": "answer", "address": named[:300]})
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
     if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
