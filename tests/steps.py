@@ -18,6 +18,7 @@ from typing import Any
 
 from tests import helpers
 from tests.helpers import Chat, at, menu
+from tests.recorded import provider as recorded
 
 DATA = Path(__file__).parent / "data"
 LLM_SAMPLE = 5
@@ -117,13 +118,9 @@ def whole_order(bank: dict[str, Any], lang: str, seed: int) -> tuple[bool, list[
 
 def with_model() -> None:
     """The chat in tests.helpers reads phrases through the same function as the running bot."""
-    from app.config import Settings
     from app.nlu import NluContext, Parsed, understand
-    from app.nlu.gemini import GeminiProvider
 
-    config = Settings()
-    assert config.llm_api_key, "LLM_API_KEY is empty"
-    provider = GeminiProvider(config.llm_api_key.get_secret_value(), config.llm_model, config.llm_timeout_s)
+    provider = recorded()
     loop = asyncio.new_event_loop()
 
     def read(text: str, ctx: NluContext) -> Parsed:

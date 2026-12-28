@@ -189,7 +189,9 @@ class GeminiProvider:
         except (TimeoutError, httpx.RequestError, OSError):
             raise LLMTransientError("Transport error") from None
         status = response.status_code
-        if status == 429 or status >= 500:
+        if status == 429:  # the quota of a day ends at midnight Pacific time, the quota of a minute at once
+            raise LLMTransientError("429", retry_after=3600 if "PerDay" in response.text else 30)
+        if status >= 500:
             raise LLMTransientError(str(status))
         if not response.is_success:
             raise LLMConfigError(str(status))

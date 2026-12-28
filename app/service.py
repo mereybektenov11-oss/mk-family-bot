@@ -56,7 +56,7 @@ class Meter:
                 self.counts["limit" if str(exc) == "429" else "failed"] += 1
                 if str(exc) != "429":
                     raise
-                self.closed[n] = self.clock() + 30
+                self.closed[n] = self.clock() + (exc.retry_after or 30)
                 continue
             except Exception:
                 self.counts["failed"] += 1

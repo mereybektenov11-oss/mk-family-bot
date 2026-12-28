@@ -161,3 +161,37 @@ def test_the_same_address_is_not_a_new_one() -> None:
     chat = quoted()
     chat.say("адрес тот же")
     assert chat.state.slots.address == "ул. Примерная 5"
+
+
+@pytest.mark.parametrize(
+    ("text", "food"),
+    [
+        ("у дочки реакция на арахис", "арахис"),
+        ("от глютена живот болит", "глютен"),
+        ("сынишку сыпет от клубники", "клубника"),
+        ("меня раздувает от молока", "молоко"),
+        ("организм не принимает яйца", "яйца"),
+        ("балықтан денем қышиды", "рыба"),
+        ("жұмыртқадан бөртіп кетемін", "яйца"),
+        ("маған сүт жақпайды", "молоко"),
+        ("балаға жержаңғақ беруге болмайды", "арахис"),
+        ("теңіз өнімдерінен ісіп кетемін", "морепродукты"),
+        ("от киви обсыпает", "киви"),
+        ("что в составе плова? мне нельзя орехи", "орехи"),
+        ("есть ли в плове орехи, у меня на них аллергия", "орехи"),
+    ],
+)
+def test_reaction_in_any_words_reaches_the_guest_state(text: str, food: str) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert food in chat.state.slots.allergies
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Перенесите заказ на завтра, не переносите адрес", "время не подходит, давайте в 19:00", "после работы заеду"],
+)
+def test_other_troubles_are_no_allergy(text: str) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert not chat.state.slots.allergies

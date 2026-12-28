@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
 from app.domain import Intent, SessionState
 from app.llm.errors import LLMTransientError
-from app.nlu import NluContext, context, understand
+from app.nlu import NluContext, context, private, rules, understand
+from app.nlu.gemini import GeminiProvider
 from app.service import Bot, Meter
 from app.store import Store
 from tests.helpers import NOW, Chat, cart_chat, menu
@@ -56,6 +58,10 @@ def test_certain_answers_stay_with_the_rules(text: str, pending: list[str]) -> N
         "доставка на 1-мая 15",
         "Ростов-на-Дону 15",
         "Жан-Жак-Руссо 15",
+        "Ак-Су 15",
+        "Ак-Сай 15",
+        "привезите на Ак-Жайык 15",
+        "Аль-Фа-Раби 15",
         "Абая №15",
         "живу в микрорайоне",
         "Алматы 15",
@@ -215,3 +221,33 @@ def test_edit_of_the_last_dish_survives_next_to_a_new_dish() -> None:
     both = read("ой одну хватит. и салат чобан 1", ["upsell"], action="add", dish_query="салат чобан",
                 quantity=1, corrected=True)  # fmt: skip
     assert both.last_quantity == 1 and both.dish_query
+
+
+def test_model_without_calls_for_today_is_left_alone_for_an_hour() -> None:
+    now, asked = [0.0], [0]
+
+    class Empty:
+        async def extract(self, text: str, ctx: NluContext) -> Intent:
+            asked[0] += 1
+            raise LLMTransientError("429", retry_after=3600)
+
+    meter = Meter([Empty()], 14, clock=lambda: now[0])
+    for now[0] in (0.0, 60.0, 3000.0, 3700.0):
+        with pytest.raises(LLMTransientError):
+            asyncio.run(meter.extract("текст", NluContext()))
+    assert asked[0] == 2
+
+
+@pytest.mark.parametrize(("period", "wait"), [("PerDay", 3600), ("PerMinute", 30)])
+def test_daily_quota_is_told_from_the_quota_of_a_minute(period: str, wait: int) -> None:
+    body = {"error": {"details": [{"violations": [{"quotaId": f"GenerateRequests{period}PerProject"}]}]}}
+    transport = httpx.MockTransport(lambda _: httpx.Response(429, json=body))
+    with pytest.raises(LLMTransientError) as failure:
+        asyncio.run(GeminiProvider("test", "model", 1, transport).extract("текст", NluContext()))
+    assert failure.value.retry_after == wait
+
+
+@pytest.mark.parametrize("text", ["том-ям 2", "кока-кола 3 штуки", "хан-плов 1"])
+def test_hyphenated_dish_is_no_street(text: str) -> None:
+    ctx = NluContext()
+    assert not private(text, ctx, rules.parse(text, ctx).intent)

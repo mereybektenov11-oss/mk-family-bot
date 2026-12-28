@@ -116,17 +116,16 @@ async def main() -> None:
     name = next((arg for arg in sys.argv[1:] if arg.endswith(".json")), "heldout.json")
     understand: Any = Rules()
     if "--llm" in sys.argv:
-        from app.config import Settings
         from app.nlu import understand as with_model
-        from app.service import Meter
-        from tests.talks import providers
+        from tests.recorded import provider as recorded
 
-        provider = Meter(providers(Settings()), 14)
+        provider = recorded()
 
         async def understand(text: str, ctx: NluContext) -> Intent:
             started = time.monotonic()
             intent = await with_model(text, ctx, provider)
-            await asyncio.sleep(max(0.0, 2.2 - (time.monotonic() - started)))  # stay under the free limit of the key
+            if time.monotonic() - started > 0.2:  # replayed answers do not wait
+                await asyncio.sleep(max(0.0, 4.2 - (time.monotonic() - started)))  # the limit of a minute
             return intent
 
     data = json.loads((DATA / name).read_text(encoding="utf-8"))

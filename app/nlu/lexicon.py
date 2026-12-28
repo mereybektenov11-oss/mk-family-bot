@@ -16,7 +16,7 @@ RESTAURANTS: dict[RestaurantName, str] = {
     "Friday": r"friday|фра[йи]д[еэ][ийяе]?",
     "NAN Cakes&Bakes": r"(?:nan|нан)\s+(?:cakes|ке[ий]кс)(?:\s*&\s*(?:bakes|бе[ий]кс))?|nan|(?<=в )нан|(?<=из )нан|^нан(?=\s*:)",
     "Sarqyt": r"sar[qk][yi]t|сарк[ыи]т[аеу]?",
-    "Traveler's Coffee": r"(?:travell?(?:er['’]?s)?|тр[еэ]велл?(?:[еэ]рс?[аеу]?)?)(?:\s+(?:coffee|кофе))?",
+    "Traveler's Coffee": r"(?:travell?(?:er['’]?s)?|тр[еэа]вел+[еэ]?р?с?[аеу]?)(?:\s+(?:coffee|кофе))?",
 }
 # Kazakh case endings after a name: "Friday-ден", "сарқыттан".
 CASE = r"(?:-?(?:дан|ден|тан|тен|нан|нен|да|де|та|те|га|ге|ка|ке))?"
@@ -133,14 +133,14 @@ SLANG_MONEY = {"трешк": 3000, "пятерк": 5000, "десятк": 10000}
 
 INGREDIENTS = {
     "лактоза": r"лактоз\w*",
-    "арахис": r"арахис\w*",
+    "арахис": r"арахис\w*|жержангак\w*",
     "миндаль": r"миндал\w*",
     "фундук": r"фундук\w*",
     "кешью": r"кешью",
     "соя": r"со[яюие]|соев\w*",
     "мед": r"м[её]д(?:а|у|ом)?",
     "кунжут": r"кунжут\w*",
-    "морепродукты": r"морепродукт\w*",
+    "морепродукты": r"морепродукт\w*|тениз\w*",
     "креветки": r"креветк\w*",
     "лук": r"лук[ауе]?|луком|пияз",
     "молоко": r"молок[оау]|молочк[иау]|молочн\w*|сут",
@@ -298,3 +298,15 @@ def dish_word(word: str) -> bool:
 
 
 NOT_VEGAN = ("молоко", "сыр", "яйца")
+
+
+def _hyphenated() -> frozenset[str]:
+    """ "том-ям", "кока-кола": names from the menu, everything else with a hyphen before a number may be a street."""
+    names = " ".join(
+        item["name"]
+        for item in json.loads((Path(__file__).resolve().parents[2] / "data/menu.json").read_text("utf-8"))["menu"]
+    )
+    return frozenset(re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)+", fold(names)))
+
+
+HYPHENATED = _hyphenated()

@@ -169,6 +169,11 @@ class Intent(BaseModel):
     vegetarian: bool | None = None
     veg_people: int | None = Field(default=None, ge=1, le=200, description="Only so many of the guests eat no meat.")
     vegan_part: bool | None = Field(default=None, description="Those guests are vegan: no milk, cheese or eggs either.")
+    for_people: int | None = Field(default=None, exclude=True, description="The dish itself is for so many people.")
+    numbered: bool = Field(default=False, exclude=True, description="A number from a list of the step-by-step mode.")
+    asks_discount: bool = Field(
+        default=False, exclude=True, description="An order together with a question about a discount."
+    )
     asks_about: list[str] = Field(default_factory=list, exclude=True, description="Ingredients in question.")
     exclude: list[str] = Field(default_factory=list, max_length=10)
     allergies: list[str] = Field(default_factory=list, max_length=10)
@@ -302,6 +307,8 @@ class SessionState(BaseModel):
     operator_notes: list[str] = Field(default_factory=list)
     quote: Quote | None = None
     misses: int = Field(default=0, description="Messages in a row the bot did not understand.")
+    guided: bool = Field(default=False, description="One question at a time with numbered answers.")
+    steps_asked: list[Pending] = Field(default_factory=list)
     order_seq: int = 0
     last_order_number: int | None = None
 

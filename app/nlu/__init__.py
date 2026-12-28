@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.domain import UNNAMED, Intent, Lang, Pending, SessionState
 from app.llm.errors import LLMError
 from app.menu import Menu
+from app.nlu.lexicon import HYPHENATED
 
 
 class NluContext(BaseModel):
@@ -23,6 +24,7 @@ class NluContext(BaseModel):
     lang: Lang = "ru"
     pending: list[Pending] = Field(default_factory=list)
     has_cart: bool = False
+    guided: bool = Field(default=False, description="The question had numbered answers.")
     allergy_open: bool = Field(default=False, description="An allergy was mentioned, but not to what.")
     # For the model only. Dish names come from the menu, guest messages have passed `private`.
     cart: list[str] = Field(default_factory=list)
@@ -48,6 +50,7 @@ def context(menu: Menu, state: SessionState) -> NluContext:
         lang=state.lang,
         pending=state.pending,
         has_cart=bool(state.cart),
+        guided=state.guided,
         allergy_open=UNNAMED in state.slots.allergies,
         cart=[f"{line.item_id} {menu.get(line.item_id).name} x{line.qty}" for line in state.cart[:12]],
         last_dish=menu.get(state.last_item).name if state.last_item else None,
@@ -79,18 +82,24 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
             word = piece
         elif not re.fullmatch(r"[\s,.№#-]+", piece):
             word = ""
-    return any(  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15"
-        not before_number(part)
-        for name in re.findall(r"(\S*-\S*)[\s,.№#]*\d", s)
-        for part in re.findall(r"[^\W\d_]{3,}", name)
-    )
+    for number in re.finditer(r"\d+", s):  # "Аль-Фа-Раби 15", "Ростов-на-Дону 15", "Ак-Су 15"
+        before = s[max(0, number.start() - 60) : number.start()].rstrip(" ,.№#-").rsplit(None, 1)
+        parts = re.findall(r"[^\W\d_]+", before[-1]) if before and "-" in before[-1] else []
+        dish = "-".join(parts) in HYPHENATED  # "том-ям 2"
+        if parts and not dish and not all(map(before_number, parts)):
+            return True
+    return False
 
 
 def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
     """The rules read it with certainty: a button, a bare yes or no, the value that was just asked for."""
     from app.nlu.rules import real_dish
 
-    if base.inquiry or base.action in ("cancel", "manipulation", "identity", "greet", "thanks", "halal", "restaurants"):
+    if (
+        base.numbered
+        or base.inquiry
+        or base.action in ("cancel", "manipulation", "identity", "greet", "thanks", "halal", "restaurants")
+    ):
         return True
     said = base.model_dump(exclude_defaults=True).keys() - {"lang", "action", "choice_words", "budget_scope"}
     if said and said <= {"yes_no", "option"}:
