@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.domain import UNNAMED, Intent, Lang, Pending, SessionState
 from app.llm.errors import LLMError
 from app.menu import Menu
-from app.nlu.lexicon import HYPHENATED, NUMBERS
+from app.nlu.lexicon import AMOUNTS, HYPHENATED, NUMBERS
 
 
 class NluContext(BaseModel):
@@ -69,12 +69,10 @@ def named(text: str) -> bool:
     from app.text import fold
 
     known = "|".join((*lex.RESTAURANTS.values(), *lex.CUISINES.values(), lex.FOOD, lex.PREFERENCE, RU_WORDS))
-    if text.isupper():
-        return False
-    return any(
-        not before_number(fold(word)) and not re.search(rf"\b(?:{known})\b", fold(word))
-        for word in re.findall(r"(?<=[^\s.!?\n])[ \t]+([А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]{2,})", text)
-    )
+    capital = r"[А-ЯЁӘҒҚҢӨҰҮҺІA-Z]"
+    words = re.findall(rf"(?<=[^\s.!?\n])[ \t]+({capital}\w{{2,}})", text)  # not the first word of a sentence
+    words += re.findall(rf"[.!?\n]\s*({capital}\w{{2,}})\s*(?=[.!?\n]|$)", text)  # "Здравствуйте. Айгуль"
+    return any(not before_number(fold(w)) and not re.search(rf"\b(?:{known})\b", fold(w)) for w in words)
 
 
 def private(text: str, ctx: NluContext, base: Intent) -> bool:
@@ -94,7 +92,7 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     pieces = re.findall(r"[^\W\d_]+|\d+|[\s,.№#-]+|.", s)
     word = ""
     for piece in pieces:
-        if piece.isdecimal() or (piece in NUMBERS and STREET_CASE.search(word)):
+        if piece.isdecimal() or ((piece in NUMBERS or piece in AMOUNTS) and STREET_CASE.search(word)):
             if len(word) > 2 and not before_number(word):
                 return True
             word = ""
