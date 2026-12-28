@@ -128,7 +128,8 @@ def test_an_address_is_still_an_address(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["кола", "айран", "манты 2", "ещё колу", "и колу ещё", "ещё одну колу", "давайте еще манты", "торт"]
+    "text",
+    ["кола", "айран", "манты 2", "ещё колу", "и колу ещё", "ещё одну колу", "давайте еще манты", "торт", "возьму колу"],
 )
 def test_a_dish_named_at_the_address_question_goes_to_the_cart(text: str) -> None:
     chat = cart_chat((DONER, 1), fulfilment="delivery", zone="city", payment="card")
