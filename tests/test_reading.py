@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
 import pytest
@@ -556,3 +557,69 @@ def test_an_illness_is_not_an_allergen_and_the_whole_order_can_be_cancelled() ->
 @pytest.mark.parametrize("text", ["дайте чего попить холодного", "что-нибудь попить", "напитки"])
 def test_something_to_drink(text: str) -> None:
     assert Chat().say(text).options
+
+
+@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize("text", ["не кладите орехи, у меня аллергия", "у меня аллергия, не добавляйте орехи"])
+def test_a_food_not_to_be_put_next_to_an_allergy_is_an_allergen(text: str, stored: bool) -> None:
+    chat = Chat()
+    if stored:
+        chat.say("аллергия на рыбу")
+    chat.say(text)
+    assert "орехи" in chat.state.slots.allergies
+
+
+@pytest.mark.parametrize("text", ["и " * 100, "на " * 100, "орехи и " * 60, "только " + "и " * 100])
+def test_a_long_answer_about_allergies_is_read_quickly(text: str) -> None:
+    start = time.perf_counter()
+    rules.parse(text, NluContext(pending=["allergy"]))
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "у меня на рыбу нет, у сына есть",
+        "у меня нет аллергии на рыбу, у ребёнка есть",
+        "балыққа жоқ, баламда бар",
+        "нет аллергия на рыбу",
+        "нет аллергии на рыбу, есть сильная непереносимость",
+        "на рыбу аллергии нет, но не ем",
+        "на рыбу нет, хотя нет, есть",
+    ],
+)
+def test_only_a_whole_message_shortens_the_list_of_allergies(text: str) -> None:
+    chat = Chat()
+    chat.say("аллергия на рыбу и орехи, на молоко нет")
+    chat.say(text)
+    chat.say("филадельфия из вок поинт")
+    assert "рыба" in chat.state.slots.allergies and not chat.state.cart
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "да, не передавайте на кухню, позвоните",
+        "да, не сообщайте на кухню",
+        "да, не упаковывайте",
+        "да, скорее не",
+        "иә, аспазға айтпаңыз, қоңырау шалыңыз",
+        "иә, алдымен қоңырау шалыңыз",
+        "да, привезите через 40 минут горячим",
+        "да, привезите за 15 минут побыстрее",
+        "иә, 20 минутта тез жеткізіңіз",
+        "да, позвоните",
+    ],
+)
+def test_words_of_a_request_in_another_sense_do_not_place_the_order(text: str) -> None:
+    chat = ready()
+    chat.say(text)
+    assert not chat.orders
+
+
+def test_a_drink_next_to_a_wish_for_a_set_keeps_the_set() -> None:
+    assert Chat().say("нас 4, до 20000, и попить").kind == "proposal"
+    chat = Chat()
+    chat.say("шакшука")
+    assert not chat.say("попить не надо").options
+    assert Chat().say("что есть из напитков?").options
