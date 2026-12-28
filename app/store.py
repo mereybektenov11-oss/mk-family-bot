@@ -342,7 +342,13 @@ class Store:
             conn.execute(statuses.insert().values(status.model_dump() | {"at": _utc(status.at)}))
 
     def sample(
-        self, start: datetime | None, now: datetime, hide: bool, include_events: bool, number: int | None = None
+        self,
+        start: datetime | None,
+        now: datetime,
+        hide: bool,
+        include_events: bool,
+        number: int | None = None,
+        only_tests: bool = False,
     ) -> tuple[list[OrderRow], list[EventRow]]:
         def query(table: sa.Table, stamp: sa.Column[Any], cap: int) -> sa.Select[Any]:
             stmt = table.select().where(stamp <= _utc(now)).limit(cap + 1)
@@ -350,6 +356,8 @@ class Store:
                 stmt = stmt.where(stamp >= _utc(start))
             if hide:
                 stmt = stmt.where(table.c.is_test.is_(False))
+            if only_tests:
+                stmt = stmt.where(table.c.is_test.is_(True))
             return stmt
 
         stmt = query(orders, orders.c.created_at, 5000).order_by(orders.c.created_at.desc(), orders.c.number.desc())
@@ -418,11 +426,13 @@ class Store:
             texts = list(conn.scalars(stmt.order_by(m.id.desc()).limit(200)))  # the latest ones of a long talk
             return texts[::-1], log
 
-    def forgotten(self, before: datetime, hide: bool, restaurant: str | None) -> int:
+    def forgotten(self, before: datetime, hide: bool, restaurant: str | None, only_tests: bool = False) -> int:
         """Orders of earlier days that nobody has accepted: they must not vanish from the queue at midnight."""
         stmt = sa.select(orders.c.quote).where(orders.c.status == "new", orders.c.created_at < _utc(before))
         if hide:
             stmt = stmt.where(orders.c.is_test.is_(False))
+        if only_tests:
+            stmt = stmt.where(orders.c.is_test.is_(True))
         with self._lock, self.engine.connect() as conn:
             quotes = [Quote.model_validate_json(raw) for raw in conn.scalars(stmt.limit(1000))]
         return sum(not restaurant or q.restaurant == restaurant for q in quotes)

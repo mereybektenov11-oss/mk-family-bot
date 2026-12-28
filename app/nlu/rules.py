@@ -1108,9 +1108,13 @@ def allergy_answer(s: str, intent: Intent) -> str:
         if name := ingredient(m[1] or m[2]):
             intent.not_allergic.append(name)
             s = mask(s, m)
-    sole = find(r"(?<!не )(?:только|тек) (?:на )?(\w+)", s) or find(r"(\w+) гана", s)
-    more = find(r"да|иа|ия|верно|дурыс|еще|также|тоже|плюс|добав\w*|тагы|жане|кос\w*", s)
-    intent.allergy_only = bool(sole and ingredient(sole[1]) and not more)  # "да, только ещё мёд" makes it longer
+    # Only a message that says nothing else makes the list shorter: "нет, только орехи и мёд".
+    words = re.findall(r"\w+", s)
+    named = [w for w in words if ingredient(w)]
+    sole = {"только", "тек", "гана"} & set(words) and "не" not in words
+    around = {"нет", "жок", "только", "тек", "гана", "на", "и", "у", "меня", "нас", "мен", "пен", "бар", "есть"}
+    rest = [w for w in words if w not in named and w not in around and not re.fullmatch(ALLERGY, w)]
+    intent.allergy_only = bool(named and sole and not rest)
     return s
 
 
@@ -1205,10 +1209,14 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         for m in re.finditer(rf"(?:{ALLERGY}) на (?:все|всю|любые|любую|любой) (\w+)|(?<!\w)морск\w*(?!\w| рыб)", s):
             record("морепродукты" if "морск" in m[0] else m[1], intent.allergies)
             s = mask(s, m)
-        for m in re.finditer(rf"(?:{ALLERGY}) на (?!не |нет )\w+ (\w+)", s):  # "на морскую рыбу", "на свежее молоко"
-            if ingredient(m[1]):
-                record(m[1], intent.allergies)
-                s = mask(s, m) if not ingredient(m[0].split()[-2]) else s
+        for m in re.finditer(rf"(?:{ALLERGY}) на (\w+) (\w+)", s):  # "на морскую рыбу", "на кокосовое молоко"
+            adjective = re.fullmatch(r"\w{2,}(?:ую|юю|ое|ее|ый|ий|ые|ие)", m[1]) and len(m[2]) > 3
+            if ingredient(m[2]) or (adjective and m[2] not in lex.STOP and m[2] not in lex.NUMBERS):
+                record(m[2], intent.allergies)
+                if re.fullmatch(
+                    r"(?:морск|свеж|сыр|жарен|варен|жирн|красн|бел|коров|любо)\w*", m[1]
+                ) and not ingredient(m[1]):
+                    s = mask(s, m)  # any other first word is an allergen of its own and is read below
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
@@ -1573,14 +1581,19 @@ def remark(text: str) -> tuple[str, str, bool]:
         s = fold(part[0])
         begins = bool(re.match(r"\W*(?:что|чтоб\w*)\b", s)) or tail
         about = find(STAFF, s)
-        plain = re.sub(r"(?:за |через )?\d{1,2} мин\w*(?: бурын)?", " ", s)
+        number = r"(?:\d{1,2}|" + "|".join(lex.NUMBERS) + ")"
+        plain = re.sub(rf"(?:за |через )?(?<!\w){number} мин\w*(?: бурын)?", " ", s)
         facts = "|".join(
             (ADDRESS, STREET, HOUSE, PAYMENT, DELIVER, PICKUP, ZONE, r"адрес\w*|мекенжай\w*|врем\w*|час\w*")
         )
         # A new detail of the order must be read as one, never copied into a note.
-        other = (
+        other = bool(
             find(ALLERGY + "|" + REACTION + "|" + BAN, s) or "?" in s or re.search(r"\d", plain) or find(facts, plain)
         )
+        clock = Intent()
+        hurry = find(r"побыстре\w*|поскоре\w*|быстрее|как можно скорее|тез(?:ирек)?", s)
+        timing(plain, clock, NluContext())
+        other = bool(other or find(number, plain) or (clock.time and not hurry))
         dish = any(lex.dish_word(w) for w in re.findall(r"\w+", s)) and not find(KITCHEN + r"|отдельно|болек\w*", s)
         if (about or (asked and tail and begins)) and not other and not dish:
             asked.append(part[0].strip(" .!?,;\n"))

@@ -124,3 +124,64 @@ def test_a_body_without_a_length_is_refused_before_the_login_check() -> None:
     with client(Store("sqlite://")) as c:
         for method in ("POST", "PATCH", "PUT", "DELETE"):
             assert c.request(method, "/api/orders/1001/status", content=iter([b"x"])).status_code == 411
+
+
+JURY = token_hex()
+
+
+def jury_client(store: Store, owner_key: str = KEY) -> TestClient:
+    settings = Settings(
+        _env_file=None,
+        dashboard_password=SecretStr(owner_key),
+        dashboard_jury_password=SecretStr(JURY),
+        llm_provider="none",
+    )
+    return TestClient(create_app(settings=settings, store=store))
+
+
+def test_the_jury_sees_only_test_orders_without_personal_details() -> None:
+    db = Store("sqlite://")
+    now = datetime.now(TZ) - timedelta(seconds=5)
+    real, test = seed(db, "wa:77010000001", now), seed(db, "web:test:1", now)
+    c = cart_chat(
+        ("MK439", 2), fulfilment="delivery", zone="city", address="Абая 15", payment="cash", time={"asap": True}
+    )
+    c.state.session_id = "web:test:2"
+    c.say("оформить")
+    c.say("да, предупредите повара, что это для Айгуль")
+    db.claim_message("m2", "web:test:2", "web", "меня зовут Айгуль, Абая 15", now)
+    order = c.orders[0]
+    private = db.save_turn("web", c.state, c.say("спасибо"), order, now)
+    with jury_client(db) as web:
+        assert web.post("/api/login", headers=HEAD, json={"password": JURY}).status_code == 200
+        listed = web.get("/api/orders?period=all&tests=hide").json()
+        assert {o["number"] for o in listed["orders"]} == {test, private} and listed["role"] == "jury"
+        assert web.get(f"/api/orders/{real}?period=all").status_code == 404
+        card = web.get(f"/api/orders/{private}?period=all")
+        assert card.json()["address"] == "скрыт" and card.json()["messages"] == []
+        assert "Айгуль" not in card.text and "Абая" not in card.text
+        for name in ("analytics", "products", "insights"):
+            assert web.get(f"/api/{name}?period=all&tests=hide").json()["sample_size"] == 2
+        body = {"expected": "new", "status": "cancelled"}
+        for number in (real, test):
+            assert web.patch(f"/api/orders/{number}/status?period=all", headers=HEAD, json=body).status_code == 403
+        assert all(o.status == "new" for o in db.orders())
+        assert web.post("/api/logout", headers=HEAD).status_code == 200
+
+
+def test_the_jury_cannot_sign_the_cookie_of_the_owner() -> None:
+    from time import time
+
+    from app.dashboard import sign
+
+    db = Store("sqlite://")
+    number = seed(db, "wa:77010000001", datetime.now(TZ))
+    with jury_client(db) as web:
+        web.cookies.set("owner", sign(JURY.encode(), int(time()) + 100, "owner"))
+        assert web.get("/api/orders").status_code == 401
+    with jury_client(db, "") as web:  # the owner has no password: the jury still can look
+        assert web.post("/api/login", headers=HEAD, json={"password": ""}).status_code == 401
+        assert web.post("/api/login", headers=HEAD, json={"password": JURY}).json() == {"ok": True}
+    with jury_client(db, JURY) as web:  # equal passwords give the smaller rights
+        web.post("/api/login", headers=HEAD, json={"password": JURY})
+        assert web.get(f"/api/orders/{number}").status_code == 404

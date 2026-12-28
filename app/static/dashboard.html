@@ -32,7 +32,8 @@
 <div class="row filters">
   <select id="period" aria-label="Период"><option value="today">Сегодня</option><option value="7d">За 7 дней</option><option value="30d">За 30 дней</option><option value="all">За всё время</option></select>
   <select id="restaurant" aria-label="Ресторан"><option value="">Все рестораны</option></select>
-  <label class="row"><input type="checkbox" id="tests">Показывать тестовые</label>
+  <label class="row" id="testsLabel"><input type="checkbox" id="tests">Показывать тестовые</label>
+  <strong id="jury" hidden>Просмотр для жюри: только тестовые заказы</strong>
   <span id="age"></span>
 </div>
 <section role="tabpanel" id="queue" aria-labelledby="orders" class="grid">

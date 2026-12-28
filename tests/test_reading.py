@@ -283,6 +283,8 @@ def test_a_long_message_with_a_dish_is_not_a_cancelled_order() -> None:
         ("аллергия на орехи", {"орехи"}, False),
         ("аллергия на морскую рыбу что посоветуете", {"рыба"}, False),
         ("аллергия на морскую рыбу закажите плов", {"рыба"}, False),
+        ("аллергия на красную икру", {"икру"}, False),
+        ("аллергия на кокосовое молоко", {"молоко", "кокосовое"}, False),
         ("аллергия на свежее молоко и орехи, хочу плов", {"молоко", "орехи"}, False),
         ("аллергия на рыбу и орехи, нас четверо, до 15000", {"орехи", "рыба"}, False),
         ("аллергия на орехи, на горячее курицу", {"орехи"}, False),
@@ -307,6 +309,8 @@ def test_mixed_allergies_are_stored_and_read_back(text: str, allergies: set[str]
         ("не только, ещё мёд", {"орехи", "рыба", "мед"}),
         ("на рыбу нет", {"орехи"}),
         ("нет, только орехи", {"орехи"}),
+        ("только на орехи и мёд", {"орехи", "мед"}),
+        ("правильно, только орехи сильнее", {"орехи", "рыба"}),
         ("да, только ещё мёд", {"орехи", "рыба", "мед"}),
         ("да, только орехи сильнее", {"орехи", "рыба"}),
     ],
@@ -366,7 +370,7 @@ def test_agreement_with_a_request_to_the_staff_places_the_order(text: str) -> No
         "да, но две порции, позвоните за 10 минут",
         "позвоните за 10 минут",
         "да, предупредите курьера, что адрес другой, Абая 5",
-        "да, скажите повару, лучше к восьми",
+        "да, скажите повару, что нас пятеро",
         "да, передайте на кухню, что заказ неправильный",
     ],
 )
@@ -374,6 +378,13 @@ def test_a_condition_or_a_change_next_to_yes_does_not_place_the_order(text: str)
     chat = ready()
     chat.say(text)
     assert not chat.orders and chat.state.slots.time and chat.state.slots.time.at == "19:00"
+
+
+@pytest.mark.parametrize("text", ["да, скажите повару, лучше к восьми", "да, скажите повару, к восьми"])
+def test_a_new_time_next_to_a_request_is_read_and_confirmed_again(text: str) -> None:
+    chat = ready()
+    reply = chat.say(text)
+    assert not chat.orders and "20:00" in reply.text and chat.state.pending == ["confirm"]
 
 
 @pytest.mark.parametrize(
