@@ -1,0 +1,85 @@
+"""Small talk that must not be read as an order: the guest's own order, and "wait a moment".
+
+Only a complete message counts, so a detail said next to such words is read by the rules as usual.
+"""
+
+import re
+from typing import Literal
+
+from app.domain import DishWish, Intent
+
+_FILLER = r"(?:(?:а|ну|так|и|ой|ок|окей) )*"
+_PLEASE = r"(?: (?:пожалуйста|плиз|пж))?"
+
+_WAIT = (
+    r"(?:сейчас|щас|ща|счас) (?:скажу|напишу|отвечу|подумаю|решу|выберу)",
+    r"(?:подожди|подождите|погоди|погодите)(?: (?:немного|чуть|минуту|минутку|секунду|секундочку))?",
+    r"(?:одну |1 )?(?:минуту|минутку|минуточку|секунду|секундочку|сек)",
+    r"(?:дай|дайте)(?: мне)? подумать",
+    r"(?:я )?подумаю",
+    r"қазір (?:айтамын|жазамын)",
+    r"(?:сәл )?(?:күте тұрыңыз|күте тұр|тоқтай тұрыңыз|тоқтай тұр)",
+    r"ойланайын|ойланып алайын",
+)
+
+_WORD = r"[а-яёәғқңөұүһі-]+"
+_MINE = (
+    rf"(?:с|из) как(?:ого|ой) (?:заведения|ресторана|кафе)(?: {_WORD}){{0,3}}",
+    r"что (?:я|мы) (?:заказал|заказала|заказали|заказывал|заказывала|заказывали)",
+    r"что (?:у меня )?в (?:моем |моём )?(?:заказе|корзине)",
+    r"(?:покажи|покажите) (?:мой заказ|мою корзину)|мой заказ|моя корзина",
+    r"сколько (?:стоит|вышел|получился) (?:мой )?заказ|сколько с меня",
+    r"где (?:мне |нам )?(?:забрать|забирать)(?: (?:мой )?заказ)?",
+    r"когда (?:будет |мой заказ будет |заказ будет )?(?:готов|готово|привезут|доставят)(?: (?:мой )?заказ)?",
+    r"(?:менің )?тапсырысым (?:қандай|қайда|қашан дайын болады)",
+    r"қай (?:мекемеден|мейрамханадан)(?: " + _WORD + r"){0,3}",
+)
+
+
+def _whole(patterns: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(rf"{_FILLER}(?:{'|'.join(patterns)}){_PLEASE}")
+
+
+WAIT, MINE = _whole(_WAIT), _whole(_MINE)
+
+# Other wordings of a question about an order that exists: asked words inside a short message without a new wish.
+ASKS_BACK = re.compile(
+    r"\bоткуда\b|\bкак(?:ого|ой) (?:заведения|ресторана|кафе)\b|\bчто (?:я|мы) (?:брал|взял|заказ)"
+    r"|\b(?:скоро|когда)\b.*(?:\bготов|\bпривез|\bдостав)|\bқай (?:мекеме|мейрамхана)|\bқашан (?:дайын|әкел)"
+)
+REFUSED = re.compile(r"(?<!ничего )\b(?:не надо|не нужно|не нужен|не нужна|керек емес)[\s.!]*$")
+ORDERS = re.compile(r"\b(?:хочу|хотим|закажу|закажите|добавь|добавьте|давай|давайте|ещё|еще|можно|қосыңыз|алайын)\b")
+
+
+def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:
+    said = " ".join(re.sub(r"[^\w\s-]", " ", text.lower()).split())
+    if WAIT.fullmatch(said):
+        return "wait"
+    if not has_order:
+        return None
+    if MINE.fullmatch(said):
+        return "my_order"
+    short = len(said.split()) <= 8 and not any(c.isdigit() for c in said)
+    return "my_order" if short and ASKS_BACK.search(said) and not ORDERS.search(said) else None
+
+
+# Words the rules read as a cuisine only, although the guest names a dish to add.
+_DISHES = {"суши": r"суши", "ролл": r"ролл(?:ы|ов)?"}
+
+
+def dishes(text: str, intent: Intent, has_cart: bool) -> Intent:
+    """Next to another dish or a filled cart, "суши" is one more dish, not a change of the cuisine."""
+    plain = has_cart and intent.dish_query and not (intent.exclude or intent.replace or intent.also)
+    if plain and REFUSED.search(text.lower()):
+        return intent.model_copy(update={"action": "remove", "quantity": None})
+    if intent.action not in ("add", "recommend") or not (intent.dish_query or (has_cart and intent.additive)):
+        return intent
+    said = text.lower()
+    wished = " ".join([intent.dish_query or "", *(wish.query for wish in intent.also)])
+    for query, pattern in _DISHES.items():
+        if re.search(rf"\b(?:{pattern})\b", said) and query not in wished:
+            if not intent.dish_query:
+                return intent.model_copy(update={"action": "add", "dish_query": query, "cuisine": None})
+            also = [*intent.also, DishWish(query=query)]
+            return intent.model_copy(update={"action": "add", "also": also, "cuisine": None})
+    return intent

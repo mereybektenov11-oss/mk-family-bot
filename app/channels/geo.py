@@ -38,11 +38,13 @@ class Geocoder:
         key = (round(lat, 4), round(lon, 4))  # about ten metres
         if key in self.known:
             return self.known[key]
-        if self.waiting >= 3:  # a webhook must not queue for longer than a few seconds
+        if self.waiting >= 5:  # a webhook must not queue for longer than a few seconds
             return None
         self.waiting += 1
         try:
             async with self.lock:
+                if key in self.known:
+                    return self.known[key]
                 await asyncio.sleep(max(0.0, self.last + 1 - monotonic()))
                 self.last = monotonic()
                 response = await self.client.get(
@@ -83,7 +85,8 @@ async def from_pin(geocoder: Geocoder, lat: object, lon: object) -> str | None:
     except ValueError:
         return None
     found = await geocoder.address(point.lat, point.lon)
-    return f"Мой адрес: {found}" if found else None
+    # Bare street and house: any extra word would become a part of the address. No house, no address.
+    return found if found and any(c.isdigit() for c in found) else None
 
 
 @router.post("/api/geo")

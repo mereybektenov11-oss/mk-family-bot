@@ -144,9 +144,12 @@ class Intent(BaseModel):
     last_quantity: int | None = Field(default=None, ge=1, le=100, exclude=True)
     repaired_dish: bool = Field(default=False, exclude=True)
     choice_words: list[str] = Field(default_factory=list, exclude=True)
-    inquiry: Literal["area", "how", "popular", "branches", "documents", "privacy", "portion", "composition"] | None = (
-        None
-    )
+    inquiry: (
+        Literal[
+            "area", "how", "popular", "branches", "documents", "privacy", "portion", "composition", "wait", "my_order"
+        ]
+        | None
+    ) = None
     pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     places: list[RestaurantName] = Field(default_factory=list, exclude=True, description="Two restaurants at once.")
@@ -307,6 +310,8 @@ class SessionState(BaseModel):
     cart_edit: Intent | None = None
     held: Intent | None = Field(default=None, description="The request that waits until the allergies are confirmed.")
     cart: list[CartLine] = Field(default_factory=list)
+    later: list[CartLine] = Field(default_factory=list, description="Other restaurants: each is its own order.")
+    placed: list[Quote] = Field(default_factory=list, description="Orders confirmed in this talk, the last ones.")
     counted_for: int | None = Field(default=None, description="People the set in the cart was counted for.")
     recent: list[str] = Field(default_factory=list, description="Last guest messages without personal details.")
     upsell_offered: bool = False
@@ -318,6 +323,7 @@ class SessionState(BaseModel):
     guided: bool = Field(default=False, description="One question at a time with numbered answers.")
     steps_asked: list[Pending] = Field(default_factory=list)
     order_seq: int = 0
+    guest: str | None = Field(default=None, description="The guest's personal code.")
     last_order_number: int | None = None
 
 
@@ -370,6 +376,7 @@ NoteCode = Literal[
     "payment_simulated",
     "fake_address",
     "one_restaurant",
+    "second_order",
     "restaurant_closed",  # word: cannot serve at the wanted time, the nearest one is in Reply.slots
     "drink_replaced",  # word: the usual pairing (tea with plov) is not on this menu
     "cheapest_shown",  # nothing cheaper exists for these wishes
@@ -398,6 +405,7 @@ class Reply(BaseModel):
     options: list[ProposedSet] = Field(default_factory=list)
     lines: list[ReplyLine] = Field(default_factory=list, description="Cart or quote lines.")
     total: int | None = None
+    later: list[ReplyLine] = Field(default_factory=list, description="Basket lines of other restaurants.")
     upsell: list[ReplyLine] = Field(default_factory=list, description="Offers with qty 1; not part of total.")
     questions: list[Slot] = Field(default_factory=list)
     delivery: DeliveryInfo | None = None

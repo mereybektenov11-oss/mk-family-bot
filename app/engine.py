@@ -163,6 +163,78 @@ class _Turn:
             self.s.cart.append(CartLine(item_id=item_id, qty=min(100, qty)))
             qty -= 100
 
+    def park(self, item_id: str, qty: int) -> None:
+        """Another restaurant: the dish waits in the basket for its own order."""
+        for line in self.s.later:
+            if line.item_id == item_id:
+                line.qty = min(100, line.qty + qty)
+                break
+        else:
+            self.s.later.append(CartLine(item_id=item_id, qty=min(100, qty)))
+        self.s.options = []
+        self.note("second_order", self.menu.get(item_id))
+
+    def promote(self) -> None:
+        """The next restaurant of the basket becomes the current order."""
+        s = self.s
+        name = self.menu.get(s.later[0].item_id).restaurant
+        s.cart = [x for x in s.later if self.menu.get(x.item_id).restaurant == name]
+        s.later = [x for x in s.later if self.menu.get(x.item_id).restaurant != name]
+        s.slots.restaurant = self.x.restaurant = name
+        s.quote, s.counted_for = None, None
+
+    def waiting(self, query: str) -> list[CartLine]:
+        """Lines of other restaurants that the words name, unless the current order has such a dish."""
+        if self.matches(query):
+            return []
+        return [line for line in self.s.later if self.menu.named(self.menu.get(line.item_id), query)]
+
+    def focus(self, item_id: str) -> None:
+        """Make the restaurant of this waiting dish the current order; the current one waits."""
+        s = self.s
+        current, s.cart = s.cart, []
+        name = self.menu.get(item_id).restaurant
+        s.later = [*s.later, *current]
+        s.cart = [x for x in s.later if self.menu.get(x.item_id).restaurant == name]
+        s.later = [x for x in s.later if self.menu.get(x.item_id).restaurant != name]
+        s.slots.restaurant = self.x.restaurant = name
+        s.quote, s.counted_for, s.options, s.deferred_choices, s.pending = None, None, [], [], []
+
+    def edit_waiting(self) -> StepResult | None:
+        """Edits work on the current order, so bring the named waiting dish there first."""
+        s, i = self.s, self.i
+        assert i.dish_query
+        if i.keep_only:
+            queries = [i.dish_query, *(wish.query for wish in i.also)]
+
+            def kept(lines: list[CartLine]) -> list[CartLine]:
+                return [x for x in lines if any(self.menu.named(self.menu.get(x.item_id), q) for q in queries)]
+
+            cart, later = kept(s.cart), kept(s.later)
+            if cart or later:
+                s.cart, s.later = cart, later
+                return self.details()
+            return None
+        if i.action == "remove":
+            wishes = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
+            left = []
+            for wish in wishes:
+                if not (found := self.waiting(wish.query)):
+                    left.append(wish)
+                    continue
+                cart, s.cart = s.cart, s.later
+                self.take_out(wish.query, wish.quantity)
+                s.later, s.cart = s.cart, cart
+            if len(left) == len(wishes):
+                return None
+            if not left:
+                return self.details()
+            self.i = i.model_copy(update={"dish_query": left[0].query, "quantity": left[0].quantity, "also": left[1:]})
+            return None
+        if found := self.waiting(i.replace or i.dish_query):
+            self.focus(found[0].item_id)
+        return None
+
     def take_out(self, query: str, quantity: int | None = None) -> int:
         """Remove a dish, or only some portions of it. Returns how many portions went."""
         in_cart = Menu((self.menu.get(line.item_id) for line in self.s.cart), self.menu.restaurants)
@@ -267,7 +339,7 @@ class _Turn:
             and s.cart == self.cart_before
             and not (i.corrected or i.keep_only or i.allergies or i.exclude or i.kitchen or i.additive)
         ):
-            return self.confirm(s.quote.model_copy(update={"operator_notes": list(s.operator_notes)}))
+            return self.confirm(s.quote.model_copy(update={"operator_notes": self.notes_for(s.cart)}))
         if s.pending == ["dish_choice"] and i.yes_no != "no":
             self.cart()
             return self.offer(s.options, "dish_choice", "dish_choice")
@@ -377,6 +449,8 @@ class _Turn:
 
     def finish(self, kind: ReplyKind) -> StepResult:
         r, s, i, x = self.r, self.s, self.i, self.x
+        if kind == "cart" and s.later and not s.cart:
+            return self.details()  # the order was emptied, the next restaurant of the basket takes its place
         if s.deferred_choices and not s.options and kind in ("not_found", "cart", "question"):
             return self.resume_choice()
         r.kind = kind
@@ -459,8 +533,12 @@ class _Turn:
             if not planner.allowed(self.menu, item, self.x):
                 return self.blocked(item)
         if s.cart and self.x.restaurant != o.restaurant and not replace:
-            self.note("one_restaurant")
-            return self.offer([o], "dish_choice", "switch_restaurant")
+            if o.replacing:
+                s.cart = [line for line in s.cart if line.item_id != o.replacing]
+            for line in o.lines:
+                self.park(line.item_id, line.qty)
+            s.options = []
+            return self.next_dish()
         if o.replacing:
             old = roots(self.menu.get(o.replacing).name)
             s.operator_notes = [n for n in s.operator_notes if ": без " not in n or not old & roots(n)]
@@ -482,14 +560,20 @@ class _Turn:
         s, x = self.s, self.x
         while s.dish_queue:
             wish = s.dish_queue.pop(0)
-            found = _search(self.menu, wish.query, x.restaurant)
+            taken = {line.item_id for line in [*s.cart, *s.later]}
+            if taken & {item.id for item in _search(self.menu, wish.query)}:
+                continue
+            found = _search(self.menu, wish.query, x.restaurant) or _search(self.menu, wish.query)
             fits = [item for item in found if planner.allowed(self.menu, item, x)]
             if not found:
                 self.missing(wish.query, x.restaurant)
             elif not fits:
                 self.r.data["blocked"] = found[0].name
             elif len(fits) == 1:
-                self.add(fits[0].id, wish.quantity or 1)
+                if fits[0].restaurant == x.restaurant:
+                    self.add(fits[0].id, wish.quantity or 1)
+                else:
+                    self.park(fits[0].id, wish.quantity or 1)
             else:
                 self.cart()
                 self.r.data["choosing"] = _shown(wish.query)
@@ -590,7 +674,8 @@ class _Turn:
         )
         if not other:
             return None
-        self.s.dish_queue = []
+        # Every wish stays in the queue: the one the guest picks now is skipped later, the rest follow it.
+        self.s.dish_queue = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
         self.note("one_restaurant")
         self.r.data["which_first"] = True
         options = [_choices(items, self.menu, 1)[0] for items in (first, other)]
@@ -629,6 +714,8 @@ class _Turn:
                     wanted = local
         found = _search(self.menu, q, wanted)
         if replacing and not found:
+            found = _search(self.menu, q)  # another restaurant: it becomes a separate order of the basket
+        if replacing and not found:
             self.missing(q, wanted)
             self.cart()
             return self.finish("not_found")
@@ -664,17 +751,45 @@ class _Turn:
             opts, "not_found" if missing else "info" if i.action == "info" else "dish_choice", "dish_choice"
         )
 
+    def notes_for(self, lines: list[CartLine]) -> list[str]:
+        """ "донер: без лук" of a dish that waits for its own order is not told with this one."""
+
+        def of(note: str, group: list[CartLine]) -> bool:
+            words = roots(note.split(": без ")[0])
+            return any(words & roots(self.menu.get(line.item_id).name) for line in group)
+
+        s = self.s
+        return [n for n in s.operator_notes if ": без " not in n or of(n, lines) or not of(n, s.later)]
+
     def cart(self) -> None:
         r, x = self.r, self.x
+        if self.s.later and not self.s.cart:
+            self.promote()
         r.lines = [self.menu.line(c.item_id, c.qty) for c in self.s.cart]
         r.total = sum(line.amount for line in r.lines)
+        r.later = [self.menu.line(c.item_id, c.qty) for c in self.s.later]
+        if r.later:
+            r.data["places"] = {line.item_id: self.menu.get(line.item_id).restaurant for line in r.later}
         if x.zone and x.fulfilment != "pickup":
             r.delivery = rules.delivery_info(r.total, x.zone)
+
+    def last_address(self) -> str | None:
+        """Where the last delivery of this talk went. Offered only in the same zone and never filled in by itself."""
+        return next(
+            (
+                q.address
+                for q in reversed(self.s.placed)
+                if q.address and q.delivery and q.delivery.zone == self.s.slots.zone
+            ),
+            None,
+        )
 
     def details(self) -> StepResult:
         s, r, x = self.s, self.r, self.x
         if s.deferred_choices:
             return self.resume_choice()
+        if s.later and not s.cart:
+            self.promote()
         self.cart()
         s.quote = None
         s.options = []
@@ -708,6 +823,8 @@ class _Turn:
         elif x.fulfilment == "delivery" and not x.address:
             r.questions = ["address"]
             self.note("fake_address")
+            if last := self.last_address():
+                r.data["last_address"] = last
         else:
             if not x.time:
                 r.questions.append("time")
@@ -730,7 +847,7 @@ class _Turn:
             address=x.address if x.fulfilment == "delivery" else None,
             payment=x.payment,
             people=x.people,
-            operator_notes=s.operator_notes,
+            operator_notes=self.notes_for(s.cart),
         )
         data = quote.model_dump(mode="json", exclude={"id", "restaurant", "total", "people"})
         data.update(session_id=s.session_id, order_seq=s.order_seq)
@@ -765,6 +882,16 @@ class _Turn:
         self.events.append(
             Event(kind="order_confirmed", restaurant=q.restaurant, item_ids=[line.item_id for line in q.lines])
         )
+        self.s.placed = [*self.s.placed, q][-3:]
+        if self.s.later:
+            self.s.operator_notes = [n for n in self.s.operator_notes if ": без " not in n or n not in q.operator_notes]
+            self.promote()
+            self.s.stage = "details"
+            self.s.order_seq += 1
+            self.s.upsell_offered = True
+            self.r.later = [self.menu.line(c.item_id, c.qty) for c in self.s.cart]
+            self.r.data["places"] = {line.item_id: self.s.slots.restaurant for line in self.r.later}
+            self.r.data["next_order"] = True
         return self.finish("confirmed")
 
     def answered(self) -> bool:
@@ -980,7 +1107,14 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
+        edit = i.action == "remove" or i.corrected or i.replace or i.keep_only
+        if s.later and i.dish_query and edit and not i.inquiry and s.stage not in ("handed_off", "cancelled"):
+            if done := self.edit_waiting():
+                return done
+            i, a = self.i, self.i.action
         old = x.model_copy(deep=True)
+        if s.pending == ["address"] and i.yes_no == "yes" and not i.address:  # "yes" to the offered address
+            i.address = self.last_address()
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:
@@ -1039,7 +1173,10 @@ class _Turn:
             if s.stage == "handed_off":
                 r.data["cancel_operator"] = True
                 return self.finish("operator")
+            if s.placed:
+                r.data["kept_order"] = s.last_order_number
             s.cart = []
+            s.later = []
             s.dish_queue = []
             s.pending = []
             s.options = []
@@ -1329,7 +1466,7 @@ class _Turn:
             and not i.kitchen
             and a in ("answer", "checkout")
         ):
-            return self.confirm(s.quote.model_copy(update={"operator_notes": list(s.operator_notes)}))
+            return self.confirm(s.quote.model_copy(update={"operator_notes": self.notes_for(s.cart)}))
         if (
             i.yes_no == "no"
             and (not changed or s.pending == ["dish_choice"])
@@ -1353,10 +1490,40 @@ class _Turn:
         return self.recommend()
 
 
+def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
+    """An answer beside the order: nothing that was asked or collected changes."""
+    reply = Reply(kind="info", lang=s.lang)
+    if inquiry == "wait":
+        reply.data["wait"] = True
+    else:
+        reply.data["mine"] = True
+        ordered = s.stage == "handed_off"
+        quote = s.quote if ordered or s.stage == "quote" else None
+        if quote:
+            reply.quote, reply.lines, reply.total = quote, quote.lines, quote.total
+            reply.delivery, reply.slots = quote.delivery, [quote.slot]
+        else:
+            reply.lines = [menu.line(line.item_id, line.qty) for line in s.cart]
+            reply.total = sum(line.amount for line in reply.lines)
+        reply.later = [menu.line(line.item_id, line.qty) for line in s.later]
+        earlier = s.placed[:-1] if ordered else s.placed
+        reply.data["earlier"] = [[q.restaurant, ", ".join(line.name for line in q.lines)] for q in earlier]
+        reply.data["last_number"] = s.last_order_number
+        if reply.lines:
+            reply.data["restaurant"] = menu.get(reply.lines[0].item_id).restaurant
+        if ordered:
+            reply.data["ordered"] = True
+            reply.order_number = s.last_order_number
+    reply.text = replies.render(reply)
+    return StepResult(state=s, reply=reply)
+
+
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
+    if intent.inquiry in ("wait", "my_order"):
+        return _aside(menu, s, intent.inquiry)
     food = intent.action == "add" or (
         intent.action == "recommend"
         and any(
@@ -1382,8 +1549,13 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             lang=intent.lang,
             order_seq=s.order_seq + 1,
             last_order_number=s.last_order_number,
-            # The address stays for the next order: the quote shows it and waits for a confirmation.
-            slots=Slots(allergies=allergies, zone=s.slots.zone, address=s.slots.address),
+            placed=s.placed,
+            guest=s.guest,
+            slots=Slots(
+                allergies=allergies,
+                vegetarian=bool(s.guest) and s.slots.vegetarian,
+                exclude=s.slots.exclude if s.guest else [],
+            ),
             operator_notes=notes,
         )
     return _Turn(menu, s, intent, now).run()

@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from starlette.datastructures import State
 
-from app.channels import geo
+from app.channels import geo, media
 from app.channels.limits import SLOW_DOWN
 from app.channels.whatsapp import TEXT_ONLY, _chunks, _safe
 from app.config import Settings
@@ -57,6 +57,13 @@ class TwilioClient:
                 if not last:
                     return None
         return last
+
+    async def audio(self, url: str) -> bytes | None:
+        """The key is sent to Twilio only; it redirects to the file storage without it."""
+        if not url.startswith("https://api.twilio.com/"):
+            return None
+        async with httpx.AsyncClient(transport=self._transport, timeout=15, auth=self._auth) as client:
+            return await media.download(client, url)
 
     async def _post(self, client: httpx.AsyncClient, form: dict[str, str]) -> str | None:
         for attempt in (1, 2):
@@ -129,6 +136,12 @@ async def _process(state: State, params: dict[str, str]) -> None:
     try:
         if pin := bool(params.get("Latitude")):
             text = await geo.from_pin(state.geocoder, params.get("Latitude"), params.get("Longitude")) or ""
+        mime = params.get("MediaContentType0", "").split(";")[0]
+        if not text and mime.startswith("audio/"):
+            sound = await client.audio(params.get("MediaUrl0", ""))
+            if heard := await media.answer(state.bot, state.store, "whatsapp", sid, sound, mime, now, mid):
+                await client.send_text(sender, heard.text)
+            return
         if not text:
             # Media and contacts arrive with an empty body.
             if state.store.claim_message(mid, sid, "whatsapp", "", now):

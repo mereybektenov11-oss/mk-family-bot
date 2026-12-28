@@ -7,7 +7,7 @@ from app.channels import geo
 from app.config import Settings
 from app.main import create_app
 from app.store import Store
-from tests.helpers import cart_chat
+from tests.helpers import Chat, cart_chat
 
 AKTOBE = {"ISO3166-2-lvl4": "KZ-15", "road": "улица Менделеева", "house_number": "18"}
 
@@ -37,14 +37,32 @@ def test_outside_the_region_or_failure_gives_no_address() -> None:
 
 def test_pin_reads_as_a_typed_address() -> None:
     text = asyncio.run(geo.from_pin(geocoder(AKTOBE), "50.28", "57.2"))
-    assert text == "Мой адрес: улица Менделеева, 18"
+    assert text == "улица Менделеева, 18"
     assert asyncio.run(geo.from_pin(geocoder(AKTOBE), None, "x")) is None
 
 
-def test_next_order_keeps_the_address_and_shows_it_for_confirmation() -> None:
-    chat = cart_chat(("MK001", 2), fulfilment="delivery", zone="city", address="ул. Примерная 5")
+def ordered(zone: str, address: str) -> Chat:
+    chat = cart_chat(("MK001", 2), fulfilment="delivery", zone=zone, address=address)
     chat.say("как можно скорее, картой")
     assert chat.say("да").kind == "confirmed"
     chat.say("хочу донер из курицы")
+    assert chat.state.slots.address is None and chat.state.slots.zone is None
+    return chat
+
+
+def test_next_order_offers_the_address_and_takes_it_only_on_yes() -> None:
+    chat = ordered("city", "ул. Примерная 5")
+    reply = chat.say("доставка по городу")
+    while "address" not in reply.questions:
+        reply = chat.say("нет")
+    assert "ул. Примерная 5" in reply.text
+    chat.say("да")
     assert chat.state.slots.address == "ул. Примерная 5"
-    assert chat.state.stage != "handed_off" and len(chat.orders) == 1
+
+
+def test_address_of_another_zone_is_not_offered() -> None:
+    chat = ordered("suburb", "Заречный, ул. Садовая 3")
+    reply = chat.say("доставка по городу")
+    while "address" not in reply.questions:
+        reply = chat.say("нет")
+    assert "Садовая" not in reply.text
