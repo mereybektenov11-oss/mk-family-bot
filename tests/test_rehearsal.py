@@ -12,7 +12,7 @@ def talk(store: Store, sid: str, text: str, at: datetime, channel: str = "web") 
     store.claim_message(f"{sid}{at}", sid, channel, text, at)  # type: ignore[arg-type]
     state = SessionState(session_id=sid)
     reply = Reply(kind="question", lang="ru", text="?")
-    store.save_turn(channel, state, reply, None, at, [Event(kind="asked")])  # type: ignore[arg-type]
+    store.save_turn(channel, state, reply, None, at, [Event(kind="request")])  # type: ignore[arg-type]
 
 
 def marks(store: Store) -> dict[str, bool]:
