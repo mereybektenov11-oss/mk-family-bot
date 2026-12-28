@@ -80,6 +80,14 @@ def test_guessing_from_changing_addresses_is_limited_too() -> None:
     assert sessions.blocked("10.0.1.1")
 
 
+@pytest.mark.parametrize(("password", "expected"), [("111", 200), ("own password", 429)])
+def test_strangers_cannot_lock_the_owner_out_of_the_demo(client: TestClient, password: str, expected: int) -> None:
+    client.app.state.settings.panel_password = SecretStr(password)  # type: ignore[attr-defined]
+    for number in range(MAX_FAILURES_TOGETHER):
+        client.app.state.admin.failed(f"10.0.0.{number}")  # type: ignore[attr-defined]
+    assert sign_in(client, password=password) == expected
+
+
 def test_a_copied_cookie_stops_working_after_sign_out(client: TestClient) -> None:
     sign_in(client)
     copy = client.cookies[COOKIE]

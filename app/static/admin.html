@@ -92,8 +92,8 @@ function problem(text){$('problem').hidden=!text;$('problem').firstChild.textCon
 async function call(url,body){
   const answer=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(answer.status===401){location.replace('/admin/login');throw new Error('Вход закончился.')}
-  const data=await answer.json();
-  if(!answer.ok)throw new Error(typeof data.detail==='string'?data.detail:'Сервер ответил ошибкой.');
+  const data=await answer.json().catch(()=>null);
+  if(!answer.ok||!data)throw new Error(typeof data?.detail==='string'?data.detail:'Сервер ответил ошибкой.');
   return data;
 }
 
@@ -167,10 +167,11 @@ async function load(){
   const turn=++loading;
   try{
     const data=await call(`/api/admin/data?days=${days}&tests=${$('tests').checked}`);
-    if(turn===loading){draw(data);problem('')}
+    if(turn===loading){draw(data);problem(Date.now()<noticeUntil?notice:'')}
   }catch(error){if(turn===loading)problem(error instanceof TypeError?'Нет связи с сервером.':error.message)}
 }
 const confirmWindow=8000,doubleClick=700;
+let notice='',noticeUntil=0; // a failed status change stays on screen through the next polls
 let moved={};
 function forget(){if(confirming!==null&&Date.now()-asked>=confirmWindow){confirming=null;draw(last)}}
 async function change(number,status,button){
@@ -182,13 +183,13 @@ async function change(number,status,button){
     }
     if(Date.now()-asked<doubleClick)return;
   }
-  confirming=null;button.disabled=true;
+  confirming=null;button.disabled=true;noticeUntil=0;
   let failed='';
   try{await call(`/api/admin/orders/${number}/status`,{status})}
   catch(error){failed=error instanceof TypeError?'Нет связи с сервером.':error.message}
   shown='';await load();
   moved={number,at:Date.now()};
-  if(failed)problem(failed);
+  if(failed){notice=failed;noticeUntil=Date.now()+30000;problem(failed)}
 }
 document.querySelector('.period').onclick=event=>{
   const button=event.target.closest('button');if(!button)return;
@@ -197,7 +198,9 @@ document.querySelector('.period').onclick=event=>{
   load();
 };
 $('tests').onchange=load;
-$('problem').lastChild.onclick=load;
+$('problem').lastChild.onclick=()=>{noticeUntil=0;load()};
+// A held Enter must not press the same button twice: that would confirm a cancellation.
+$('orders').onkeydown=event=>{if(event.repeat&&event.key==='Enter')event.preventDefault()};
 $('out').onclick=async()=>{try{await call('/api/admin/logout',{});location.replace('/admin/login')}catch{problem('Не удалось выйти. Попробуйте ещё раз.')}};
 load();setInterval(()=>{if(!document.hidden)load()},10000);
 </script>
