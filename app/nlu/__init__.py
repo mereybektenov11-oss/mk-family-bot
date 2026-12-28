@@ -138,7 +138,12 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     from app.text import fold
 
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
-    if "address" in ctx.pending or base.address or sum(ch.isdigit() for ch in text) >= 7:
+    if (
+        "address" in ctx.pending
+        or base.address
+        or (base.then and base.then.address)
+        or sum(ch.isdigit() for ch in text) >= 7
+    ):
         return True
     text = unbranded(text)
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):

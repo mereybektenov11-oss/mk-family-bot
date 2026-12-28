@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app.domain import Intent
-from app.nlu import NluContext, understand
+from app.nlu import NluContext, private, understand
 from app.nlu.rules import parse
 from tests.helpers import Chat, at, raw
 
@@ -140,3 +140,18 @@ def test_the_model_still_checks_allergies_of_a_two_part_command() -> None:
     text = "убери колу и добавь еще одну пиццу, мне кунжутное нельзя"
     intent = asyncio.run(understand(text, NluContext(has_cart=True), HearsAllergy()))
     assert intent.then and "кунжут" in intent.allergies, intent
+
+
+class Listens:
+    heard: list[str] = []
+
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        self.heard.append(text)
+        return Intent(action="unknown")
+
+
+def test_an_address_in_the_second_command_never_reaches_the_model() -> None:
+    first = Intent(action="remove", dish_query="колу")
+    second = Intent(action="add", dish_query="плов", address="Самал, дом напротив школы")
+    first.then = second
+    assert private("убери колу и добавь плов", NluContext(has_cart=True), first)
