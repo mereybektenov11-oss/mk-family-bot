@@ -52,6 +52,9 @@ def _plan(menu: Menu, key: str, closed: frozenset[RestaurantName], cheap: bool, 
 MAX_WORDS, MAX_WORD, MAX_NOTES = 20, 40, 30
 
 
+# "без лука": the kitchen reads the wish as a sentence.
+OF = {"лук": "лука", "чеснок": "чеснока", "перец": "перца", "сыр": "сыра", "соус": "соуса", "майонез": "майонеза"}
+NAMED_BY = {form: name for name, form in OF.items()}
 # A kind of dish a restaurant sells under other names: its cakes are cheesecakes and sponge rolls.
 KINDS = {"торт": r"чизкейк|бисквит"}
 
@@ -456,7 +459,8 @@ class _Turn:
             if _meats(item.name) and _meats(item.description) - _meats(item.name):
                 self.note("same_text_operator", item)
         for note in self.s.operator_notes:  # "без лука", and the dish says it has onion: say so before the order
-            if word := note.partition(": без ")[2]:
+            if said := note.partition(": без ")[2]:
+                word = NAMED_BY.get(said, said)
                 for line in r.lines:
                     item = self.menu.get(line.item_id)
                     if roots(note.partition(":")[0]) & roots(item.name) and self.menu.mentions(item, word):
@@ -493,6 +497,11 @@ class _Turn:
         placed = name or x.fulfilment != "pickup"  # pickup hours depend on the restaurant
         if not r.slots and asks_time and placed and kind not in ("refusal", "cancelled"):
             self.times(name)
+        if not r.slots and r.options and kind in ("dish_choice", "proposal"):
+            first = name or r.options[0].restaurant
+            mode = x.fulfilment or "delivery"
+            if rules.find_slot(self.menu.restaurant(first), mode, self.now, x.time).adjusted:
+                self.times(first)
         if r.options:
             ids = [line.item_id for o in r.options for line in o.lines]
             self.events.append(Event(kind="proposed", item_ids=ids, restaurant=name, cuisine=x.cuisine))
@@ -1458,7 +1467,7 @@ class _Turn:
                 return self.finish("info")
         if i.dish_query and a == "add":
             for word in i.kitchen:
-                wish_text = f"{_shown(i.dish_query)}: без {word}"
+                wish_text = f"{_shown(i.dish_query)}: без {OF.get(word, word)}"
                 self.note("kitchen_note", word=word)
                 if wish_text not in s.operator_notes and len(s.operator_notes) < MAX_NOTES:
                     s.operator_notes.append(wish_text)
@@ -1623,6 +1632,10 @@ def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
 
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
     """Never mutates state. The returned reply already has its text rendered."""
+    if then := intent.then:  # "убери колу и добавь еще одну пиццу": one after the other, the last one answers
+        first = step(menu, state, intent.model_copy(update={"then": None}), now)
+        second = step(menu, first.state, then, now)
+        return StepResult(state=second.state, reply=second.reply, events=[*first.events, *second.events])
     s = state.model_copy(deep=True)
     s.lang = intent.lang
     held, s.held_cart = s.held_cart, None

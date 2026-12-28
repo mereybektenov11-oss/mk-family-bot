@@ -174,6 +174,7 @@ class Intent(BaseModel):
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
     address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
+    then: Intent | None = Field(default=None, exclude=True, description="The second command of one message.")
     kids_unclear: bool = Field(default=False, exclude=True, description="Who of them eats from the children's menu.")
     cuisine_asked: str | None = Field(default=None, exclude=True, description="A cuisine we only have a neighbour of.")
     count_unclear: int | None = Field(

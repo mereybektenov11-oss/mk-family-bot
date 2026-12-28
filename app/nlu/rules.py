@@ -24,6 +24,7 @@ TAIL = re.compile(
     r"каспи\w*|kaspi|колма|оплат\w*|сегодня|завтра|бугин\w*|ертен\w*|самовывоз\w*|доставк\w*)"
 )
 HOUSE = r"(?!через)[а-я]{3,} \d{1,3}[а-я]?(?:, ?| )\d{1,3}"  # "Сынак 4, 18": street, house, flat
+TOWN = r"нур[-\s]?сити|келешек|заречный"  # named in the address as said; the case stays off
 ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город(?:ом|у)?|кала сырты\w*"
 CITY = r"город[аеу]?|кала(?:да|га|сы\w*|нын|дан)?(?:мын|мыз|мин|миз)?(?: (?:ишинде|озинде))?"
 # "That is all": ends the choice and goes on to the details.
@@ -121,7 +122,7 @@ COMMANDS: dict[Action, str] = {
         r"тири адам\w*|адаммен сойлес\w*"
     ),
     "remove": r"убер\w*|убрать|удали\w*|алып таста\w*|не нуж\w* больше",
-    "show_cart": r"корзин\w*|что в заказе|себет",
+    "show_cart": r"корзин\w*|что в заказе|себет|сколько (?:я )?должен\w*|сколько с (?:меня|нас)|канша телеу\w*",
     "checkout": r"оформ\w*|дальше|тапсырыс беру|" + DONE,
     "info": (
         r"до скольки|работаете|(?:сколько|долго) ждать|сколько (?:стоит|стоят|будет)|почем|какая цена|(?:багасы )?канша (?:турады|тенге)|"
@@ -522,7 +523,8 @@ def asked_about(s: str, intent: Intent) -> str | None:
     """ "есть ли у таксима рагу из кенгуру?": the dish asked about, even when no menu has it."""
     if not intent.restaurant or intent.fulfilment or intent.payment or intent.time:
         return None
-    m = re.search(r"(?<!\w)есть(?: ли)?(?!\w)(.+)", s) or re.search(r"(.+?)(?<!\w)бар ма(?!\w)", s)
+    served = r"(?<!\w)(?:бар ма|бывают|бывает|имеется|имеются)(?!\w)"
+    m = re.search(r"(?<!\w)есть(?: ли)?(?!\w)(.+)", s) or re.search(r"(.+?)" + served, s)
     if not m:
         return None
     said = re.findall(r"[а-яa-z]+", m[1])
@@ -651,7 +653,11 @@ def timing(s: str, intent: Intent, ctx: NluContext) -> str:
             hour += 12
         wish.at = f"{hour:02}:{15 if m[0].startswith('четверть') else 30}"
         s = mask(s, m)
-    if not wish.at and (m := find(KK_CLOCK, s)) and not re.match(r" *(?:мын|тыс|₸|тенге|тг)", s[m.end() :]):
+    if (
+        not wish.at
+        and (m := find(KK_CLOCK, s))
+        and not re.match(r" *(?:мын|тыс|₸|тенге|тг|порц|дана|адам|киси)", s[m.end() :])
+    ):
         hour = int(m[2]) if m[2].isdecimal() else KK_HOURS[m[2]]
         night = re.search("танги|тангы|танертенги|тунги", m[0])
         if 1 <= hour <= 11 and ("кешк" in m[0] or ("туски" in m[0] and hour <= 6) or (hour <= 7 and not night)):
@@ -1780,8 +1786,40 @@ def remark(text: str) -> tuple[str, str, bool]:
     return rest + ("?" if "?" in text else ""), clean(asked), False
 
 
+GENITIVE = {
+    "двух": 2,
+    "трех": 3,
+    "четырех": 4,
+    "пяти": 5,
+    "шести": 6,
+    "семи": 7,
+    "восьми": 8,
+    "девяти": 9,
+    "десяти": 10,
+}
+TAKE = r"(?:убери|уберите|удали|удалите|убрать|убираем)"
+PUT = r"(?:добавь|добавьте|добавить|докинь|закажи|положи)"
+BOTH = re.compile(rf"(?i)^(.*?\b{TAKE}\b[^,.;]+?)(?:\s*[,;]\s*|\s+)(?:и |а |потом |затем )?({PUT}\b.+)$")
+
+
+def thousands(text: str) -> str:
+    """ "тыщ до 9", "тысяч до девяти" mean "до 9 тысяч"."""
+
+    def put(m: re.Match[str]) -> str:
+        number = m[3].lower().replace("ё", "е")
+        return f"{m[2]} {GENITIVE.get(number, number)} тысяч"
+
+    numbers = "|".join(GENITIVE).replace("трех", "тр[её]х").replace("четырех", "четыр[её]х")
+    return re.sub(rf"(?i)\b(тыщ\w*|тысяч\w*|касар\w*) (до|на) (\d{{1,3}}|{numbers})\b", put, text)
+
+
 def parse(text: str, ctx: NluContext) -> Parsed:
-    whole = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
+    whole = thousands(re.sub(r"\s+", " ", text.strip())[:MAX_CHARS])
+    if ctx.has_cart and (two := BOTH.match(whole)):
+        first, second = parse(two[1], ctx), parse(two[2], ctx)
+        if first.intent.action == "remove" and second.intent.dish_query:
+            first.intent.then = second.intent
+            return Parsed(intent=first.intent, confident=first.confident and second.confident)
     rest, asked, sure = remark(whole) if ctx.pending == ["confirm"] else (whole, "", True)
     if asked or not sure:
         result = read(rest, ctx) if rest else Parsed(intent=Intent(action="answer", lang=ctx.lang), confident=True)
@@ -2117,6 +2155,10 @@ def read(text: str, ctx: NluContext) -> Parsed:
         s = mask(s, m)
     if address and find(ZONE, fold(text)) and not find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", fold(text)):
         intent.zone = "suburb"  # the name may sit inside the address, which is masked by now
+    if intent.address and (town := find(TOWN, fold(text))):
+        named = text[town.start() : town.end()]
+        if fold(named) not in fold(intent.address) and not find(r"(?:не (?:в )?|кроме )(?:" + TOWN + ")", fold(text)):
+            intent.address = f"{named}, {intent.address}"[:300]
     if m := find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", s):
         intent.zone = "city"
         s = mask(s, m)
@@ -2346,7 +2388,13 @@ def read(text: str, ctx: NluContext) -> Parsed:
     if intent.restaurant and find(r"во сколько|до скольки|открыва\w*|закрыва\w*|ашылады|жабылады", whole):
         commands.add("info")
         commands.discard("recommend")
-    if not intent.dish_query and not intent.inquiry and (unmet := asked_about(s, intent)):
+    topic = s
+    if intent.restaurant and find(r"бывают|бывает|имеется|имеются", whole):
+        topic = fold(text)  # "суши" there is the dish asked about, not a cuisine wished for
+        for name in lex.RESTAURANTS.values():
+            topic = re.sub(rf"(?<!\w)(?:{name})(?!\w)", lambda m: " " * len(m[0]), topic)
+    if not intent.dish_query and not intent.inquiry and (unmet := asked_about(topic, intent)):
+        intent.cuisine = None
         intent.dish_query = unmet
         commands.add("info")
         commands.discard("recommend")
