@@ -88,6 +88,15 @@ def test_strangers_cannot_lock_the_owner_out_of_the_demo(client: TestClient, pas
     assert sign_in(client, password=password) == expected
 
 
+def test_old_failures_are_dropped_without_the_shared_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    sessions = Sessions()
+    monkeypatch.setattr("app.channels.admin.monotonic", lambda: 0.0)
+    sessions.failed("10.0.0.1")
+    monkeypatch.setattr("app.channels.admin.monotonic", lambda: 10_000.0)
+    sessions.blocked("10.0.0.2", together=False)
+    assert not sessions.failures.get("*")
+
+
 def test_a_copied_cookie_stops_working_after_sign_out(client: TestClient) -> None:
     sign_in(client)
     copy = client.cookies[COOKIE]

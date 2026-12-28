@@ -76,9 +76,8 @@ class Sessions:
             self.revoked.add(cookie)
 
     def blocked(self, address: str, together: bool = True) -> bool:
-        if self._recent(address) >= MAX_FAILURES:
-            return True
-        return together and self._recent(EVERYBODY) >= MAX_FAILURES_TOGETHER
+        everybody = self._recent(EVERYBODY)  # counted on every call: this also drops the old entries
+        return self._recent(address) >= MAX_FAILURES or (together and everybody >= MAX_FAILURES_TOGETHER)
 
     def _recent(self, address: str) -> int:
         recent = [at for at in self.failures.pop(address, []) if at > monotonic() - FAILURE_WINDOW]
