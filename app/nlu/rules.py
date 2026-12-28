@@ -332,12 +332,12 @@ AGREE = (
     r"(?:о?форм(?:и(?:те|м)?|ля(?:й(?:те)?|ем|ю))|подтвержд?а(?:ю|ем)|подтверд(?:и(?:те|ть|м)?|ю)|отправ(?:ь(?:те)?|ляй(?:те)?|ляем)|(?:пробива|заказыва|запуска)(?:ю|ем|й(?:те)?)|пробей(?:те)?|раста(?:ймын|ймыз|ныз\w*)?|расимде(?:й|низ\w*|ймин)?|жибер(?:е|иниз\w*)?|беремиз)|"
     r"берем|беру|тапсырыс бер(?:емин|емиз|иниз(?:дер)?(?:ши)?)?"
 )
-DOUBT = r"да ну|да ладно|ну да конечно"  # said to doubt, not to agree
+DOUBT = r"ага конечно|да ну|да ладно|ну да конечно"  # said to doubt, not to agree
 GLAD = "👍👌✅✔☑🙂😊😀😃😄😁😉😋🤤🥰😍🤩🙏🤝👏🙌💪🎉🔥❤🧡💛💚💙💜🍽🍴🍕🍔🍲🍜🥘☕💯"
 OBJECT = (
     r"(?:жаса|раста)ма\w*|(?:бер|жибер|расимде)ме\w*|"
     r"нет|не|жок|емес|без|но|только|лучше|еще|тагы|добав\w*|кос\w*|убер\w*|убра\w*|алып таста\w*|алмастыр\w*|"
-    r"болма\w*|кейин|позже|наверн\w*|возможно|если|спрошу|перезвон\w*|дорог\w*|отвали\w*|"
+    r"болма\w*|кейин\w*|позже|попозже|погод\w*|сомнева\w*|посмотр\w*|отлож\w*|токта(?!л)\w*|наверн\w*|возможно|если|спрошу|перезвон\w*|дорог\w*|отвали\w*|"
     r"неправильн\w*|неверн\w*|ошиб\w*|кате(?! жок)|может|мумкин|верните|возврат\w*|измен\w*|помен\w*|замен\w*|адрес\w*|отмен\w*|бирак|ойлан\w*|озгерт\w*|кут(?!е(?:мин|миз)(?!\w))\w*|подума\w*|подожд\w*|стоп|потом|сколько|канша|когда|кашан"
 )
 
@@ -829,13 +829,17 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
 
 def sour(text: str) -> bool:
     """A picture that is not plainly glad: "да 🖕" is no consent."""
-    return any(ch not in GLAD for ch in re.findall("[\U0001f300-\U0001f3fa\U0001f400-\U0001faff\u2600-\u27bf]", text))
+    return any(
+        ch not in GLAD
+        for ch in re.findall("[\U0001f300-\U0001f3fa\U0001f400-\U0001faff\u2600-\u27bf\u23e9-\u23fa]", text)
+    ) or bool(re.search(r"[:;=]['`]?-?[(\[/]", text))
 
 
 def objects(text: str) -> bool:
     """A question, an objection, a delay or a number: such a message never places an order."""
     s = fold(text)
-    return bool(re.search(r"[?\d]", s) or sour(text) or find(DOUBT, s) or find(OBJECT, s))
+    silent = not any(ch.isalpha() or ch in GLAD for ch in text)  # "..." is no answer
+    return bool(silent or re.search(r"[?\d]", s) or sour(text) or find(DOUBT, s) or find(OBJECT, s))
 
 
 def ingredient(word: str) -> str | None:

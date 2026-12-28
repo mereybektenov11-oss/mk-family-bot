@@ -85,6 +85,10 @@ def test_consent_in_words(text: str) -> None:
         "да, что",
         "да, мне показали",
         "да, но без лука",
+        "да ⏳",
+        "да :(",
+        "да >:(",
+        "ага конечно",
     ],
 )
 def test_yes_with_a_doubt_is_no_consent(text: str) -> None:

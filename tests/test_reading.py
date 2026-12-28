@@ -140,6 +140,31 @@ def test_meter_moves_to_the_spare_model_and_keeps_a_reserve() -> None:
     assert meter.counts["limit"] == 1 and meter.counts["skipped"] == 1
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["погоди", "давайте попозже", "сомневаюсь", "посмотрим", "отложим", "иә кейінірек", "тоқта", "..."],
+)
+def test_model_cannot_turn_a_delay_into_a_consent(text: str) -> None:
+    assert read(text, ["confirm"], action="answer", yes_no="yes").yes_no != "yes"
+
+
+def test_overloaded_model_is_replaced_at_once() -> None:
+    class Busy:
+        async def extract(self, text: str, ctx: NluContext) -> Intent:
+            raise LLMTransientError("503")
+
+    meter = Meter([Busy(), Says(action="greet")], 6, clock=lambda: 0.0)
+    assert asyncio.run(meter.extract("x", NluContext())).action == "greet"
+
+
+def test_mood_returns_after_a_busy_minute() -> None:
+    now = [0.0]
+    meter = Meter([Says(), Says()], 6, clock=lambda: now[0])
+    assert [meter.take_mood() for _ in range(4)] == [True, True, False, False]
+    now[0] = 61
+    assert meter.take_mood()
+
+
 # --- the engine ---
 
 

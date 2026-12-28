@@ -35,11 +35,15 @@ class Meter:
         self.counts: Counter[str] = Counter()
         self.latency: deque[float] = deque(maxlen=500)
 
+    def _used(self, n: int) -> int:
+        window = self.models[n][1]
+        while window and window[0] <= self.clock() - 60:
+            window.popleft()
+        return len(window)
+
     def _take(self, n: int, sure: bool) -> bool:
         window, now = self.models[n][1], self.clock()
-        while window and window[0] <= now - 60:
-            window.popleft()
-        spare = self.limit - len(window)
+        spare = self.limit - self._used(n)
         if self.closed.get(n, 0) > now or spare <= (self.RESERVE if sure and self.limit > self.RESERVE else 0):
             return False
         window.append(now)
@@ -56,9 +60,10 @@ class Meter:
                     intent = await provider.extract(text, ctx)
             except LLMTransientError as exc:
                 self.counts["limit" if str(exc) == "429" else "failed"] += 1
-                if str(exc) != "429":
+                if str(exc) == "429":
+                    self.closed[n] = self.clock() + (exc.retry_after or 30)
+                elif not str(exc).isdecimal():  # a timeout: the guest has waited long enough
                     raise
-                self.closed[n] = self.clock() + (exc.retry_after or 30)
                 continue
             except Exception:
                 self.counts["failed"] += 1
@@ -71,7 +76,7 @@ class Meter:
     def take_mood(self) -> bool:
         """A mood is a pleasantry: it may use half of the calls of the last model, never those of the first."""
         n = len(self.models) - 1
-        return len(self.models[n][1]) < self.limit // 2 and self._take(n, True)
+        return self._used(n) < self.limit // 2 and self._take(n, True)
 
 
 class Bot:

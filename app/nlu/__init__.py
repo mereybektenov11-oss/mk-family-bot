@@ -59,10 +59,28 @@ def context(menu: Menu, state: SessionState) -> NluContext:
     )
 
 
-STREET_CASE = re.compile(r"(?:ая|ова|ева|ина|ской|ского|овых|евых)$")  # "абая пятнадцать", but not "нужно два"
+STREET_CASE = re.compile(
+    r"(?:ая|ова|ева|ина|ской|ского|овых|евых|овой|евой)$"
+)  # "абая пятнадцать", but not "нужно два"
 
 
 HONORIFICS = ("хана ", "хан ", "батыра ", "батыр ", "би ", "бия ", "ана ", "акын ", "акына ")  # end a street name
+
+
+CONTACT = re.compile(
+    r"\b(?:номер\w*|телефон\w*|тел)\b\D{0,12}\d{4}|\b(?:инстаграм|инста|телеграм|телеграмм|instagram|telegram)\w*|"
+    r"\b(?:у|возле|напротив) [а-я]{3,}(?:ского|ова|ева)\b"  # "жду у маяковского"
+)
+
+
+def dictated(s: str) -> bool:
+    """A phone in words: six numbers in a row or more."""
+    run = 0
+    for word in re.findall(r"\w+", s):
+        run = run + 1 if spelled(word) or word.isdecimal() else 0
+        if run >= 6:
+            return True
+    return False
 
 
 def spelled(word: str) -> bool:
@@ -118,6 +136,8 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):
         return True
     s = fold(text)
+    if CONTACT.search(s) or dictated(s):
+        return True
     s = re.sub(r"[а-я]+", lambda m: "1" if s[: m.start()].endswith(HONORIFICS) and spelled(m[0]) else m[0], s)
     if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
