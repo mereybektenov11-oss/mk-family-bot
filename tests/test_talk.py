@@ -136,3 +136,17 @@ def test_a_dish_named_at_the_address_question_goes_to_the_cart(text: str) -> Non
     reply = ask(chat, text)
     assert chat.state.slots.address is None
     assert reply.options or len(chat.state.cart) == 2
+
+
+@pytest.mark.parametrize(
+    "text", ["Туран 37", "Манаса 12", "Самал 5", "Самал-2", "Самал 2 15", "Шелковый путь 5", "Ташкент 5", "Береке 5"]
+)
+def test_a_street_that_shares_its_name_with_a_dish_stays_an_address(text: str) -> None:
+    chat = cart_chat((DONER, 1), fulfilment="delivery", zone="city", payment="card")
+    chat.say("оформляем")
+    if chat.state.pending == ["upsell"]:
+        chat.say("нет")
+    cart = chat.state.cart
+    ask(chat, text)
+    assert chat.state.slots.address == text
+    assert chat.state.cart == cart

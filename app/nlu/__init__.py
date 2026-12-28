@@ -348,18 +348,65 @@ def unlike(base: Intent, model: Intent) -> bool:
     return bool(theirs - ours and ours)
 
 
+# Food and drink that no street or district is called. Menu words will not do: "Самал 5" and "Туран 37"
+# are addresses, although dishes carry these names.
+_PLAIN_FOOD = frozenset(
+    [
+        "кола",
+        "колу",
+        "колы",
+        "кока",
+        "фанта",
+        "фанту",
+        "спрайт",
+        "айран",
+        "айрана",
+        "вода",
+        "воду",
+        "воды",
+        "бонаква",
+        "бонакву",
+        "сок",
+        "сока",
+        "чай",
+        "чая",
+        "шай",
+        "кофе",
+        "лимонад",
+        "морс",
+        "манты",
+        "самса",
+        "самсу",
+        "самсы",
+        "донер",
+        "донера",
+        "пицца",
+        "пиццу",
+        "пиццы",
+        "бургер",
+        "бургера",
+        "ролл",
+        "роллы",
+        "суши",
+        "плов",
+        "лагман",
+        "шаурма",
+        "шаурму",
+        "суп",
+        "супа",
+        "салат",
+        "десерт",
+        "торт",
+    ]
+)
+
+
 def ordered_instead(text: str, ctx: NluContext) -> bool:
     """ "Кола" or "манты 2" in answer to "what is the address?" is one more dish."""
-    from app.nlu.rules import real_dish
-
-    words = re.findall(r"\w+", text)
-    named_dishes = [word for word in words if not word.isdecimal()]
+    words = re.findall(r"\w+", text.lower())
+    foods = [word for word in words if not word.isdecimal()]
     return (
-        "address" in ctx.pending
-        and ctx.has_cart
-        and 0 < len(words) <= 3
-        and bool(named_dishes)
-        and all(map(real_dish, named_dishes))
+        "address" in ctx.pending and ctx.has_cart and 0 < len(words) <= 3 and bool(foods) and set(foods) <= _PLAIN_FOOD
     )
 
 
