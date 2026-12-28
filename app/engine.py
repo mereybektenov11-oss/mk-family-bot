@@ -1120,7 +1120,7 @@ class _Turn:
         if i.address and i.address_unsure and s.pending == ["address"]:
             self.unsure, i.address = i.address, None  # saved only after "да"
         if offered and s.pending == ["address"] and i.yes_no == "yes" and not i.address:
-            i.address = offered
+            i.address = (self.last_address() or offered) if i.address_unsure else offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:

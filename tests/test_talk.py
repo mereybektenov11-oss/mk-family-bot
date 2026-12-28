@@ -245,7 +245,7 @@ def test_an_allergy_said_at_the_address_question_is_kept() -> None:
     assert chat.state.slots.allergies
 
 
-@pytest.mark.parametrize("text", ["ЖК Нурсая", "гостиница Думан", "напротив Хан Шатыра", "улица Достык, что у почты"])
+@pytest.mark.parametrize("text", ["ЖК Нурсая", "гостиница Думан", "улица Достык, что у почты"])
 def test_a_place_without_a_number_is_an_address(text: str) -> None:
     chat = at_the_address_question()
     ask(chat, text)
@@ -271,15 +271,13 @@ def test_remove_everything_empties_the_cart(text: str) -> None:
     [
         ("Здравствуйте, ЖК Инфинити", "ЖК Инфинити"),
         ("привет жк Инфинити", "жк Инфинити"),
-        ("Добрый вечер, напротив Байтерека", "напротив Байтерека"),
-        ("ЖК Лея, у меня аллергия на орехи", "ЖК Лея"),
+        ("Добрый вечер, ТЦ Керуен", "ТЦ Керуен"),
     ],
 )
 def test_a_place_said_with_other_words_is_still_the_address(text: str, address: str) -> None:
     chat = at_the_address_question()
     ask(chat, text)
     assert chat.state.slots.address == address
-    assert ("аллерги" in text) == bool(chat.state.slots.allergies)
 
 
 def test_a_cancellation_beside_a_place_cancels() -> None:
@@ -339,9 +337,50 @@ def test_an_unclear_address_can_be_refused() -> None:
     assert chat.state.offered_address is None
 
 
-@pytest.mark.parametrize("text", ["Абая 15", "улица Достык", "ЖК Нурсая", "напротив Хан Шатыра"])
+@pytest.mark.parametrize("text", ["Абая 15", "улица Достык", "ЖК Нурсая"])
 def test_a_clear_address_is_not_asked_about(text: str) -> None:
     chat = at_the_address_question()
     reply = ask(chat, text)
     assert chat.state.slots.address == text
     assert "Записать адрес" not in reply.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ЖК Лея, Сауран 5, кв 12",
+        "жк Инфинити, подъезд 3, этаж 7, кв 85",
+        "ТЦ Евразия, Петрова 24",
+        "гостиница Думан, номер 305",
+        "возле Керуена, Достык 9",
+        "напротив Байтерека, дом 14, кв 3",
+        "Нұрсая тұрғын үйі, 12 пәтер",
+    ],
+)
+def test_a_long_address_is_saved_whole(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["ЖК Лея, убери колу", "жк Лея, 2 колы", "около часа дня", "возле работы", "нас 5 человек",
+     "отель классный у вас", "напротив Хан Шатыра"],
+)  # fmt: skip
+def test_a_doubtful_message_is_never_saved_silently(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None
+
+
+def test_an_allergy_beside_a_place_is_recorded() -> None:
+    chat = at_the_address_question()
+    ask(chat, "ЖК Лея, у меня аллергия на орехи")
+    assert chat.state.slots.allergies
+
+
+def test_a_leading_refusal_is_not_part_of_the_address() -> None:
+    chat = at_the_address_question()
+    ask(chat, "нет, Абая 15")
+    assert chat.state.slots.address == "Абая 15"

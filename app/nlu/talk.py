@@ -218,7 +218,12 @@ _NOT_YET = re.compile(
     r"|\s*(?:а )?(?:адрес|мекенжай\w*) (?:я )?(?:позже|потом)(?: (?:скажу|напишу|сообщу))?[\s.!]*"
 )
 # Places of Astana that are named without a street or a number.
-_PLACE = re.compile(r"(?:(?:напротив|возле|около) \w.*|(?:жк|тц|трц|бц|гостиница|отель) \w.*|.*тұрғын үйі)", re.I)
+_PLACE = re.compile(r"(?:(?:жк|тц|трц|бц|гостиница|отель) \w.*|.*тұрғын үйі)", re.I)
+_NOT_A_PLACE = re.compile(r"\b(?:не|закрыт\w*|работает|отмен\w*|убери\w*|добавь\w*|ещё|еще)\b")
+# A number after one of these words counts guests, money or minutes; a long one is a phone.
+_COUNTED = re.compile(r"\d\s*(?:человек|чел\b|тенге|тг\b|минут|час|гост)|\d{7,}|\b(?:нас|у меня|около|позвоните)\b")
+_FLAT = re.compile(r"\d+\s*-?\s*(?:пәтер|үй\b)|\b(?:кв|квартира|подъезд|этаж|дом)\W*\d")
+_ANSWERED = re.compile(r"^\s*(?:нет|да|жоқ|иә|не туда)\s*[,.!]\s*", re.I)
 
 
 def ungreeted(text: str) -> str:
@@ -245,22 +250,29 @@ def chatter(text: str) -> bool:
     return bool(_CHATTER.search(low))
 
 
-def place(text: str) -> str | None:
-    """The part of the message that names a place without a street: "ЖК Лея, у меня аллергия" has one."""
-    part = re.split(r"[,;]", ungreeted(text))[0].strip(" .!")
-    if "?" in text or re.search(r"\b(?:не|закрыт\w*|работает|отмен\w*)\b", text.lower()) or not _PLACE.fullmatch(part):
-        return None
-    return part
+def place(text: str) -> bool:
+    """The whole message names a known kind of place and says nothing else."""
+    said = ungreeted(text).strip(" .!")
+    low = said.lower()
+    if "?" in low or _NOT_A_PLACE.search(low) or _CHATTER.search(low):
+        return False
+    return bool(_PLACE.fullmatch(said)) and not _FOOD & set(re.findall(r"\w+", low))
+
+
+def address_only(text: str) -> str:
+    """The address without the greeting and the "нет," said before it."""
+    return _ANSWERED.sub("", ungreeted(text)).strip() or text
 
 
 def sure_address(text: str) -> bool:
-    """A number, a street word or a known kind of place: anything else is repeated to the guest first."""
+    """A street, a known place or a house number: anything else is repeated to the guest first."""
     from app.nlu.rules import ADDRESS, HOUSE, STREET, find
     from app.text import fold
 
-    if any(c.isdigit() for c in text) or place(text):
+    low = fold(address_only(text))
+    if any(find(p, low) for p in (ADDRESS, STREET, HOUSE)) or place(address_only(text)) or _FLAT.search(text.lower()):
         return True
-    return any(find(p, fold(text)) for p in (ADDRESS, STREET, HOUSE))
+    return bool(re.search(r"[^\W\d]{3,}[ -]\d", low)) and not _COUNTED.search(low)
 
 
 def without_ingredient(text: str) -> str:

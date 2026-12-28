@@ -354,6 +354,7 @@ def unlike(base: Intent, model: Intent) -> bool:
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
     from app.nlu.talk import (
+        address_only,
         at_address,
         chatter,
         dishes,
@@ -363,15 +364,16 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         place,
         sure_address,
         talk,
-        ungreeted,
         without_ingredient,
     )
 
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
         return Intent(action="answer", address=text[len(PIN) :][:300], zone=read.zone, lang="ru")
-    if ctx.pending == ["address"] and SAME_PLACE.fullmatch(text.strip(" .!").lower()):
-        return Intent(action="answer", yes_no="yes", lang=parse(text, ctx).intent.lang)
+    said_low = text.strip(" .!").lower()
+    if ctx.pending == ["address"] and said_low not in ("конечно",) and SAME_PLACE.fullmatch(said_low):
+        # address_unsure beside "yes": "туда же" is the last address, not the one just repeated.
+        return Intent(action="answer", yes_no="yes", address_unsure=True, lang=parse(text, ctx).intent.lang)
     if inquiry := talk(text, ctx.has_cart or ctx.ordered):
         return Intent(action="info", inquiry=inquiry, lang=parse(text, ctx).intent.lang)
     if ctx.has_cart and everything(text):
@@ -381,16 +383,10 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     asked = ctx.has_cart and "address" in ctx.pending
     if asked:
         text = without_ingredient(text)
-    named = place(text) if asked else None
-    if named and named != text.strip():
-        # "Здравствуйте, ЖК Лея, у меня аллергия": the place is the address, the rest is read on its own.
-        rest = parse(ungreeted(text).replace(named, "", 1).strip(" ,;.!"), ctx.model_copy(update={"pending": []}))
-        if rest.intent.action not in ("cancel", "operator"):
-            return rest.intent.model_copy(update={"action": "answer", "address": named[:300]})
     said = at_address(text) if asked else None
     if isinstance(said, Intent):
         return said.model_copy(update={"lang": parse(text, ctx).intent.lang})
-    if said is None and asked and not named and chatter(text):
+    if said is None and asked and not place(text) and chatter(text):
         said = text  # read as an ordinary message, so an allergy said here is not lost
     if said:  # one more dish instead of the address
         ctx = ctx.model_copy(update={"pending": []})
@@ -401,10 +397,12 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     result.intent = base = dishes(text, result.intent, ctx.has_cart)
     if said and not_yet(text):
         result.intent = base = base.model_copy(update={"action": "unknown", "address": None})
-    if named and not said and base.action in ("unknown", "answer"):
-        result.intent = base = base.model_copy(update={"action": "answer", "address": named[:300]})
-    if asked and base.address and not sure_address(base.address):
-        result.intent = base = base.model_copy(update={"address_unsure": True})
+    if asked and not said and not base.address and place(text) and base.action in ("unknown", "answer"):
+        result.intent = base = base.model_copy(update={"action": "answer", "address": text.strip()[:300]})
+    if asked and base.address:
+        unsure = not sure_address(base.address)
+        update = {"address": address_only(base.address), "address_unsure": unsure}
+        result.intent = base = base.model_copy(update=update)
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
     if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
