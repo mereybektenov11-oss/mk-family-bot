@@ -61,3 +61,36 @@ def test_a_childs_age_is_a_child_in_the_group() -> None:
 def test_a_delivery_price_question_is_answered_with_delivery_terms(say: Say) -> None:  # noqa: F811
     text = say("сколько стоит доставка в Заречный").text
     assert "15" in text and "Taksim" not in text, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "у нас 5000 на двоих",
+        "Нас трое, у нас 9000",
+        "у нас 5000",
+        "для нас 5000 много",
+        "нас 1000 на человека",
+        "екі адамбыз, 5000 адам басына",
+        "3000 адам басына",
+        "нас 4, 3000 чел",
+        "мы на -2 этаже, нас 3, до 9000",
+        "оставьте на -1 этаже",
+        "стол на 5 -6 человек до 30000",
+        "бюджет 10000 гостей 5",
+        "нас двое тысяч пять",
+        "у нас 0 идей, посоветуйте на двоих до 8000",
+    ],
+)
+def test_ordinary_phrases_are_not_blamed(text: str) -> None:
+    assert not parse(text, NluContext()).intent.bad_people, text
+
+
+@pytest.mark.parametrize("text", ["донер төрт керек", "самса төрт бересіз бе", "донер торт керек", "төрт керек"])
+def test_four_in_kazakh_stays_a_number(text: str) -> None:
+    intent = parse(text, NluContext()).intent
+    assert 4 in (intent.quantity, intent.people), intent
+
+
+def test_a_grown_son_is_not_a_child() -> None:
+    assert parse("сыну 25 лет, нас 10, до 50000", NluContext()).intent.children is None

@@ -704,19 +704,20 @@ def partial(s: str) -> list[re.Match[str]]:
 
 
 GUESTS = r"(?:человек\w*|чел(?!\w)|гост\w*|персон\w*|адам\w*|киси\w*)"
-# A minus stuck to the digits. "нас - 3" is a dash and stays three.
+# Only a number that is surely about the guests: "у нас 5000" is money, "на -2 этаже" is a floor, "5 -6" a range.
+ENDS = rf"(?=\s*(?:[,.!?;]|$)| {GUESTS})"
 BAD_GUESTS = (
-    rf"(?<![\w-])(?:нас |на )?[-−]\d+(?= ?{GUESTS})|(?<!\w)(?:нас|на) [-−]\d+(?!\w)|"
-    rf"(?<!\w)(?:нас )?0+ {GUESTS}|(?<!\w)нас 0+(?![\w.,])"
+    rf"(?<![\w-])(?<!\d )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d+{ENDS}|"
+    rf"(?<![\w.,-])(?<!\d )0+ {GUESTS}|(?<!\w)нас 0+{ENDS}"
 )
 
 
-def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
+def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
     s = amounts(s)
     if m := find(BAD_GUESTS, s):
         intent.bad_people = True
         s = mask(s, m)
-    for crowd in re.finditer(rf"(?<!\w)(?:нас (\d+)(?![\w.,])(?! ?(?:тг|тенге|₸))|(\d+) {GUESTS})", s):
+    for crowd in re.finditer(rf"(?<!\w)нас (\d+) {GUESTS}|^\W*(\d+) {GUESTS}\W*$", s):
         if int(crowd[1] or crowd[2]) > 500:
             intent.bad_people = True
             s = mask(s, crowd)
@@ -725,7 +726,7 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
     per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
     if per and find(r"\d+|бюджет", s):
         s = mask(s, per)
-    if m := find(r"(?:ребенк\w*|сыну|дочке|дочери|малышу) \d{1,2} (?:лет|год\w*)", s):
+    if m := find(r"(?:ребенк\w*|сыну|дочке|дочери|малышу) (?:\d|1[0-4]) (?:лет|год\w*)", s):
         intent.children = intent.children or 1  # the number is an age, not a number of guests
         s = mask(s, m)
     bare = s.strip(" .!?,")
@@ -809,7 +810,8 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
         prior = before[1] if before else ""  # "манты 2", "самса үшеу"
         if re.match(r"\s*%", after) or not 1 <= n <= 500:
             continue
-        if word == "торт" and noun in ("керек", "алайык", "алгым", "бересиз", "беринизши"):
+        cake = not four and prior in ("бизге", "маган", "кунге")  # "бизге торт керек", not "донер төрт керек"
+        if word == "торт" and cake and noun in ("керек", "алайык", "алгым", "бересиз", "беринизши"):
             continue  # "торт керек": a cake is wanted, not four of anything
         if word in ("торт", "он") and intent.lang == "ru" and not noun.startswith("адам"):
             continue
@@ -1838,7 +1840,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     s_start = fold(text).strip()
     for some in partial(whole):
         s = mask(s, some)
-    s = numbers(s, intent, ctx)
+    s = numbers(s, intent, ctx, four="төрт" in text.lower())
     for pattern in COMMANDS.values():
         if m := find(pattern, s):
             s = mask(s, m)
