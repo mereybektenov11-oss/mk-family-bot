@@ -226,3 +226,41 @@ def test_a_hyphenated_drink_is_not_the_address(text: str) -> None:
     chat = at_the_address_question()
     ask(chat, text)
     assert chat.state.slots.address is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["привет", "здравствуйте", "не знаю адрес", "что у вас вкусного", "а вы в Косшы возите?", "без лука пожалуйста"],
+)
+def test_chatter_at_the_address_question_is_not_the_address(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address is None
+
+
+def test_an_allergy_said_at_the_address_question_is_kept() -> None:
+    chat = at_the_address_question()
+    ask(chat, "у меня аллергия на орехи")
+    assert chat.state.slots.address is None
+    assert chat.state.slots.allergies
+
+
+@pytest.mark.parametrize("text", ["ЖК Нурсая", "гостиница Думан", "напротив Хан Шатыра", "улица Достык, что у почты"])
+def test_a_place_without_a_number_is_an_address(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address == text
+
+
+@pytest.mark.parametrize("text", ["где мой заказ", "а где мой заказ?", "долго ещё?", "номер заказа какой"])
+def test_more_questions_about_a_confirmed_order(text: str) -> None:
+    chat = confirmed()
+    reply = ask(chat, text)
+    assert "1001" in reply.text
+
+
+@pytest.mark.parametrize("text", ["убери всё", "удалите всё"])
+def test_remove_everything_empties_the_cart(text: str) -> None:
+    chat = cart_chat((DONER, 1))
+    intent = asyncio.run(nlu.understand(text, nlu.context(menu(), chat.state), None))
+    assert engine.step(menu(), chat.state, intent, NOW).state.cart == []

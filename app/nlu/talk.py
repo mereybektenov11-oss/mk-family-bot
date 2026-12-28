@@ -31,6 +31,10 @@ _MINE = (
     r"(?:покажи|покажите) (?:мой заказ|мою корзину)|мой заказ|моя корзина",
     r"сколько (?:стоит|вышел|получился) (?:мой )?заказ|сколько с меня",
     r"где (?:мне |нам )?(?:забрать|забирать)(?: (?:мой )?заказ)?",
+    r"где (?:мой |наш )?заказ",
+    r"(?:ещё |еще )?(?:долго|много)(?: (?:ещё|еще))?(?: ждать)?",
+    r"(?:какой )?номер (?:моего )?заказа(?: какой)?|какой у меня номер заказа",
+    r"сколько (?:всего|итого)(?: получилось| к оплате)?|(?:итого )?сколько к оплате",
     r"когда (?:будет |мой заказ будет |заказ будет )?(?:готов|готово|привезут|доставят)(?: (?:мой )?заказ)?",
     r"(?:менің )?тапсырысым (?:қандай|қайда|қашан дайын болады)",
     r"қай (?:мекемеден|мейрамханадан)(?: " + _WORD + r"){0,3}",
@@ -180,6 +184,39 @@ def at_address(text: str) -> Intent | str | None:
     counted = {word: "чай" for word in ("чая", "чаю")}  # the rules do not count "2 чая"
     counted |= {word: str(value) for word, value in NUMBERS.items() if word not in _FOOD}
     return re.sub(r"[^\W\d_]+", lambda m: counted.get(m[0].lower(), m[0]), text)
+
+
+# Said instead of an address: a greeting, a question, "I do not know yet", a wish about the food.
+_CHATTER = re.compile(
+    r"\b(?:привет\w*|здравствуй\w*|салам\w*|сәлем\w*|добрый (?:день|вечер)|спасибо|не знаю|білмеймін"
+    r"|что|чего|какой|какая|какие|сколько|когда|почему|зачем|вы|вас|можно|подскажите|позже|потом"
+    r"|аллерги\w*|убери|уберите)\b|^\s*без\b|\?"
+)
+# Places of Astana that are named without a street or a number.
+_PLACE = re.compile(r"\s*(?:жк|тц|трц|бц|гостиница|отель)\s+\w.*", re.I)
+
+
+def chatter(text: str) -> bool:
+    """True: this is no address. Anything with a number or a street word is left to the rules."""
+    from app.nlu.rules import ADDRESS, HOUSE, STREET, find
+    from app.text import fold
+
+    low = text.lower()
+    if any(c.isdigit() for c in low) or any(find(p, fold(text)) for p in (ADDRESS, STREET, HOUSE)):
+        return False
+    return bool(_CHATTER.search(low))
+
+
+def place(text: str) -> bool:
+    return bool(_PLACE.fullmatch(text)) and "?" not in text
+
+
+_EVERYTHING = _whole((r"(?:убери|уберите|удали|удалите) вс[её](?: из корзины)?",))
+
+
+def everything(text: str) -> bool:
+    """ "Убери всё" empties the cart like a cancellation, it is not a dish called "всё"."""
+    return bool(_EVERYTHING.fullmatch(" ".join(re.sub(r"[^\w\s-]", " ", text.lower()).split())))
 
 
 def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:

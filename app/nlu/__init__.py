@@ -353,7 +353,7 @@ def unlike(base: Intent, model: Intent) -> bool:
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
-    from app.nlu.talk import at_address, dishes, more, talk
+    from app.nlu.talk import at_address, chatter, dishes, everything, more, place, talk
 
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
@@ -362,15 +362,22 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         return Intent(action="answer", yes_no="yes", lang=parse(text, ctx).intent.lang)
     if inquiry := talk(text, ctx.has_cart or ctx.ordered):
         return Intent(action="info", inquiry=inquiry, lang=parse(text, ctx).intent.lang)
+    if ctx.has_cart and everything(text):
+        return Intent(action="cancel", lang=parse(text, ctx).intent.lang)
     if ctx.has_cart and more(text):  # at the address step any other text would be saved as the address
         return Intent(action="info", inquiry="more", lang=parse(text, ctx).intent.lang)
-    said = at_address(text) if ctx.has_cart and "address" in ctx.pending else None
+    asked = ctx.has_cart and "address" in ctx.pending
+    said = at_address(text) if asked else None
+    if said is None and asked and chatter(text):
+        said = text  # read as an ordinary message, so an allergy said here is not lost
     if isinstance(said, Intent):
         return said.model_copy(update={"lang": parse(text, ctx).intent.lang})
     if said:  # one more dish instead of the address
         text, ctx = said, ctx.model_copy(update={"pending": []})
     result = parse(text, ctx)
     result.intent = base = dishes(text, result.intent, ctx.has_cart)
+    if asked and not said and not base.address and place(text):
+        result.intent = base = base.model_copy(update={"action": "answer", "address": text.strip()[:300]})
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
     if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
