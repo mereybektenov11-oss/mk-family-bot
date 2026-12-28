@@ -824,7 +824,7 @@ class _Turn:
             r.questions = ["address"]
             self.note("fake_address")
             if last := self.last_address():
-                r.data["last_address"] = last
+                r.data["last_address"] = s.offered_address = last
         else:
             if not x.time:
                 r.questions.append("time")
@@ -1113,8 +1113,9 @@ class _Turn:
                 return done
             i, a = self.i, self.i.action
         old = x.model_copy(deep=True)
-        if s.pending == ["address"] and i.yes_no == "yes" and not i.address:  # "yes" to the offered address
-            i.address = self.last_address()
+        offered, s.offered_address = s.offered_address, None
+        if offered and s.pending == ["address"] and i.yes_no == "yes" and not i.address:
+            i.address = offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:

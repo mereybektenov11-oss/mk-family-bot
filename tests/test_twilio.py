@@ -130,7 +130,7 @@ def test_webhook() -> None:
         place = {"ISO3166-2-lvl4": "KZ-15", "road": "улица Менделеева", "house_number": "18"}
         app.state.geocoder = Geocoder(httpx.MockTransport(lambda _: httpx.Response(200, json={"address": place})))
         post(client, base | {"MessageSid": "SM3", "Body": "", "Latitude": "50.28", "Longitude": "57.2"})
-        assert bot.calls[-1] == ("whatsapp", "wa:" + PHONE, "улица Менделеева, 18", "SM3")
+        assert bot.calls[-1] == ("whatsapp", "wa:" + PHONE, "📍 Адрес: улица Менделеева, 18", "SM3")
         app.state.geocoder = Geocoder(httpx.MockTransport(lambda _: httpx.Response(503)))
         post(client, base | {"MessageSid": "SM4", "Body": "", "Latitude": "50.3", "Longitude": "57.1"})
         assert [item["Body"] for item in sent][-1] == NOT_FOUND

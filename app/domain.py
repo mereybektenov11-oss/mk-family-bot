@@ -325,6 +325,7 @@ class SessionState(BaseModel):
     order_seq: int = 0
     guest: str | None = Field(default=None, description="The guest's personal code.")
     last_order_number: int | None = None
+    offered_address: str | None = Field(default=None, description="Asked about in the last reply: 'yes' takes it.")
 
 
 # --- Reply -------------------------------------------------------------------------------------

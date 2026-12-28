@@ -2,11 +2,14 @@
 
 import asyncio
 import logging
+import re
 from time import monotonic
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from app.nlu import PIN
 
 router = APIRouter()
 URL = "https://nominatim.openstreetmap.org/reverse"
@@ -85,8 +88,8 @@ async def from_pin(geocoder: Geocoder, lat: object, lon: object) -> str | None:
     except ValueError:
         return None
     found = await geocoder.address(point.lat, point.lon)
-    # Bare street and house: any extra word would become a part of the address. No house, no address.
-    return found if found and any(c.isdigit() for c in found) else None
+    # "street, house" only: a digit in the name of a street is not a house.
+    return PIN + found if found and re.search(r", \d", found) else None
 
 
 @router.post("/api/geo")

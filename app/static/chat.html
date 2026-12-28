@@ -211,6 +211,7 @@ function addressRow() {
   row.append(here);
 }
 function start(text, label = text) {
+  if (/забудь|удали.*данные|ұмыт/i.test(text)) home('');
   if (!text || reset.disabled) return;
   examples.remove();
   log.querySelectorAll('.row').forEach(row => row.remove());
