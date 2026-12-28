@@ -70,6 +70,15 @@ def test_consent_in_words(text: str) -> None:
         "жарайды хабарласамын",
         "иә, көремін",
         "да номер",
+        "да 🖕",
+        "да 💩",
+        "да 🤦",
+        "болмайды",
+        "кейін",
+        "давай позже",
+        "наверное",
+        "да, спрошу у жены",
+        "да это дорого",
         "иә, күте тұрыңыз",
         "иә, күтіңіз",
         "да, я подумаю",
@@ -123,3 +132,12 @@ def test_replacement_for_two_is_one_dish() -> None:
 def test_discount_question_does_not_lose_the_order() -> None:
     reply = Chat().say("фирменный завтрак и бамбл кофе из Traveler's, а скидку сделаете?")
     assert len(reply.lines) == 2 and "Скидку сделать не могу" in reply.text
+
+
+@pytest.mark.parametrize("text", ["да", "да 👍", "да ❤️", "иә 😊", "да, всё верно 🔥", "иә, күтемін"])
+def test_a_glad_yes_is_a_consent(text: str) -> None:
+    chat = cart_chat(("MK545", 2), fulfilment="pickup", payment="cash", time={"asap": True})
+    chat.say("оформить")
+    if chat.state.pending == ["upsell"]:
+        chat.say("нет")
+    assert chat.say(text).kind == "confirmed"

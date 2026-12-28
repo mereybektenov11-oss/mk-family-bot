@@ -333,9 +333,11 @@ AGREE = (
     r"берем|беру|тапсырыс бер(?:емин|емиз|иниз(?:дер)?(?:ши)?)?"
 )
 DOUBT = r"да ну|да ладно|ну да конечно"  # said to doubt, not to agree
+GLAD = "👍👌✅✔☑🙂😊😀😃😄😁😉😋🤤🥰😍🤩🙏🤝👏🙌💪🎉🔥❤🧡💛💚💙💜🍽🍴🍕🍔🍲🍜🥘☕💯"
 OBJECT = (
     r"(?:жаса|раста)ма\w*|(?:бер|жибер|расимде)ме\w*|"
     r"нет|не|жок|емес|без|но|только|лучше|еще|тагы|добав\w*|кос\w*|убер\w*|убра\w*|алып таста\w*|алмастыр\w*|"
+    r"болма\w*|кейин|позже|наверн\w*|возможно|если|спрошу|перезвон\w*|дорог\w*|отвали\w*|"
     r"неправильн\w*|неверн\w*|ошиб\w*|кате(?! жок)|может|мумкин|верните|возврат\w*|измен\w*|помен\w*|замен\w*|адрес\w*|отмен\w*|бирак|ойлан\w*|озгерт\w*|кут(?!е(?:мин|миз)(?!\w))\w*|подума\w*|подожд\w*|стоп|потом|сколько|канша|когда|кашан"
 )
 
@@ -825,10 +827,15 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
     return s
 
 
+def sour(text: str) -> bool:
+    """A picture that is not plainly glad: "да 🖕" is no consent."""
+    return any(ch not in GLAD for ch in re.findall("[\U0001f300-\U0001f3fa\U0001f400-\U0001faff\u2600-\u27bf]", text))
+
+
 def objects(text: str) -> bool:
     """A question, an objection, a delay or a number: such a message never places an order."""
     s = fold(text)
-    return bool(re.search(r"[?\d👎😡🤬😠😤🤔🙄😕]", s) or find(DOUBT, s) or find(OBJECT, s))
+    return bool(re.search(r"[?\d]", s) or sour(text) or find(DOUBT, s) or find(OBJECT, s))
 
 
 def ingredient(word: str) -> str | None:
@@ -1386,7 +1393,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if (short == "керек" and ctx.pending) or (
         not done and ((find(YES, short) and re.fullmatch(YES, short)) or only(said, YES_STRONG, YES_FILL))
     ):
-        if "confirm" in ctx.pending and ("?" in s or find(DOUBT, s) or re.search("[👎😡🤬😠😤🤔🙄😕]", text)):
+        if "confirm" in ctx.pending and ("?" in s or find(DOUBT, s) or sour(text)):
             asks_back = True  # "всё верно?" is a question, not a consent
         else:
             intent.yes_no = "yes"
