@@ -16,19 +16,20 @@ from tests.helpers import menu
 from tests.test_web import settings
 
 PHONE = "77081234567"
+OWNER = "owner-test-password"
 ORDER = ("донер из курицы", "да", "доставка", "город, ул. Примерная 5, кв 12", "как можно скорее, картой", "да")
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     config = settings()
-    config.panel_password = SecretStr("111")
+    config.panel_password = SecretStr(OWNER)
     store = Store("sqlite://")
     with TestClient(create_app(config, Bot(menu(), store), store)) as opened:
         yield opened
 
 
-def sign_in(client: TestClient, login: str = "админ", password: str = "111") -> int:
+def sign_in(client: TestClient, login: str = "админ", password: str = OWNER) -> int:
     return int(client.post("/api/admin/login", json={"login": login, "password": password}).status_code)
 
 
@@ -170,7 +171,7 @@ def test_both_panels_share_the_history(client: TestClient) -> None:
 
 def test_guest_data_is_hidden_with_the_demo_password(client: TestClient) -> None:
     order(client, "wa:" + PHONE, "whatsapp")
-    sign_in(client)
+    sign_in(client, password="111")
     answer = client.get("/api/admin/data").text
     assert PHONE not in answer and "Примерная" not in answer and "67" in answer
     assert data(client)["orders"][0]["address_hidden"]
@@ -181,7 +182,7 @@ def test_guest_data_is_hidden_with_the_demo_password(client: TestClient) -> None
     assert hidden.startswith("Аллергия") and "708" not in hidden
     assert PHONE in _order(row, False)["notes"][0]
 
-    client.app.state.settings.panel_password = SecretStr("own password")  # type: ignore[attr-defined]
+    assert sign_in(client) == 200  # the owner's own password shows the address
     assert "Примерная" in data(client)["orders"][0]["address"]
 
 
@@ -245,3 +246,56 @@ def test_quoted_guest_words_are_hidden_with_the_demo_password() -> None:
 
     assert _note("Просьба гостя: позовите Айгуль", True) == "Просьба гостя скрыта"
     assert _note("Просьба гостя: без лука", False) == "Просьба гостя: без лука"
+
+
+def own_panel(client: TestClient) -> None:
+    client.app.state.settings.panel_password = SecretStr(OWNER)  # type: ignore[attr-defined]
+
+
+def move(client: TestClient, number: int, status: str = "accepted") -> int:
+    return int(client.post(f"/api/admin/orders/{number}/status", json={"status": status}).status_code)
+
+
+@pytest.mark.parametrize("owner_set", [False, True])
+def test_the_published_password_only_watches_and_sees_nothing_private(client: TestClient, owner_set: bool) -> None:
+    order(client)
+    if owner_set:
+        own_panel(client)
+    else:
+        client.app.state.settings.panel_password = SecretStr("111")  # type: ignore[attr-defined]
+    assert sign_in(client, password="111") == 200
+    seen = data(client)
+    shown = seen["orders"][0]
+    assert seen["role"] == "observer" and shown["next"] == [] and shown["address"] is None
+    assert move(client, shown["number"]) == 403
+    assert data(client)["orders"][0]["status"] == "new"
+
+
+def test_the_owner_moves_orders_and_a_stale_move_is_refused(client: TestClient) -> None:
+    order(client)
+    own_panel(client)
+    assert sign_in(client, password=OWNER) == 200
+    seen = data(client)
+    number = seen["orders"][0]["number"]
+    assert seen["role"] == "operator" and seen["orders"][0]["address"]
+    assert move(client, number) == 200 and move(client, number) == 409
+    client.post("/api/admin/logout", json={})
+    assert move(client, number, "cooking") == 401
+
+
+def test_the_role_cannot_be_chosen_by_the_client(client: TestClient) -> None:
+    sign_in(client, password="111")
+    cookie = client.cookies[COOKIE]
+    client.cookies.clear()
+    client.cookies.set(COOKIE, cookie.replace("observer", "operator"))
+    assert client.get("/api/admin/data").status_code == 401
+
+
+def test_the_watcher_does_not_read_a_guest_s_own_words_in_the_demand_lists(client: TestClient) -> None:
+    import asyncio
+
+    for text in ("есть ли у таксима Айгуль Сериковна", "есть ли пицца с ананасами в Sarqyt"):
+        asyncio.run(client.app.state.bot.handle_message("web", f"web:{text}", text, datetime.now(TZ)))  # type: ignore[attr-defined]
+    sign_in(client, password="111")
+    seen = client.get("/api/admin/data").text.lower()
+    assert "сериковна" not in seen and "пицца с ананасами" in seen
