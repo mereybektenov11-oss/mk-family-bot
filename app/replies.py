@@ -929,7 +929,16 @@ class _Text:
                         ("Қуана көмектесемін! 🙌", "Жақсы, қазір таңдаймыз 🙌"),
                     )
                 )
-            self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
+            new = d.get("new_address") if "address" in pending else None
+            if new:
+                self.block(
+                    tr(
+                        f"Записать адрес: «{new}»? Ответьте «да» или напишите адрес с улицей и домом.",
+                        f"Мекенжай «{new}» деп жазайын ба? «Иә» деп жауап беріңіз немесе көше мен үйді жазыңыз.",
+                    )
+                )
+            else:
+                self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
             if (last := d.get("last_address")) and "address" in pending:
                 self.block(
                     tr(

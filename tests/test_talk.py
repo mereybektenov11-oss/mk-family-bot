@@ -317,3 +317,31 @@ def test_taking_an_ingredient_out_keeps_the_dish() -> None:
     ask(chat, "убери лук из донера")
     assert [line.item_id for line in chat.state.cart] == [DONER]
     assert chat.state.slots.address is None
+
+
+@pytest.mark.parametrize("text", ["кола нету", "чай, наверное", "ну такое", "мм ладно", "давайте как обычно"])
+def test_an_unclear_message_is_repeated_before_it_becomes_the_address(text: str) -> None:
+    chat = at_the_address_question()
+    reply = ask(chat, text)
+    assert chat.state.slots.address is None
+    assert chat.state.pending[:1] == ["address"]
+    if chat.state.offered_address:
+        assert "Записать адрес" in reply.text
+        ask(chat, "да")
+        assert chat.state.slots.address == text
+
+
+def test_an_unclear_address_can_be_refused() -> None:
+    chat = at_the_address_question()
+    chat.state.offered_address = "на работу"
+    ask(chat, "нет")
+    assert chat.state.slots.address is None
+    assert chat.state.offered_address is None
+
+
+@pytest.mark.parametrize("text", ["Абая 15", "улица Достык", "ЖК Нурсая", "напротив Хан Шатыра"])
+def test_a_clear_address_is_not_asked_about(text: str) -> None:
+    chat = at_the_address_question()
+    reply = ask(chat, text)
+    assert chat.state.slots.address == text
+    assert "Записать адрес" not in reply.text

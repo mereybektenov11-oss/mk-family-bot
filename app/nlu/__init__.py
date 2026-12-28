@@ -361,6 +361,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         more,
         not_yet,
         place,
+        sure_address,
         talk,
         ungreeted,
         without_ingredient,
@@ -402,6 +403,8 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         result.intent = base = base.model_copy(update={"action": "unknown", "address": None})
     if named and not said and base.action in ("unknown", "answer"):
         result.intent = base = base.model_copy(update={"action": "answer", "address": named[:300]})
+    if asked and base.address and not sure_address(base.address):
+        result.intent = base = base.model_copy(update={"address_unsure": True})
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
     if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):

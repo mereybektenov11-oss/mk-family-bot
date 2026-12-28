@@ -169,6 +169,7 @@ class Intent(BaseModel):
     hold: bool = Field(default=False, exclude=True, description="A request that may change the order: no consent yet.")
     allergy_doubt: bool = Field(default=False, exclude=True, description="Mixed or unclear: repeat the list and ask.")
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
+    address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
     additive: bool = False
     keep_only: bool = False

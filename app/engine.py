@@ -143,6 +143,7 @@ class _Turn:
         self.order: Quote | None = None
         self.cart_before = [line.model_copy() for line in state.cart]
         self.pending_before = state.pending.copy()
+        self.unsure: str | None = None  # an address to repeat to the guest
 
     def note(
         self, code: NoteCode, item: MenuItem | None = None, word: str | None = None, amount: int | None = None
@@ -823,7 +824,9 @@ class _Turn:
         elif x.fulfilment == "delivery" and not x.address:
             r.questions = ["address"]
             self.note("fake_address")
-            if last := self.last_address():
+            if self.unsure:
+                r.data["new_address"] = s.offered_address = self.unsure
+            elif last := self.last_address():
                 r.data["last_address"] = s.offered_address = last
         else:
             if not x.time:
@@ -1114,6 +1117,8 @@ class _Turn:
             i, a = self.i, self.i.action
         old = x.model_copy(deep=True)
         offered, s.offered_address = s.offered_address, None
+        if i.address and i.address_unsure and s.pending == ["address"]:
+            self.unsure, i.address = i.address, None  # saved only after "да"
         if offered and s.pending == ["address"] and i.yes_no == "yes" and not i.address:
             i.address = offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":

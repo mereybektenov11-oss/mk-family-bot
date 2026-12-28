@@ -253,6 +253,16 @@ def place(text: str) -> str | None:
     return part
 
 
+def sure_address(text: str) -> bool:
+    """A number, a street word or a known kind of place: anything else is repeated to the guest first."""
+    from app.nlu.rules import ADDRESS, HOUSE, STREET, find
+    from app.text import fold
+
+    if any(c.isdigit() for c in text) or place(text):
+        return True
+    return any(find(p, fold(text)) for p in (ADDRESS, STREET, HOUSE))
+
+
 def without_ingredient(text: str) -> str:
     """ "Убери лук из донера" asks for a dish without onion, not for no doner."""
     from app.nlu.rules import ingredient
