@@ -55,6 +55,8 @@ ORDERS = re.compile(r"\b(?:хочу|хотим|закажу|закажите|д�
 _AGAIN = {"ещё", "еще", "тағы"}
 _SHOP = [
     "купим",
+    "докупим",
+    "докупить",
     "купить",
     "возьмём",
     "возьмем",
@@ -78,10 +80,15 @@ _SHOP = [
 ]
 _AROUND = {"а", "ну", "и", "так", "давай", "давайте", "хочу", "хотим", "можно", "надо", "нужно", "пожалуйста"}
 
+FILLER = _AGAIN | _AROUND  # says nothing about what is wanted
+
 
 def more(text: str) -> bool:
     words = set(re.sub(r"[^\w\s-]", " ", text.lower()).split())
-    return bool(words & _AGAIN and words & set(_SHOP)) and words <= _AGAIN | set(_SHOP) | _AROUND
+    return (
+        bool(words & (_AGAIN | {"докупим", "докупить"}) and words & set(_SHOP))
+        and words <= _AGAIN | set(_SHOP) | _AROUND
+    )
 
 
 def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:

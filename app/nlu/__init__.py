@@ -402,9 +402,13 @@ _PLAIN_FOOD = frozenset(
 
 
 def ordered_instead(text: str, ctx: NluContext) -> bool:
-    """ "Кола" or "манты 2" in answer to "what is the address?" is one more dish."""
-    words = re.findall(r"\w+", text.lower())
-    foods = [word for word in words if not word.isdecimal()]
+    """ "Кола", "манты 2" or "ещё колу" in answer to "what is the address?" is one more dish."""
+    from app.nlu.talk import FILLER
+
+    words = [word for word in re.findall(r"\w+", text.lower()) if word not in FILLER]
+    foods = [
+        word for word in words if word in _PLAIN_FOOD or not (word.isdecimal() or spelled(word))
+    ]  # "торт" also reads "төрт"
     return (
         "address" in ctx.pending and ctx.has_cart and 0 < len(words) <= 3 and bool(foods) and set(foods) <= _PLAIN_FOOD
     )

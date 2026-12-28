@@ -105,6 +105,7 @@ def test_without_an_order_the_question_is_read_as_before() -> None:
         "хочу ещё что-то добавить",
         "а давай ещё возьмём",
         "тағы бірдеңе алайық",
+        "давай докупим что-то",
     ],
 )
 def test_a_wish_to_buy_more_is_not_taken_for_an_address(text: str) -> None:
@@ -126,7 +127,9 @@ def test_an_address_is_still_an_address(text: str) -> None:
     assert nlu_talk.more(text) is False
 
 
-@pytest.mark.parametrize("text", ["кола", "айран", "манты 2"])
+@pytest.mark.parametrize(
+    "text", ["кола", "айран", "манты 2", "ещё колу", "и колу ещё", "ещё одну колу", "давайте еще манты", "торт"]
+)
 def test_a_dish_named_at_the_address_question_goes_to_the_cart(text: str) -> None:
     chat = cart_chat((DONER, 1), fulfilment="delivery", zone="city", payment="card")
     chat.say("оформляем")
