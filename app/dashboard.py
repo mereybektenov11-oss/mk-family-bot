@@ -16,7 +16,7 @@ from app.config import ROOT, Settings
 from app.domain import TZ, OrderStatus, RestaurantName
 from app.insights import GeminiWriter, Insights, InsightWriter, TemplateWriter
 from app.menu import load_menu
-from app.phones import mask_phone
+from app.phones import mask_numbers, mask_phone
 from app.store import OrderRow, SampleOverflow, Store
 
 router = APIRouter()
@@ -118,7 +118,8 @@ class Sample:
         self.d = d
         self.now = datetime.now(TZ)
         self.restaurant = restaurant
-        start = period_start(period, self.now)
+        self.hide = tests == "hide"
+        self.start = start = period_start(period, self.now)
         name = request.url.path.rsplit("/", 1)[1]
         number = request.path_params.get("number")
         if number is not None and not 0 < int(number) < 2**32:
@@ -173,6 +174,7 @@ def orders(s: Data) -> dict[str, Any]:
         | summary(s.selected, s.now)
         | dict(
             hours=by_hour(s.selected),
+            forgotten=s.d.store.forgotten(s.start, s.hide, s.restaurant) if s.start else 0,
             orders=[brief(o, s.now) for o in s.selected],
             restaurants=[r.name for r in s.d.menu.restaurants],
         )
@@ -182,18 +184,20 @@ def orders(s: Data) -> dict[str, Any]:
 @router.get("/api/orders/{number:int}")
 def detail(number: int, s: Data) -> dict[str, Any]:
     o = s.one()
-    try:
-        messages, history = s.d.store.details(o)
-    except SampleOverflow:
-        raise HTTPException(413, "Слишком длинный диалог.") from None
+    messages, history = s.d.store.details(o)
+    hidden = {
+        "address": o.quote.address and mask_numbers(o.quote.address),
+        "operator_notes": [mask_numbers(note) for note in o.quote.operator_notes],
+    }
     return (
         s.meta
         | brief(o, s.now)
         | o.quote.model_dump(exclude={"id"})
+        | hidden
         | dict(
             phone=mask_phone(o.session_id) if o.channel == "whatsapp" else None,
             payment_label="оплата имитируется",
-            messages=messages,
+            messages=[mask_numbers(text) for text in messages],
             history=history,
         )
     )

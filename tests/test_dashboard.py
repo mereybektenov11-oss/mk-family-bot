@@ -82,3 +82,38 @@ def test_queue() -> None:
         assert len(c.get(path + "?period=all").json()["history"]) == 4
         assert c.post("/api/logout", headers=HEAD).is_success
         assert c.get(path).status_code == 401
+
+
+def test_an_unaccepted_order_of_yesterday_is_not_lost() -> None:
+    db = Store("sqlite://")
+    with client(db) as c:
+        assert c.post("/api/login", headers=HEAD, json={"password": KEY}).is_success
+        n = seed(db, "wa:test:70000000042", datetime.now(TZ) - timedelta(days=1, seconds=1))
+        today = c.get("/api/orders").json()
+        assert today["orders"] == [] and today["forgotten"] == 1
+        assert c.get("/api/orders?restaurant=Taksim Fast Food").json()["forgotten"] == 0
+        assert c.get("/api/orders?period=all").json()["forgotten"] == 0
+        assert db.transition(n, "new", "cancelled", datetime.now(TZ))
+        assert c.get("/api/orders").json()["forgotten"] == 0
+        report = c.get("/api/analytics?period=all").json()
+        assert report["hours"] == {} and report["days"] == {} and report["converted"] == 0
+        assert report["unsold_total"] is None
+
+
+def test_a_long_talk_still_opens_and_hides_typed_phones() -> None:
+    db = Store("sqlite://")
+    with client(db) as c:
+        assert c.post("/api/login", headers=HEAD, json={"password": KEY}).is_success
+        now, sid = datetime.now(TZ) - timedelta(seconds=1), "wa:test:70000000042"
+        for k in range(210):
+            db.claim_message(f"m{k}", sid, "whatsapp", f"Абая 15, тел +7 (701) 123-45-{k % 90 + 10}", now)
+        n = seed(db, sid, now)
+        data = c.get(f"/api/orders/{n}?period=all").json()
+        assert len(data["messages"]) == 200
+        assert "701" not in str(data["messages"]) and data["messages"][0].startswith("Абая 15")
+
+
+def test_a_body_without_a_length_is_refused_before_the_login_check() -> None:
+    with client(Store("sqlite://")) as c:
+        for method in ("POST", "PATCH", "PUT", "DELETE"):
+            assert c.request(method, "/api/orders/1001/status", content=iter([b"x"])).status_code == 411

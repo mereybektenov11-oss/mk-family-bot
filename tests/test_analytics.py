@@ -31,7 +31,7 @@ def test_math() -> None:
     assert result["sold"][0]["sold"] == 2 and result["unchosen"][0]["proposed"] == 2
     assert result["unsold"] == [] and result["waiting_seconds"] == 60
     assert len(result["restaurants"]) == 8
-    assert result["hours"] == {"15:00": 2} and result["days"] == {"2026-12-28": 2}
+    assert result["hours"] == {"15:00": 1} and result["days"] == {"2026-12-28": 1}
     assert period_start("today", NOW.astimezone(UTC)) == NOW.replace(hour=0)
     assert period_start("7d", NOW) == NOW.replace(hour=0) - timedelta(days=6)
     assert calculate(rows[1:] * 10, [], menu(), NOW, None)["unsold"]

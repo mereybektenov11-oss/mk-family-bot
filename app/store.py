@@ -364,10 +364,17 @@ class Store:
             )
             if previous is not None:
                 stmt = stmt.where(m.created_at > previous)
-            texts = list(conn.scalars(stmt.order_by(m.id.desc()).limit(201)))
-            if len(texts) > 200:
-                raise SampleOverflow
+            texts = list(conn.scalars(stmt.order_by(m.id.desc()).limit(200)))  # the latest ones of a long talk
             return texts[::-1], log
+
+    def forgotten(self, before: datetime, hide: bool, restaurant: str | None) -> int:
+        """Orders of earlier days that nobody has accepted: they must not vanish from the queue at midnight."""
+        stmt = sa.select(orders.c.quote).where(orders.c.status == "new", orders.c.created_at < _utc(before))
+        if hide:
+            stmt = stmt.where(orders.c.is_test.is_(False))
+        with self._lock, self.engine.connect() as conn:
+            quotes = [Quote.model_validate_json(raw) for raw in conn.scalars(stmt.limit(1000))]
+        return sum(not restaurant or q.restaurant == restaurant for q in quotes)
 
     def delivery_statuses(self, limit: int = 100) -> list[DeliveryStatus]:
         with self._lock, self.engine.connect() as conn:

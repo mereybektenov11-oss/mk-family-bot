@@ -50,7 +50,8 @@ def summary(rows: list[OrderRow], now: datetime) -> dict[str, Any]:
 
 
 def by_hour(rows: list[OrderRow]) -> dict[str, int]:
-    return dict(sorted(Counter(o.created_at.astimezone(TZ).strftime("%H:00") for o in rows).items()))
+    active = [o for o in rows if o.status != "cancelled"]
+    return dict(sorted(Counter(o.created_at.astimezone(TZ).strftime("%H:00") for o in active).items()))
 
 
 def calculate(
@@ -81,10 +82,11 @@ def calculate(
             word = " ".join(e.word.casefold().split())
             if word:
                 (popular if e.kind == "request" else missing)[word] += 1
-    for order in selected:
-        if order.status != "cancelled":
-            for line in order.quote.lines:
-                sold[line.item_id] += line.qty
+    active = [o for o in selected if o.status != "cancelled"]
+    for order in active:
+        for line in order.quote.lines:
+            sold[line.item_id] += line.qty
+    ordered = {line.item_id for order in selected for line in order.quote.lines}  # cancelled ones too
     products = []
     for item in menu.items:
         if restaurant and item.restaurant != restaurant:
@@ -107,7 +109,7 @@ def calculate(
         group = [o for o in rows if o.quote.restaurant == r.name]
         locations_report.append(dict(restaurant=r.name, menu_size=len(menu.of(r.name)), **summary(group, now)))
     accepted, offered = kinds["upsell_accepted"], kinds["upsell_offered"]
-    converted = len(sessions.intersection(o.session_id for o in selected))
+    converted = len(sessions.intersection(o.session_id for o in active))
     return result | dict(
         offered=offered,
         accepted=accepted,
@@ -119,10 +121,10 @@ def calculate(
         missing=dict(missing.most_common(30)),
         sold=sorted((p for p in products if p["sold"]), key=lambda p: sold[str(p["item_id"])], reverse=True),
         unsold=zero[:SHOWN] if enough else [],
-        unsold_total=len(zero) if enough else 0,
-        unchosen=[p for p in zero if p["proposed"]][:SHOWN],
+        unsold_total=len(zero) if enough else None,
+        unchosen=[p for p in zero if p["proposed"] and p["item_id"] not in ordered][:SHOWN],
         product_note=None if enough else "Мало данных для вывода",
         restaurants=locations_report,
         hours=by_hour(selected),
-        days=dict(sorted(Counter(o.created_at.astimezone(TZ).date().isoformat() for o in selected).items())),
+        days=dict(sorted(Counter(o.created_at.astimezone(TZ).date().isoformat() for o in active).items())),
     )

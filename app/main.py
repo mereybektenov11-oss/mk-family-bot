@@ -121,7 +121,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         size = request.headers.get("content-length", "")
         if (
-            request.method == "POST"
+            request.method not in ("GET", "HEAD", "OPTIONS")
             and request.url.path.startswith("/api/")
             and (not size.isdecimal() or "transfer-encoding" in request.headers)
         ):

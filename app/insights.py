@@ -87,7 +87,7 @@ def conclusions(m: dict[str, Any]) -> list[tuple[str, str]]:
         found.append((text, "Количество по блюду в заказах без отмен"))
     if m["hours"]:
         hour, orders = max(m["hours"].items(), key=lambda pair: pair[1])
-        found.append((f"Самый загруженный час {hour}, заказов: {orders}.", "Число заказов по часу подтверждения"))
+        found.append((f"Самый загруженный час {hour}, заказов: {orders}.", "Заказы без отмен по часу подтверждения"))
     if m["offered"]:
         found.append((f"На допродажу согласились {m['accepted']} из {m['offered']}.", "Согласились ÷ предложили"))
     if m["unchosen"]:

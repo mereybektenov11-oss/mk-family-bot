@@ -210,6 +210,8 @@ function queue(d,poll){
     list.replaceChildren(totals,log);
   }
   $('totals').replaceChildren(stats(d));
+  if(d.forgotten)$('totals').append(box('row sp',note('Не приняты с прошлых дней: '+d.forgotten),
+    button('Показать все',()=>{$('period').value='all';refresh();})));
   list.querySelector('footer').replaceWith(footer(d));
   const entries=$('entries');
   entries.querySelector('.empty')?.remove();
@@ -258,7 +260,7 @@ function report(d,i){
   comparison.append(footer(d));
   const totals=panel('Заказы',stats(d),pair('Ожидание дольше всего',waiting(d.waiting_seconds)),
     pair('Допродажи',d.offered?percent(d.upsell_rate)+' · '+d.accepted+' из '+d.offered:'Ещё не предлагали'),
-    pair('Дошли до заказа',percent(d.conversion)+' · '+d.converted+' из '+d.dialogs),footer(d));
+    pair('Увидели варианты и заказали',percent(d.conversion)+' · '+d.converted+' из '+d.dialogs),footer(d));
   if(!d.sample_size)totals.prepend(empty('Нет заказов за период',''));
   const missing=bars('Искали и не нашли',d.missing,'Таких запросов нет',d);
   missing.append(note('Включая запросы по отдельным ресторанам и неизвестным заведениям.'));
