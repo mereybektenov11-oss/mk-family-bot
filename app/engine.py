@@ -424,6 +424,8 @@ class _Turn:
             r.data["pending"] = s.pending.copy()
             if pending == "people":
                 r.data["count"] = True
+            elif pending == "confirm":
+                r.data["consent"] = True
             elif not (r.options and pending in ("proposal", "dish_choice")):
                 r.data["steps"] = [kk if s.lang == "kk" else ru for _, ru, kk in CHOICES.get(s.pending[0], ())]
         if pending in ("confirm", "switch_restaurant", "upsell", "proposal", "dish_choice"):
@@ -928,13 +930,20 @@ class _Turn:
             s.pending, s.options, s.cart_edit = [], [], None
             if a == "unknown":
                 return self.details()
-        if s.guided and not s.cart and not i.numbered and a in ("add", "recommend", "answer") and not self.answered():
+        bare = i.model_dump(exclude_defaults=True).keys() <= {"action", "lang", "option", "choice_words"}
+        numberless = not s.options and s.pending != ["upsell"] and s.stage not in ("handed_off", "cancelled")
+        if i.option and bare and numberless:
+            a = "unknown"  # a number, but nothing numbered was on the screen: number the answers now
+        plain = i.numbered or i.option or i.yes_no
+        if s.guided and not s.cart and not plain and a in ("add", "recommend", "answer") and not self.answered():
             s.guided = False  # free text is understood again
         if a == "unknown":
             s.guided = True
             if not s.pending and not s.cart:
                 s.pending = [next((q for q in FIRST if not getattr(x, SLOT.get(q, q))), FIRST[0])]
                 s.steps_asked = s.pending.copy()
+            if s.cart and not s.pending and not s.options and s.stage not in ("handed_off", "cancelled"):
+                return self.details()  # nothing was asked, so ask for what is missing
             self.cart()  # say what is understood so far
             return self.finish("fallback")
         if a == "operator":

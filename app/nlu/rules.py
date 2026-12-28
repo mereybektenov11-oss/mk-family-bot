@@ -332,10 +332,11 @@ AGREE = (
     r"(?:о?форм(?:и(?:те|м)?|ля(?:й(?:те)?|ем|ю))|подтвержд?а(?:ю|ем)|подтверд(?:и(?:те|ть|м)?|ю)|отправ(?:ь(?:те)?|ляй(?:те)?|ляем)|(?:пробива|заказыва|запуска)(?:ю|ем|й(?:те)?)|пробей(?:те)?|раста(?:ймын|ймыз|ныз\w*)?|расимде(?:й|низ\w*|ймин)?|жибер(?:е|иниз\w*)?|беремиз)|"
     r"берем|беру|тапсырыс бер(?:емин|емиз|иниз(?:дер)?(?:ши)?)?"
 )
+DOUBT = r"да ну|да ладно|ну да конечно"  # said to doubt, not to agree
 OBJECT = (
     r"(?:жаса|раста)ма\w*|(?:бер|жибер|расимде)ме\w*|"
     r"нет|не|жок|емес|без|но|только|лучше|еще|тагы|добав\w*|кос\w*|убер\w*|убра\w*|алып таста\w*|алмастыр\w*|"
-    r"измен\w*|помен\w*|замен\w*|адрес\w*|отмен\w*|бирак|ойлан\w*|озгерт\w*|кут(?!е(?:мин|миз)(?!\w))\w*|подума\w*|подожд\w*|стоп|потом|сколько|канша|когда|кашан"
+    r"неправильн\w*|неверн\w*|ошиб\w*|кате(?! жок)|может|мумкин|верните|возврат\w*|измен\w*|помен\w*|замен\w*|адрес\w*|отмен\w*|бирак|ойлан\w*|озгерт\w*|кут(?!е(?:мин|миз)(?!\w))\w*|подума\w*|подожд\w*|стоп|потом|сколько|канша|когда|кашан"
 )
 
 
@@ -391,8 +392,9 @@ NAMED = (
     r"(?:запиш\w*|оформ\w*) (?:заказ )?на (?:имя )?[а-я]{3,}|получател\w*|фамили\w*"
 )
 PLACE = (
+    r"[а-я]{3,} (?:хана?|батыра?|бия?|ана|акына?) \d+|(?:заречн\w*|нур[-\s]?сити|келешек\w*)[-\s]\d+|карт\w* \d{4}|"
     r"ул|мкр|мкрн|пр|пр-т|д|дом|кв|этаж|под[ъь]?езд\w*|улиц\w*|микрорайон\w*|шагын аудан\w*|ыкшам аудан\w*|"
-    r"проспект\w*|переул\w*|квартир\w*|домофон\w*|коше\w*|уй|патер\w*|дангыл\w*"
+    r"проспект\w*|переул\w*|квартир\w*|жк|бц|офис\w*|корпус\w*|домофон\w*|коше\w*|уй|патер\w*|дангыл\w*"
 )
 COUNTED = (
     r"через|время|около|примерно|количеств\w*|итого|всего|пусть|будет|номер|вариант\w*|саны|шт\w*|порци\w*|нужно|надо|"
@@ -826,7 +828,7 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
 def objects(text: str) -> bool:
     """A question, an objection, a delay or a number: such a message never places an order."""
     s = fold(text)
-    return bool(re.search(r"[?\d]", s) or find(OBJECT, s))
+    return bool(re.search(r"[?\d👎😡🤬😠😤🤔🙄😕]", s) or find(DOUBT, s) or find(OBJECT, s))
 
 
 def ingredient(word: str) -> str | None:
@@ -1302,8 +1304,15 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if ctx.guided and ctx.pending:
         step, free = ctx.pending[0], ctx.model_copy(update={"guided": False})
-        if (m := re.fullmatch(r"\W*(\d)\W*", text)) and 1 <= int(m[1]) <= len(CHOICES.get(step, ())):
-            phrase = CHOICES[step][int(m[1]) - 1][0]
+        listed = CHOICES.get(step, ())
+        number = int(m[1]) if (m := re.fullmatch(r"\W*(\d{1,2})\W*", text)) else 0
+        if listed and re.fullmatch(r"[\d\s.,;+)-]+", text) and not 1 <= number <= len(listed):
+            own = re.sub(r"\D", "", text) if step == "budget" else ""
+            clock = step == "time" and re.fullmatch(r"\s*(?:1\d|2[0-3])(?:[.: ][0-5]\d)?\s*", text)
+            if not clock and not (own and int(own) >= 500 and not re.search(r"\d[;+)-]", text)):
+                return Parsed(intent=Intent(action="unknown", lang=ctx.lang, numbered=True), confident=True)
+        if 1 <= number <= len(listed):
+            phrase = listed[number - 1][0]
             intent = parse(phrase, free).intent if phrase else Intent(action="recommend")
             return Parsed(intent=intent.model_copy(update={"numbered": True, "lang": ctx.lang}), confident=True)
         if step == "address" and re.search(r"\d", text) and len(text) >= 5:
@@ -1377,7 +1386,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if (short == "керек" and ctx.pending) or (
         not done and ((find(YES, short) and re.fullmatch(YES, short)) or only(said, YES_STRONG, YES_FILL))
     ):
-        if "confirm" in ctx.pending and "?" in s:
+        if "confirm" in ctx.pending and ("?" in s or find(DOUBT, s) or re.search("[👎😡🤬😠😤🤔🙄😕]", text)):
             asks_back = True  # "всё верно?" is a question, not a consent
         else:
             intent.yes_no = "yes"

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.domain import UNNAMED, Intent, Lang, Pending, SessionState
 from app.llm.errors import LLMError
 from app.menu import Menu
-from app.nlu.lexicon import HYPHENATED
+from app.nlu.lexicon import HYPHENATED, NUMBERS
 
 
 class NluContext(BaseModel):
@@ -59,6 +59,24 @@ def context(menu: Menu, state: SessionState) -> NluContext:
     )
 
 
+STREET_CASE = re.compile(r"(?:ая|ова|ева|ина|ской|ского|овых|евых)$")  # "абая пятнадцать", but not "нужно два"
+
+
+def named(text: str) -> bool:
+    """ "Я Айгуль", "везите на Маресьева": a capital letter on an unknown word that does not open a sentence."""
+    from app.nlu import lexicon as lex
+    from app.nlu.rules import RU_WORDS, before_number
+    from app.text import fold
+
+    known = "|".join((*lex.RESTAURANTS.values(), *lex.CUISINES.values(), lex.FOOD, lex.PREFERENCE, RU_WORDS))
+    if text.isupper():
+        return False
+    return any(
+        not before_number(fold(word)) and not re.search(rf"\b(?:{known})\b", fold(word))
+        for word in re.findall(r"(?<=[^\s.!?\n])[ \t]+([А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]{2,})", text)
+    )
+
+
 def private(text: str, ctx: NluContext, base: Intent) -> bool:
     """True: the text may hold an address, a phone or a name, so it stays on the server."""
     from app.nlu.rules import ADDRESS, HOUSE, MAX_CHARS, NAMED, PLACE, STREET, before_number, find
@@ -67,6 +85,8 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if "address" in ctx.pending or base.address or sum(ch.isdigit() for ch in text) >= 7:
         return True
+    if "@" in text or re.search(r"\+\s*\d", text) or named(text):
+        return True
     s = fold(text)
     if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
@@ -74,7 +94,7 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     pieces = re.findall(r"[^\W\d_]+|\d+|[\s,.№#-]+|.", s)
     word = ""
     for piece in pieces:
-        if piece.isdecimal():
+        if piece.isdecimal() or (piece in NUMBERS and STREET_CASE.search(word)):
             if len(word) > 2 and not before_number(word):
                 return True
             word = ""
