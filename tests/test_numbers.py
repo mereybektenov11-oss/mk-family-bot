@@ -114,3 +114,12 @@ def test_an_impossible_answer_to_the_guest_question_is_asked_again(text: str) ->
 def test_guests_and_sum_are_both_kept(text: str, people: int, sum_: int) -> None:
     intent = parse(text, NluContext()).intent
     assert (intent.people, intent.budget_kzt) == (people, sum_)
+
+
+def test_after_a_bad_number_the_bot_waits_and_takes_the_next_one(say: Say) -> None:  # noqa: F811
+    session = "11111111-1111-4111-8111-111111111111"
+    say("хотим поесть", session=session)
+    asked = say("-3", session=session)
+    assert asked.kind == "question" and not asked.options and asked.questions == ["people"], asked.text
+    text = say("4", session=session).text
+    assert "четверых" in text or "4" in text, text
