@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MK Family · Заказы</title>
+<link rel="icon" href="/static/avatar.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/static/admin.css">
+<style>
+body>header,main{max-width:1320px;margin:auto;padding-inline:clamp(16px,3vw,40px)}
+body>header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-block:20px}
+.brand{display:flex;gap:12px;align-items:center;font-size:20px;font-weight:700;margin-right:auto}
+.period{display:flex}
+.period button{border:0;background:none;padding-inline:14px;font-weight:500}
+.period [aria-pressed=true]{background:var(--peach);font-weight:600}
+.tests{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
+.tests input{appearance:none;width:20px;height:20px;min-height:0;margin:0;border:1px solid var(--ink);background:var(--page);cursor:pointer}
+.tests input:checked{background:var(--peach-deep);box-shadow:inset 0 0 0 3px var(--page)}
+main{padding-bottom:64px}
+.figures{display:grid;grid-template-columns:repeat(6,1fr);}
+.figures div{padding:16px 20px;box-shadow:1px 1px 0 #F0CDB899}
+.figures dt{color:var(--muted);font-size:14px}
+.figures dd{font-size:26px;font-weight:600;line-height:1.2;margin-top:4px;white-space:nowrap}
+h1,h2{font-size:22px;line-height:1.2;margin:40px 0 16px}
+#orders{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px}
+.ticket{padding:20px;display:flex;flex-direction:column;gap:12px;min-height:300px}
+.ticket[data-status=new]{border-top:4px solid var(--peach-deep)}
+.ticket[data-status=cancelled]{color:var(--muted)}
+.top,.lines li,.sum{display:flex;gap:12px;align-items:center}.top>div{flex:1}.top .muted{align-self:flex-start}
+.logo,.photo{display:block;flex:none;object-fit:cover;background:var(--wash)}.logo{width:52px;height:52px}.photo{width:48px;height:48px}
+.top h3{font-size:20px;line-height:1.2}
+.steps{display:flex;gap:4px;align-items:center;font-size:14px;font-weight:500}
+.steps i{width:12px;height:12px;border:1px solid var(--peach-deep)}
+.steps i.on{background:var(--peach-deep)}.steps span{margin-left:6px}
+.lines{display:grid;gap:8px}.lines span,.sum span{flex:1;overflow-wrap:anywhere}.lines b,.sum b{white-space:nowrap}
+.lines b{font-weight:500}
+.sum{border-top:1px solid var(--line);padding-top:10px;font-weight:600}
+.note{background:#FFE3D2B3;padding:8px 10px;font-size:14px}
+.actions{display:flex;gap:8px;margin-top:auto}.actions .main{flex:1}
+.empty{padding:32px 20px}
+.lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px}
+.list{padding:20px}
+.list h3{font-size:17px;margin-bottom:12px}
+.list li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:5px 0}.list .pictured li{grid-template-columns:40px 1fr auto}.list .photo{width:40px;height:40px;grid-row:1/3}.list .pictured li::after{grid-column:2/-1}
+.list li span{overflow-wrap:anywhere}
+.list li::after{content:"";grid-column:1/-1;height:6px;width:var(--share);background:var(--peach)}
+#problem{display:flex;gap:12px;align-items:center;margin-bottom:16px;background:var(--page);border:1px solid var(--alert);padding:10px 16px}
+@media(max-width:1180px){.figures{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:600px){#out{order:1}.tests{order:2;width:100%}.period{order:3;width:100%}.period button{flex:1}.figures{grid-template-columns:1fr 1fr}.figures div{padding:12px 14px}.figures dd{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="flow" aria-hidden="true"><i></i><i></i><i></i></div>
+<header>
+<div class="brand"><img class="mark" src="/static/avatar.svg" width="44" height="44" alt="">MK Family</div>
+<label class="tests"><input type="checkbox" id="tests"><span id="testsLabel">Тестовые</span></label>
+<div class="period glass" role="group" aria-label="Период">
+<button data-days="1" aria-pressed="false">Сегодня</button><button data-days="7" aria-pressed="true">7 дней</button><button data-days="30" aria-pressed="false">30 дней</button>
+</div>
+<button class="quiet" id="out">Выйти</button>
+</header>
+<main>
+<div id="problem" role="alert" hidden><span class="error"></span><button>Повторить</button></div>
+<dl class="figures glass" id="figures"></dl>
+<h1>Заказы</h1>
+<div id="orders" aria-busy="true"><p class="muted">Загружаю заказы…</p></div>
+<h2>Что ищут гости</h2>
+<div class="lists" id="lists"></div>
+<p class="muted" id="updated" style="margin-top:20px"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const STATUS={new:'Новый',accepted:'Принят',cooking:'Готовится',handed_over:'Выдан',cancelled:'Отменён'};
+const ACTION={accepted:'Принять',cooking:'Начать готовить',handed_over:'Выдать'};
+const STEPS=['new','accepted','cooking','handed_over'];
+const PAY={cash:'наличными',card:'картой',kaspi:'Kaspi'};
+let days='7',shown='',loading=0,confirming=null,asked=0,last=null;
+
+function el(tag,text,name){const node=document.createElement(tag);if(text!=null)node.textContent=text;if(name)node.className=name;return node}
+const money=value=>value.toLocaleString('ru-RU').replace(/\s/g,'\u00a0')+'\u00a0₸';
+const zone={timeZone:'Asia/Almaty'};
+const time=value=>new Date(value).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',...zone});
+const day=value=>new Date(value).toLocaleDateString('ru-RU',{day:'numeric',month:'long',...zone});
+const when=(value,now)=>(day(value)===day(now)?'сегодня':day(value))+' в '+time(value);
+
+function picture(url,name){const node=el(url?'img':'span',null,name);if(url){node.src=url;node.alt='';node.loading='lazy'}return node}
+
+function problem(text){$('problem').hidden=!text;$('problem').firstChild.textContent=text||''}
+async function call(url,body){
+  const answer=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(answer.status===401){location.replace('/admin/login');throw new Error('Вход закончился.')}
+  const data=await answer.json();
+  if(!answer.ok)throw new Error(typeof data.detail==='string'?data.detail:'Сервер ответил ошибкой.');
+  return data;
+}
+
+function figures(a){
+  const share=(part,all)=>all?`${part} из ${all}`:'—';
+  const rows=[['Новые',a.new],['Заказы',a.orders],['Сумма',money(a.revenue)],['Средний чек',a.average==null?'—':money(a.average)],
+    ['Допродажи',share(a.upsell.accepted,a.upsell.offered)],['Дошли до заказа',share(a.reached.ordered,a.reached.talks)]];
+  $('figures').replaceChildren(...rows.map(([name,value])=>{const box=el('div');box.append(el('dt',name),el('dd',value));return box}));
+}
+
+function ticket(o,now){
+  const card=el('article',null,'ticket glass');card.dataset.status=o.status;
+  const top=el('div',null,'top');
+  const title=el('div');title.append(el('h3','№'+o.number),el('p',o.restaurant));
+  top.append(picture(o.logo,'logo'),title,el('span',when(o.created_at,now),'muted'));
+  const steps=el('div',null,'steps');
+  if(o.status!=='cancelled')STEPS.forEach((_,i)=>steps.append(el('i',null,i<=STEPS.indexOf(o.status)?'on':'')));
+  steps.append(el('span',STATUS[o.status]+(o.is_test?', тестовый':'')));
+  const lines=el('ul',null,'lines');
+  for(const line of o.lines){const row=el('li');row.append(picture(line.photo,'photo'),el('span',`${line.qty} × ${line.name}${line.portion?', '+line.portion:''}`),el('b',money(line.amount)));lines.append(row)}
+  const sum=el('div',null,'sum');sum.append(el('span','Итого, '+PAY[o.payment]),el('b',money(o.total)));
+  const pickup=o.fulfilment==='pickup';
+  const place=pickup?o.branch:o.address_hidden?'адрес скрыт в демо':o.address;
+  const guest=o.channel==='whatsapp'?'WhatsApp\u00a0'+o.guest.replace(/ /g,'\u00a0'):'Веб-чат';
+  const facts=el('p',`${pickup?'Самовывоз':'Доставка'} ${when(o.at,now)}${place?', '+place:''}${o.courier?'. Курьер от 600\u00a0₸, цену называет оператор':''}. ${guest}${o.people?', гостей: '+o.people:''}`,'muted');
+  card.append(top,steps,lines,sum,facts);
+  for(const note of o.notes)card.append(el('p',note,'note'));
+  if(o.next.length){
+    const actions=el('div',null,'actions');
+    for(const status of o.next){
+      const asks=status==='cancelled'&&confirming===o.number;
+      const button=el('button',status==='cancelled'?(asks?'Точно отменить?':'Отменить'):ACTION[status],status==='cancelled'?'':'main');
+      button.dataset.key=o.number+status;
+      button.onclick=()=>change(o.number,status,button);
+      actions.append(button);
+    }
+    card.append(actions);
+  }
+  return card;
+}
+
+function list(title,rows,empty){
+  const box=el('section',null,'list glass');box.append(el('h3',title));
+  if(!rows||!rows.length){box.append(el('p',empty,'muted'));return box}
+  const most=Math.max(...rows.map(row=>row.count)),items=el('ul',null,'photo' in rows[0]?'pictured':'');
+  for(const row of rows){const item=el('li');item.style.setProperty('--share',row.count/most*100+'%');if('photo' in row)item.append(picture(row.photo,'photo'));item.append(el('span',row.name),el('b',row.count));items.append(item)}
+  box.append(items);return box;
+}
+
+function draw(data){
+  last=data;
+  $('testsLabel').textContent='Тестовые'+(data.test_orders?` (${data.test_orders})`:'');
+  $('updated').textContent=`С ${day(data.since)}, обновлено в ${time(data.now)}. Отменённые заказы в сумму не входят, доставка тоже. Допродажи: сколько предложенных добавок взяли.`+(data.more_orders?` Показаны последние ${data.orders.length} заказов, ещё ${data.more_orders} учтены в цифрах.`:'');
+  const {now,...rest}=data,next=JSON.stringify([rest,confirming,day(now)]);
+  if(next===shown)return;
+  shown=next;
+  const focus=document.activeElement?.dataset?.key,a=data.analytics;
+  figures(a);
+  $('orders').removeAttribute('aria-busy');
+  if(data.orders.length)$('orders').replaceChildren(...data.orders.map(o=>ticket(o,now)));
+  else $('orders').replaceChildren(el('p',data.test_orders&&!$('tests').checked?'Настоящих заказов за период нет. Включите «Тестовые», чтобы увидеть проверочные.':'Заказов за период пока нет. Новый появится здесь сам.','empty glass'));
+  $('lists').replaceChildren(
+    list('Часто ищут',a.asked,'Запросов пока нет.'),
+    list('Искали и не нашли',a.missing,'Таких запросов нет.'),
+    list('Часто продаются',a.sold,'Продаж пока нет.'),
+    list('Предлагали, но не купили',a.unsold,a.unsold?'Таких блюд нет.':'Мало данных: нужно 10 заказов.'));
+  if(focus)document.querySelector(`[data-key="${focus}"]`)?.focus();
+}
+
+async function load(){
+  const turn=++loading;
+  try{
+    const data=await call(`/api/admin/data?days=${days}&tests=${$('tests').checked}`);
+    if(turn===loading){draw(data);problem('')}
+  }catch(error){if(turn===loading)problem(error instanceof TypeError?'Нет связи с сервером.':error.message)}
+}
+const confirmWindow=8000;
+function forget(){if(confirming!==null&&Date.now()-asked>=confirmWindow){confirming=null;draw(last)}}
+async function change(number,status,button){
+  if(status==='cancelled'){
+    if(confirming!==number||Date.now()-asked>=confirmWindow){
+      confirming=number;asked=Date.now();draw(last);setTimeout(forget,confirmWindow);return;
+    }
+    if(Date.now()-asked<700)return; // the second half of a double click is not a confirmation
+  }
+  confirming=null;button.disabled=true;
+  let failed='';
+  try{await call(`/api/admin/orders/${number}/status`,{status})}
+  catch(error){failed=error instanceof TypeError?'Нет связи с сервером.':error.message}
+  shown='';await load();
+  if(failed)problem(failed);
+}
+document.querySelector('.period').onclick=event=>{
+  const button=event.target.closest('button');if(!button)return;
+  days=button.dataset.days;
+  for(const other of event.currentTarget.children)other.setAttribute('aria-pressed',other===button);
+  load();
+};
+$('tests').onchange=load;
+$('problem').lastChild.onclick=load;
+$('out').onclick=async()=>{try{await call('/api/admin/logout',{});location.replace('/admin/login')}catch{problem('Не удалось выйти. Попробуйте ещё раз.')}};
+load();setInterval(()=>{if(!document.hidden)load()},10000);
+</script>
+</body>
+</html>

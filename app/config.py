@@ -11,6 +11,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# The published password of the demo panel, not a secret. While it is in use, the panel hides addresses.
+DEMO_PASSWORD = "111"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", env_ignore_empty=True, extra="ignore")
@@ -37,6 +40,7 @@ class Settings(BaseSettings):
     d360_api_key: SecretStr | None = None  # 360dialog Sandbox: comes in WhatsApp after START
 
     dashboard_password: SecretStr | None = None
+    panel_password: SecretStr = SecretStr(DEMO_PASSWORD)
     commit: str | None = Field(default=None, validation_alias=AliasChoices("render_git_commit", "git_commit"))
     database_url: str = f"sqlite:///{(ROOT / 'data' / 'local' / 'bot.db').as_posix()}"
     log_level: str = "INFO"
