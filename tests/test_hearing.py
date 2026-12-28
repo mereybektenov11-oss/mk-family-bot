@@ -10,6 +10,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.channels import media, twilio, whatsapp
+from app.llm.errors import LLMTransientError
 from app.main import create_app
 from app.nlu.gemini import GeminiProvider
 from app.service import Bot
@@ -89,3 +90,13 @@ def test_twilio_downloads_only_from_twilio() -> None:
     client = twilio.TwilioClient("AC1", "token", "whatsapp:+1", httpx.MockTransport(respond), pause=0)
     assert asyncio.run(client.audio("https://api.twilio.com/2010-04-01/Accounts/AC1/Messages/M/Media/E")) == b"sound"
     assert asyncio.run(client.audio("https://evil.example/x")) is None
+
+
+def test_a_failed_model_hands_the_recording_to_the_other_one() -> None:
+    class Broken:
+        async def transcribe(self, audio: bytes, mime: str) -> str:
+            raise LLMTransientError("Transport error")
+
+    made = bot()
+    made.ear, made.spare_ear = Broken(), Ear()
+    assert asyncio.run(made.hear(b"sound", "audio/ogg")) == "хочу донер"

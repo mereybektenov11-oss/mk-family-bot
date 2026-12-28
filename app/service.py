@@ -110,6 +110,11 @@ class Bot:
         self._locks: dict[int, asyncio.Lock] = {}
         self.clock = clock
         self.heard: deque[float] = deque()
+        # Another model writes the recording down when the first one fails.
+        others: list[object] = [p for p in providers]
+        self.spare_ear: Transcriber | None = next(
+            (p for p in others if isinstance(p, Transcriber) and p is not self.ear), None
+        )
 
     async def hear(self, audio: bytes, mime: str) -> str | None:
         """The words of a recording. None: no model, a failure or silence."""
@@ -121,11 +126,12 @@ class Bot:
         if len(self.heard) >= VOICE_PER_MINUTE:
             return None
         self.heard.append(now)
-        try:
-            return (await self.ear.transcribe(audio, mime))[:1000] or None
-        except Exception as exc:
-            logging.getLogger(__name__).warning("No transcript: %s", type(exc).__name__)
-            return None
+        for ear in filter(None, (self.ear, self.spare_ear)):
+            try:
+                return (await ear.transcribe(audio, mime))[:1000] or None
+            except Exception as exc:
+                logging.getLogger(__name__).warning("No transcript: %s", type(exc).__name__)
+        return None
 
     async def _add_lead(self, reply: Reply, text: str, state: SessionState) -> None:
         """Open the reply by the guest's mood. Understanding comes first, so this uses at most half of the calls."""

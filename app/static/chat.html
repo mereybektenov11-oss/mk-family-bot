@@ -196,12 +196,6 @@ async function send(payload) {
       return;
     }
     if (reply.data?.guest && reply.data.guest !== guest) keep(reply.data.guest);
-    if (byVoice && window.speechSynthesis) {
-      byVoice = false;
-      const speech = new SpeechSynthesisUtterance(reply.text.replace(/[*_]|\p{Extended_Pictographic}/gu, ''));
-      speech.lang = reply.lang === 'kk' ? 'kk-KZ' : 'ru-RU';
-      speechSynthesis.speak(speech);
-    }
     const bubble = append(reply.text, 'message bot');
     bubble.lang = reply.lang;
     if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));
@@ -240,7 +234,7 @@ input.onkeydown = event => {
   }
 };
 // Voice: record, turn into 16 kHz WAV (every browser records its own format), let the server write it down.
-let recorder = null, byVoice = false;
+let recorder = null;
 const mic = $('#mic');
 async function wav(blob) {
   const context = new AudioContext();
@@ -269,7 +263,6 @@ async function recorded(chunks) {
     });
     const text = response.ok ? (await response.json()).text : null;
     if (!text) throw new Error();
-    byVoice = true;
     start(text, '🎤 ' + text);
   } catch {
     append('Не расслышал. Попробуйте ещё раз или напишите текстом.', 'note');
