@@ -122,3 +122,9 @@ def contrast(one: str, two: str) -> float:
 
     high, low = sorted((light(one), light(two)), reverse=True)
     return (high + 0.05) / (low + 0.05)
+
+
+def test_a_new_visitor_gets_a_personal_code() -> None:
+    with TestClient(create_app(Settings(_env_file=None, llm_provider="none"), store=Store("sqlite://"))) as client:
+        first = client.post("/api/guest", json={}).json()["code"]
+        assert first.startswith("MK-") and first != client.post("/api/guest", json={}).json()["code"]

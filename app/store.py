@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -16,6 +17,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 
+from app import memory
 from app.domain import TZ, Channel, Event, Lang, OrderStatus, Quote, Reply, SessionState
 
 
@@ -125,6 +127,14 @@ REHEARSAL_STARTS = (  # the first words of the talks that ended without an order
     "менемен с сыром из Cakes&Bakes",
 )
 
+guests = sa.Table(
+    "guests",
+    metadata,
+    sa.Column("code", sa.Text, primary_key=True),
+    sa.Column("profile", sa.Text, nullable=False),
+    sa.Column("created_at", sa.DateTime),
+)
+
 history = sa.Table(
     "order_history",
     metadata,
@@ -191,6 +201,22 @@ class Store:
         except IntegrityError:
             return False
         return True
+
+    def create_guest(self, now: datetime) -> str:
+        code = memory.new_code()
+        with self._lock, self.engine.begin() as conn:
+            conn.execute(guests.insert().values(code=code, profile="{}", created_at=_utc(now)))
+        return code
+
+    def load_guest(self, code: str) -> memory.Profile | None:
+        """None: no such code. An empty dict: the guest asked to forget everything."""
+        with self._lock, self.engine.connect() as conn:
+            data = conn.scalar(sa.select(guests.c.profile).where(guests.c.code == code))
+        return None if data is None else dict(json.loads(data))
+
+    def save_guest(self, code: str, profile: memory.Profile) -> None:
+        with self._lock, self.engine.begin() as conn:
+            conn.execute(guests.update().where(guests.c.code == code).values(profile=json.dumps(profile)))
 
     def load_state(self, session_id: str) -> SessionState | None:
         with self._lock, self.engine.connect() as conn:

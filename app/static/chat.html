@@ -62,6 +62,7 @@ button:disabled{cursor:wait;filter:saturate(.3)}
   <div>
     <h1>MK Family <span hidden class="chip" id="test">тест</span></h1>
     <p class="note" id="about">ИИ-помощник по ресторанам Актобе</p>
+    <p class="note" id="code" hidden></p>
   </div>
   <button class="ghost" id="reset">Новый диалог</button>
 </header>
@@ -101,6 +102,23 @@ function session(fresh = false) {
   return id;
 }
 let sid = session();
+// The personal code stays in this browser for good, «Новый диалог» keeps it.
+let guest = null;
+function keep(code) {
+  guest = code;
+  try { localStorage.setItem('mk-guest', code); } catch {}
+  $('#code').textContent = 'Ваш код: ' + code;
+  $('#code').hidden = false;
+}
+const ready = (async () => {
+  let saved = null;
+  try { saved = localStorage.getItem('mk-guest'); } catch {}
+  if (saved) return keep(saved);
+  try {
+    const response = await fetch('/api/guest', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+    if (response.ok) keep((await response.json()).code);
+  } catch {}
+})();
 fetch('/api/meta').then(response => response.ok ? response.json() : null).then(data => {
   const n = data?.restaurants;
   if (!Number.isInteger(n)) return;
@@ -164,8 +182,10 @@ async function send(payload) {
   log.scrollTop = log.scrollHeight;
   let error = 'Не удалось получить ответ.';
   try {
+    await ready;
     const response = await fetch('/api/chat', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(guest ? {...payload, guest} : payload)
     });
     if (response.status === 429) error = 'Слишком много сообщений. Попробуйте через минуту.';
     if (!response.ok) throw new Error();
@@ -174,6 +194,7 @@ async function send(payload) {
       append('Это сообщение уже принято. Чтобы увидеть заказ, напишите «что в заказе».', 'note');
       return;
     }
+    if (reply.data?.guest && reply.data.guest !== guest) keep(reply.data.guest);
     const bubble = append(reply.text, 'message bot');
     bubble.lang = reply.lang;
     if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));

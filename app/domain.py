@@ -323,6 +323,7 @@ class SessionState(BaseModel):
     guided: bool = Field(default=False, description="One question at a time with numbered answers.")
     steps_asked: list[Pending] = Field(default_factory=list)
     order_seq: int = 0
+    guest: str | None = Field(default=None, description="The guest's personal code.")
     last_order_number: int | None = None
 
 

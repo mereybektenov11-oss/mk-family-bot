@@ -10,8 +10,8 @@ from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
-from app import engine, nlu, replies, voice
-from app.domain import Channel, Intent, Reply, SessionState, StepResult
+from app import engine, memory, nlu, replies, voice
+from app.domain import CartLine, Channel, Intent, Reply, SessionState, StepResult
 from app.llm.errors import LLMTransientError
 from app.menu import Menu
 from app.nlu import IntentProvider, NluContext
@@ -126,8 +126,70 @@ class Bot:
         probe = reply.model_copy(update={"data": reply.data | {"lead": "\x00"}})
         return "\x00" in replies.render(probe)
 
+    async def _memory(
+        self,
+        state: SessionState,
+        profile: memory.Profile | None,
+        ask: str | None,
+        unknown: bool,
+        channel: Channel,
+        now: datetime,
+    ) -> StepResult:
+        """Answers about the code itself. They change nothing in the order."""
+        kk = state.lang == "kk"
+        if unknown:
+            text = "Мұндай код таппадым." if kk else "Такой код я не нашёл. Проверьте его, пожалуйста."
+        elif ask == "forget":
+            if state.guest:
+                await asyncio.to_thread(self.store.save_guest, state.guest, {})
+            state.placed = []
+            text = "Барлығын ұмыттым." if kk else "Забыл всё, что помнил о ваших заказах и предпочтениях."
+        else:
+            if not state.guest:
+                state.guest = await asyncio.to_thread(self.store.create_guest, now)
+                profile = {}
+            head = f"Сіздің кодыңыз: *{state.guest}*" if kk else f"Ваш личный код: *{state.guest}*"
+            tail = (
+                "Басқа құрылғыда не WhatsApp-та осы кодты жазыңыз."
+                if kk
+                else "Напишите его с другого устройства или в WhatsApp, и я вас узнаю."
+            )
+            known = memory.summary(self.menu, profile or {}, state.lang)
+            text = "\n\n".join(part for part in (head, known, tail) if part)
+        data = {"guest": state.guest} if state.guest else {}
+        return StepResult(state=state, reply=Reply(kind="info", lang=state.lang, text=text, data=data))
+
+    def _repeat(self, state: SessionState, profile: memory.Profile, now: datetime) -> StepResult:
+        """Put the last order into a cart and let the engine check it like any other."""
+        items = memory.last_items(self.menu, profile)
+        if not items:
+            text = "Алдыңғы тапсырыс жоқ." if state.lang == "kk" else "Прошлых заказов у вас пока нет."
+            return StepResult(state=state, reply=Reply(kind="info", lang=state.lang, text=text))
+        fresh = SessionState(
+            session_id=state.session_id,
+            lang=state.lang,
+            guest=state.guest,
+            order_seq=state.order_seq + 1,
+            last_order_number=state.last_order_number,
+            placed=state.placed,
+            operator_notes=[n for n in state.operator_notes if n.startswith("Аллергия: ")],
+            cart=[CartLine(item_id=item_id, qty=qty) for item_id, qty in items],
+            stage="details",
+            upsell_offered=True,
+        )
+        memory.seed(fresh, profile)
+        fresh.slots.allergies = list(dict.fromkeys([*state.slots.allergies, *fresh.slots.allergies]))[:10]
+        fresh.slots.restaurant = self.menu.get(items[0][0]).restaurant
+        return engine.step(self.menu, fresh, Intent(action="show_cart", lang=state.lang), now)
+
     async def handle_message(
-        self, channel: Channel, session_id: str, text: str, now: datetime, message_id: str | None = None
+        self,
+        channel: Channel,
+        session_id: str,
+        text: str,
+        now: datetime,
+        message_id: str | None = None,
+        guest: str | None = None,
     ) -> Reply | None:
         """Use bounded lock stripes so an active lock is never evicted."""
         async with self._locks.setdefault(hash(session_id) % 4096, asyncio.Lock()):
@@ -136,16 +198,48 @@ class Bot:
             ):
                 return None
             state = await asyncio.to_thread(self.store.load_state, session_id) or SessionState(session_id=session_id)
+            code, rest = memory.said_code(text)
+            profile: memory.Profile | None = None
+            unknown = False
+            for candidate in (code, state.guest, guest):
+                if candidate and (profile := await asyncio.to_thread(self.store.load_guest, candidate)) is not None:
+                    if candidate != state.guest:
+                        state.guest = candidate
+                        memory.seed(state, profile)
+                    break
+                unknown = unknown or candidate == code is not None
+            ask = memory.asked(rest) if rest else None
             ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
-                intent = await nlu.understand(text, ctx, self.provider)
-                lang = intent.lang
-                result = engine.step(self.menu, state, intent, now)
-                if not nlu.private(text, ctx, intent):
-                    result.state.recent = [*result.state.recent, text[:200]][-2:]
+                if unknown or (code and not rest) or ask in ("code", "recall", "forget"):
+                    result = await self._memory(state, profile, ask, unknown, channel, now)
+                    profile = await asyncio.to_thread(self.store.load_guest, result.state.guest or "")
+                    intent = None
+                elif ask == "repeat":
+                    result = self._repeat(state, profile or {}, now)
+                    intent = None
+                else:
+                    intent = await nlu.understand(rest, ctx, self.provider)
+                    lang = intent.lang
+                    result = engine.step(self.menu, state, intent, now)
+                if intent and not nlu.private(rest, ctx, intent):
+                    result.state.recent = [*result.state.recent, rest[:200]][-2:]
                     if "address" not in state.pending and not intent.address:
-                        await self._add_lead(result.reply, text, result.state)
+                        await self._add_lead(result.reply, rest, result.state)
+                    if (
+                        intent
+                        and intent.action == "greet"
+                        and profile
+                        and (known := memory.summary(self.menu, profile, lang))
+                    ):
+                        again = (
+                            "«Өткен жолғыдай» деп жазсаңыз, қайталаймын."
+                            if lang == "kk"
+                            else "Напишите «повтори прошлый заказ», если хотите так же."
+                        )
+                        hint = f"\n{again}" if memory.last_items(self.menu, profile) else ""
+                        result.reply.text += f"\n\n{known}{hint}"
             except Exception as exc:
                 logging.getLogger(__name__).warning(
                     "%s %s", type(exc).__name__, hashlib.sha256(session_id.encode()).hexdigest()[:16]
@@ -153,10 +247,16 @@ class Bot:
                 reply = Reply(kind="fallback", lang=lang, data={"pending": state.pending})
                 reply.text = replies.render(reply)
                 result = StepResult(state=state, reply=reply)
+                intent = None
             number = await asyncio.to_thread(
                 self.store.save_turn, channel, result.state, result.reply, result.order, now, events=result.events
             )
             if number is not None:
                 result.reply.order_number = number
                 result.reply.text = replies.render(result.reply)
+            owner = result.state.guest
+            if owner and profile is not None and ask != "forget":
+                changed = memory.updated(profile, result.state, result.order, number)
+                if changed != profile:
+                    await asyncio.to_thread(self.store.save_guest, owner, changed)
             return result.reply
