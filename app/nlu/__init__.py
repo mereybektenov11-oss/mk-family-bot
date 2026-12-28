@@ -37,6 +37,7 @@ class NluContext(BaseModel):
 class Parsed(BaseModel):
     intent: Intent
     confident: bool = Field(description="False: ask the model, if there is one.")
+    rest: str = Field(default="", description="The text without a remark to the staff, if there was one.")
 
 
 class IntentProvider(Protocol):
@@ -168,6 +169,8 @@ def trivial(text: str, base: Intent, ctx: NluContext) -> bool:
     """The rules read it with certainty: a button, a bare yes or no, the value that was just asked for."""
     from app.nlu.rules import real_dish
 
+    if base.action == "cancel" and ctx.has_cart and len(re.findall(r"\w+", text)) > 3:
+        return False  # a long message may give up one dish, not the whole order
     if (
         base.numbered
         or base.inquiry
@@ -233,7 +236,7 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
         patch.pop("also", None)
     if confident:
         merged = {key: patch[key] for key in ADDS if key in patch} | known
-        if "dish_query" in patch and base.action in ("unknown", "answer", "recommend", "checkout") and (
+        if "dish_query" in patch and base.action in ("unknown", "answer", "recommend", "checkout", "remove") and (
             model.action in ("add", "remove") and not base.dish_query
         ):  # fmt: skip
             merged |= {key: patch[key] for key in ("action", "dish_query", "quantity", "also") if key in patch}
@@ -247,6 +250,8 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
         elif base.dish_query:
             patch.pop("also", None)  # the rules have already split the dishes
         merged = patch | known
+    if base.action == "cancel" and model.action in ("add", "remove", "answer", "checkout", "show_cart"):
+        merged |= {key: patch[key] for key in ("action", "dish_query", "quantity", "also") if key in patch}
     edits(merged, patch, base, model, ctx)
     details(merged, patch, base, model, ctx)
     for key in ("allergies", "exclude", "change"):
@@ -258,19 +263,25 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
     return merged
 
 
+def in_cart(query: str, ctx: NluContext) -> bool:
+    from app.text import fold, roots
+
+    return bool(roots(fold(query)) & roots(fold(" ".join(ctx.cart))))
+
+
 def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: Intent, ctx: NluContext) -> None:
     """The cart: the model reads what is done to the order, the rules know the names of the dishes."""
     from app.nlu.rules import real_dish
 
     if base.dish_query and model.dish_query and real_dish(base.dish_query):
-        if len(model.also) > len(base.also) and all(real_dish(wish.query) for wish in model.also):
-            merged |= {key: patch[key] for key in ("dish_query", "quantity", "also") if key in patch}
-        elif model.quantity and not base.also:
+        if model.quantity and not base.also:
             merged["quantity"] = model.quantity
-        if not base.also and not model.also and not base.replace and not model.replace:
-            merged["or_dish"] = model.dish_query
+        if not base.replace and not model.replace:
+            merged |= {"or_dish": model.dish_query, "or_also": model.also}
         if ctx.has_cart and model.action == "remove" and base.action in ("add", "answer", "recommend"):
             merged["action"] = "remove"
+        if ctx.has_cart and model.action == "add" and base.action == "remove" and not in_cart(base.dish_query, ctx):
+            merged["action"] = "add"  # there is nothing like it to take out
         if ctx.has_cart and model.replace and not base.replace and real_dish(model.replace):
             merged |= {"action": "add", "replace": model.replace, "dish_query": model.dish_query}
             merged.pop("also", None)
@@ -287,6 +298,8 @@ def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: In
         }
         if base.people and not model.people:  # the same number, read as guests
             merged.pop("people", None)
+    if ctx.options and model.dish_query and model.action in ("add", "answer") and not model.also:
+        merged["or_dish"] = model.dish_query  # the name of an option on the screen is a choice
 
 
 def details(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: Intent, ctx: NluContext) -> None:
@@ -311,11 +324,22 @@ def details(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: 
         merged["time"] = theirs | ours
 
 
+def unlike(base: Intent, model: Intent) -> bool:
+    """The model heard an allergen that the rules did not: both are kept, and the guest is asked."""
+    from app.nlu.rules import ingredient
+    from app.text import fold
+
+    ours, theirs = ({ingredient(fold(w)) or fold(w) for w in one.allergies} for one in (base, model))
+    return bool(theirs - ours and ours)
+
+
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
 
     result = parse(text, ctx)
     base = result.intent
+    if result.rest:
+        text = result.rest  # the remark is kept for the staff, only the rest is read further
     if provider is None or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
         return base
     try:
@@ -323,9 +347,11 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         if not isinstance(model, Intent):
             raise TypeError
         merged = combine(base, model, text, ctx, result.confident)
-        marks = {"or_dish": merged.pop("or_dish", None)} | {
-            key: getattr(base, key) for key in ("places", "choice_words", "repaired_dish")
+        marks = {"or_dish": merged.pop("or_dish", None), "or_also": merged.pop("or_also", [])} | {
+            key: getattr(base, key)
+            for key in ("places", "choice_words", "repaired_dish", "remark", "allergy_only", "not_allergic")
         }
+        marks["allergy_doubt"] = base.allergy_doubt or unlike(base, model)
         if base.dish_query or not (merged.get("corrected") or merged.get("additive")):
             marks["last_quantity"] = base.last_quantity
         merged = {key: value for key, value in merged.items() if key not in marks}

@@ -36,7 +36,7 @@ Protein = Literal["meat", "fish", "none", "unknown"]
 Slot = Literal["people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment"]
 Pending = Literal[
     "people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment",
-    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant",
+    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy",
 ]  # fmt: skip
 """What the bot asked last. NLU uses it to read short answers such as "2", "жок", "первый"."""
 Stage = Literal["collecting", "proposed", "upsell", "details", "quote", "confirmed", "handed_off", "cancelled"]
@@ -150,7 +150,12 @@ class Intent(BaseModel):
     pickup_house: str | None = None
     also: list[DishWish] = Field(default_factory=list, max_length=8, description="Further dishes.")
     places: list[RestaurantName] = Field(default_factory=list, exclude=True, description="Two restaurants at once.")
-    or_dish: str | None = Field(default=None, exclude=True, description="The model read another dish than the rules.")
+    or_dish: str | None = Field(default=None, exclude=True, description="The dish the model read; the menu decides.")
+    or_also: list[DishWish] = Field(default_factory=list, exclude=True, description="Its further dishes.")
+    remark: str | None = Field(default=None, exclude=True, description='To the staff: "позвоните за 10 минут".')
+    allergy_doubt: bool = Field(default=False, exclude=True, description="Mixed or unclear: repeat the list and ask.")
+    allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
+    not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
     additive: bool = False
     keep_only: bool = False
     change: list[Literal["address", "time", "payment"]] = Field(
@@ -298,6 +303,7 @@ class SessionState(BaseModel):
     shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')
     last_item: str | None = None
     cart_edit: Intent | None = None
+    held: Intent | None = Field(default=None, description="The request that waits until the allergies are confirmed.")
     cart: list[CartLine] = Field(default_factory=list)
     counted_for: int | None = Field(default=None, description="People the set in the cart was counted for.")
     recent: list[str] = Field(default_factory=list, description="Last guest messages without personal details.")
@@ -356,6 +362,7 @@ NoteCode = Literal[
     "no_such_dish",  # word
     "no_discount",
     "kitchen_note",  # word: what the guest wants left out of a named dish
+    "guest_remark",  # word: a request to the staff, quoted for the operator
     "over_budget",  # amount above the budget; saying "yes" to that very offer is the consent
     "payment_simulated",
     "fake_address",

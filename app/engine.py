@@ -267,7 +267,7 @@ class _Turn:
             and s.cart == self.cart_before
             and not (i.corrected or i.keep_only or i.allergies or i.exclude or i.kitchen or i.additive)
         ):
-            return self.confirm(s.quote)
+            return self.confirm(s.quote.model_copy(update={"operator_notes": list(s.operator_notes)}))
         if s.pending == ["dish_choice"] and i.yes_no != "no":
             self.cart()
             return self.offer(s.options, "dish_choice", "dish_choice")
@@ -865,6 +865,102 @@ class _Turn:
             self.note("budget_total", amount=x.budget_total)
         return self.offer(opts, kind, "proposal")
 
+    def remark(self, text: str) -> None:
+        wish_text = f"Просьба гостя: {text}"
+        if wish_text not in self.s.operator_notes and len(self.s.operator_notes) < MAX_NOTES:
+            self.s.operator_notes.append(wish_text)
+        self.note("guest_remark", word=text)
+
+    def ask_allergies(self, again: bool = False) -> StepResult:
+        """The list is already stored; the request itself waits for the answer."""
+        s = self.s
+        if not again:
+            s.held = self.i.model_copy(update={"allergies": [], "exclude": [], "lang": s.lang})
+            s.choice_missed = False
+        s.quote, s.options, s.deferred_choices, s.cart_edit = None, [], [], None
+        s.stage = "details" if s.cart else "collecting"
+        s.pending = ["allergy"]
+        self.r.notes = [note for note in self.r.notes if note.code != "allergy_operator"]
+        self.r.data["allergens"] = list(self.x.allergies)
+        self.r.data["again"] = again
+        return self.finish("question")
+
+    def settle_allergies(self) -> None:
+        """Only an explicit "nothing else" or "not to milk" shortens the list, everything else keeps it."""
+        i, s, x = self.i, self.s, self.x
+        kept = [w for w in x.allergies if w not in i.not_allergic and (not i.allergy_only or w in i.allergies)]
+        if kept and kept != x.allergies:
+            gone = {f"Аллергия: {word}" for word in x.allergies if word not in kept}
+            x.allergies = kept
+            s.operator_notes = [note for note in s.operator_notes if note not in gone]
+        if i.allergies or i.not_allergic:
+            self.r.notes = [note for note in self.r.notes if note.code != "allergy_operator"]
+            for word in x.allergies:
+                self.note("allergy_operator", word=word)
+        s.pending, s.choice_missed = [], False
+        held, s.held = s.held, None
+        if held and not i.dish_query and i.action in ("answer", "recommend", "unknown", "add", "remove", "checkout"):
+            self.merge()
+            self.i = held.model_copy(update={"yes_no": None, "option": None}, deep=True)
+            if self.i.action == "unknown":
+                self.i.action = "answer"
+
+    def second_reading(self) -> None:
+        """The model's dishes win when the menu, the options on the screen and the allergies agree with them."""
+        i, s, x = self.i, self.s, self.x
+        if not i.or_dish:
+            return
+
+        def ids(query: str) -> set[str]:
+            found = _search(self.menu, query, x.restaurant) or _search(self.menu, query)
+            return {item.id for item in found if not any(self.menu.mentions(item, word) for word in x.allergies)}
+
+        if s.options and s.pending and s.pending[0] in ("proposal", "dish_choice", "switch_restaurant"):
+            named = [
+                n
+                for n, option in enumerate(s.options, 1)
+                if any(self.menu.named(self.menu.get(line.item_id), i.or_dish) for line in option.lines)
+            ]
+            if len(named) == 1 and i.action in ("add", "answer", "recommend", "unknown", "info") and not i.also:
+                if s.pending == ["dish_choice"]:
+                    name = s.options[named[0] - 1].lines[0].name
+                    i.dish_query, i.choice_words, i.action = name[:120], list(tokens(fold(name))), "add"
+                else:
+                    i.dish_query, i.action = None, "answer"
+                i.option, i.yes_no = named[0], None
+                return
+        if not i.dish_query or i.action not in ("add", "remove") or i.replace:
+            return
+        ours = [DishWish(query=i.dish_query, quantity=i.quantity, additive=i.additive), *i.also]
+        theirs = [DishWish(query=i.or_dish, quantity=None, additive=i.additive), *i.or_also]
+        absent = self.matches(i.dish_query) or not all(self.matches(wish.query) for wish in theirs)
+        if i.action == "remove" and absent:
+            return
+        found, known = [ids(wish.query) for wish in theirs], [ids(wish.query) for wish in ours]
+        if i.action == "add" and not all(found):
+            return
+        words = roots(" ".join(wish.query for wish in theirs))
+        for wish, mine in zip(ours, known, strict=True):
+            if len(theirs) < len(ours) and not roots(wish.query) <= words and mine:
+                return  # the model has left out a dish that is on the menu
+        result = []
+        for wish, its in zip(theirs, found, strict=True):
+            same = next((n for n, mine in enumerate(known) if mine & its), None)
+            if same is None and len(ours) == len(theirs) == 1:
+                same = 0
+            if same is None:
+                result.append(wish)
+                continue
+            keep = known[same] and known[same] <= its  # the words of the rules say the same or more
+            result.append(
+                DishWish(
+                    query=ours[same].query if keep else wish.query,
+                    quantity=wish.quantity or ours[same].quantity,
+                    additive=ours[same].additive,
+                )
+            )
+        i.dish_query, i.quantity, i.also = result[0].query, result[0].quantity, result[1:]
+
     def unique_repairs(self) -> bool:
         """Resolve every guessed name locally before applying any part of a multi-dish edit."""
         i = self.i
@@ -887,6 +983,15 @@ class _Turn:
         old = x.model_copy(deep=True)
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
+        if i.remark:
+            self.remark(i.remark)
+        resumed = s.pending == ["allergy"]
+        if resumed:
+            if i.yes_no == "no" and not (i.allergies or i.not_allergic or i.dish_query) and not s.choice_missed:
+                s.choice_missed = True
+                return self.ask_allergies(again=True)
+            self.settle_allergies()
+            i, a = self.i, self.i.action
         if a == "off_topic":
             r.data["off_topic"] = True
             return self.finish("refusal")
@@ -996,19 +1101,12 @@ class _Turn:
                 r.data["other_day"] = True
                 i.time = x.time = None
         self.merge()
+        self.second_reading()
+        a = i.action
+        if i.allergy_doubt and x.allergies and not resumed:
+            return self.ask_allergies()
         if i.people and i.people != old.people and s.cart:
             self.recount()
-        if i.or_dish and i.dish_query and a == "add" and not self.matches(i.dish_query):
-            ours = _search(self.menu, i.dish_query, x.restaurant)
-            theirs = _search(self.menu, i.or_dish, x.restaurant)
-            if ours and theirs and not {item.id for item in ours} & {item.id for item in theirs}:
-                r.data["either"] = [_shown(i.dish_query), _shown(i.or_dish)]
-                s.quote, s.options, s.pending = None, [], []  # an old "yes" must not confirm anything now
-                s.stage = "details" if s.cart else "collecting"
-                self.cart()
-                return self.finish("question")
-            if theirs and not ours:
-                i.dish_query = i.or_dish
         for detail in i.change:
             if getattr(i, detail) is None:
                 setattr(x, detail, None)
@@ -1214,7 +1312,7 @@ class _Turn:
             and not i.kitchen
             and a in ("answer", "checkout")
         ):
-            return self.confirm(s.quote)
+            return self.confirm(s.quote.model_copy(update={"operator_notes": list(s.operator_notes)}))
         if (
             i.yes_no == "no"
             and (not changed or s.pending == ["dish_choice"])

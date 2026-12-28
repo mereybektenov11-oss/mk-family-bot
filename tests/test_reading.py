@@ -13,7 +13,7 @@ from app.nlu import NluContext, context, private, rules, understand
 from app.nlu.gemini import GeminiProvider
 from app.service import Bot, Meter
 from app.store import Store
-from tests.helpers import NOW, Chat, cart_chat, menu
+from tests.helpers import NOW, Chat, all_lines, cart_chat, menu
 
 
 class Says:
@@ -230,12 +230,159 @@ def test_portion_question_gets_the_weight_and_no_promise() -> None:
     assert chat.state.pending == ["proposal"]
 
 
-def test_two_readings_of_a_dish_are_asked_about() -> None:
-    chat = Chat()
+def test_a_dish_of_the_model_wins_when_the_menu_has_it() -> None:
     from app.engine import step
 
-    result = step(menu(), chat.state, Intent(action="add", dish_query="рамен", or_dish="плов"), NOW)
-    assert "«рамен» или «плов»" in result.reply.text and not result.state.cart
+    def dishes(said: Intent, state: SessionState | None = None) -> str:
+        return " ".join(line.name for line in all_lines(step(menu(), state or Chat().state, said, NOW).reply)).lower()
+
+    assert "рамен" not in dishes(Intent(action="add", dish_query="рамен", or_dish="плов"))
+    assert "рамен" in dishes(Intent(action="add", dish_query="рамен", or_dish="пельмени из дракона"))
+    # An allergy is stronger than any reading of the model.
+    allergic = Chat()
+    allergic.say("аллергия на рыбу")
+    result = step(menu(), allergic.state, Intent(action="add", dish_query="плов", or_dish="сибас"), NOW)
+    assert "сибас" not in result.reply.text.lower() and not result.state.cart
+
+
+def test_a_name_on_the_screen_is_a_choice() -> None:
+    from app.engine import step
+
+    chat = Chat()
+    shown = chat.say("плов").options
+    for n, option in enumerate(shown):
+        name = option.lines[0].name
+        others = [o for k, o in enumerate(shown) if k != n and menu().named(menu().get(o.lines[0].item_id), name)]
+        if others:
+            continue
+        cart = step(menu(), chat.state, Intent(action="answer", or_dish=name), NOW).state.cart
+        assert [line.item_id for line in cart] == [option.lines[0].item_id]
+
+
+def test_a_long_message_with_a_dish_is_not_a_cancelled_order() -> None:
+    chat = cart_chat(("MK059", 1))
+    text = "отмените, пожалуйста, это блюдо, лучше плов возьму"
+    ctx = context(menu(), chat.state)
+    read = asyncio.run(understand(text, ctx, Says(action="add", dish_query="плов")))
+    assert read.action == "add" and read.dish_query == "плов"
+    assert asyncio.run(understand("отменяю весь заказ, спасибо большое", ctx, Says(action="cancel"))).action == "cancel"
+
+
+@pytest.mark.parametrize(
+    ("text", "allergies", "asked"),
+    [
+        ("аллергия на орехи, на молоко нет, на рыбу есть", {"орехи", "рыба"}, True),
+        ("аллергия на орехи, на рыбу есть, на молоко нет", {"орехи", "рыба"}, True),
+        ("на молоко нет аллергии, на орехи есть, на рыбу тоже", {"орехи", "рыба"}, True),
+        ("нет аллергии на мясо, но есть на рыбу", {"рыба"}, True),
+        ("нет аллергии на мясо и молоко, но есть на рыбу и орехи", {"орехи", "рыба"}, True),
+        ("аллергия на орехи, а на рыбу нет, на яйца да, на молоко не знаю", {"орехи", "яйца", "молоко"}, True),
+        ("жаңғаққа аллергиям бар, сүтке жоқ, балыққа бар", {"орехи", "рыба"}, True),
+        ("у сына аллергия, то ли на орехи, то ли на мёд", {"орехи", "мед"}, True),
+        ("аллергия на всё морское, на курицу нет", {"морепродукты"}, True),
+        ("аллергия на орехи", {"орехи"}, False),
+        ("аллергия на рыбу и орехи, нас четверо, до 15000", {"орехи", "рыба"}, False),
+        ("аллергия на орехи, на горячее курицу", {"орехи"}, False),
+        ("аллергия на орехи, на сегодня курицу", {"орехи"}, False),
+    ],
+)
+def test_mixed_allergies_are_stored_and_read_back(text: str, allergies: set[str], asked: bool) -> None:
+    chat = Chat()
+    reply = chat.say(text)
+    assert set(chat.state.slots.allergies) == allergies and not chat.state.cart
+    assert (chat.state.pending == ["allergy"]) is asked
+    if asked:
+        assert all(word in reply.text for word in allergies) and ("Верно?" in reply.text or "Дұрыс па?" in reply.text)
+
+
+@pytest.mark.parametrize(
+    ("answer", "allergies"),
+    [
+        ("да", {"орехи", "рыба"}),
+        ("нас четверо", {"орехи", "рыба"}),
+        ("ещё молоко", {"орехи", "рыба", "молоко"}),
+        ("не только, ещё мёд", {"орехи", "рыба", "мед"}),
+        ("на рыбу нет", {"орехи"}),
+        ("нет, только орехи", {"орехи"}),
+    ],
+)
+def test_the_request_goes_on_after_the_allergies_are_checked(answer: str, allergies: set[str]) -> None:
+    chat = Chat()
+    chat.say("аллергия на орехи, на молоко нет, на рыбу есть, хочу шашлык")
+    reply = chat.say(answer)
+    assert set(chat.state.slots.allergies) == allergies
+    assert {f"Аллергия: {word}" for word in allergies} == set(chat.state.operator_notes)
+    assert reply.options and all("шашлык" in o.lines[0].name.lower() for o in reply.options)
+
+
+def test_a_bare_no_keeps_the_allergies_and_asks_once_more() -> None:
+    chat = Chat()
+    chat.say("аллергия на орехи, на молоко нет, на рыбу есть")
+    assert "весь список" in chat.say("нет").text and chat.state.pending == ["allergy"]
+    chat.say("нет")
+    assert chat.state.pending != ["allergy"] and set(chat.state.slots.allergies) == {"орехи", "рыба"}
+
+
+def ready() -> Chat:
+    chat = Chat()
+    for text in ("шакшука", "нет", "самовывоз", "19:00", "картой"):
+        chat.say(text)
+    assert chat.state.pending == ["confirm"]
+    return chat
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "да, только предупредите кухню, что приборы не нужны",
+        "да, и пусть позвонят за 10 минут",
+        "да, соус отдельно",
+        "иә, асханаға айтыңыз, пияз салмасын",
+        "иә, растаймын, кешікпеңіздер",
+    ],
+)
+def test_agreement_with_a_request_to_the_staff_places_the_order(text: str) -> None:
+    chat = ready()
+    assert chat.say(text).kind == "confirmed"
+    [order] = chat.orders
+    assert any(note.startswith("Просьба гостя: ") for note in order.operator_notes)
+    assert order.slot.at.strftime("%H:%M") == "19:00"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "да, но сначала позвоните мне",
+        "да, если успеете, позвоните",
+        "да, но не сейчас",
+        "да, подождите",
+        "да, соус отдельно, и ещё чай",
+        "да, у меня аллергия на орехи, предупредите повара",
+        "да, но две порции, позвоните за 10 минут",
+        "позвоните за 10 минут",
+    ],
+)
+def test_a_condition_or_a_change_next_to_yes_does_not_place_the_order(text: str) -> None:
+    chat = ready()
+    chat.say(text)
+    assert not chat.orders and chat.state.slots.time and chat.state.slots.time.at == "19:00"
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "qty"),
+    [
+        ("Комбо №1 на двоих", "Комбо №1 на двоих", 1),
+        ("хочу combo 1", "Комбо №1 на двоих", 1),
+        ("давайте комбо номер один", "Комбо №1 на двоих", 1),
+        ("два комбо №1 на двоих", "Комбо №1 на двоих", 2),
+        ("комбо №2 с бургерами на двоих, пожалуйста", "Комбо №2 с бургерами на двоих", 1),
+        ("комбо №3", "Комбо №3 с завтраками на двоих", 1),
+    ],
+)
+def test_a_number_inside_a_dish_name(text: str, name: str, qty: int) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert [(menu().get(line.item_id).name, line.qty) for line in chat.state.cart] == [(name, qty)]
 
 
 def test_long_text_does_not_block_the_server() -> None:
