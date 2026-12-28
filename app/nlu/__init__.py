@@ -62,6 +62,13 @@ def context(menu: Menu, state: SessionState) -> NluContext:
 STREET_CASE = re.compile(r"(?:ая|ова|ева|ина|ской|ского|овых|евых)$")  # "абая пятнадцать", but not "нужно два"
 
 
+HONORIFICS = ("хана ", "хан ", "батыра ", "батыр ", "би ", "бия ", "ана ", "акын ", "акына ")  # end a street name
+
+
+def spelled(word: str) -> bool:
+    return word in NUMBERS or word in AMOUNTS
+
+
 def named(text: str) -> bool:
     """ "Я Айгуль", "везите на Маресьева": a capital letter on an unknown word that does not open a sentence."""
     from app.nlu import lexicon as lex
@@ -71,7 +78,7 @@ def named(text: str) -> bool:
     known = "|".join((*lex.RESTAURANTS.values(), *lex.CUISINES.values(), lex.FOOD, lex.PREFERENCE, RU_WORDS))
     capital = r"[А-ЯЁӘҒҚҢӨҰҮҺІA-Z]"
     words = re.findall(rf"(?<=[^\s.!?\n])[ \t]+({capital}\w{{2,}})", text)  # not the first word of a sentence
-    words += re.findall(rf"[.!?\n]\s*({capital}\w{{2,}})\s*(?=[.!?\n]|$)", text)  # "Здравствуйте. Айгуль"
+    words += re.findall(rf"[.!?\n]\s*({capital}\w{{2,}})\s*(?=[-.!?,;:\n—–]|$)", text)  # "Здравствуйте. Айгуль"
     return any(not before_number(fold(w)) and not re.search(rf"\b(?:{known})\b", fold(w)) for w in words)
 
 
@@ -86,13 +93,14 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):
         return True
     s = fold(text)
+    s = re.sub(r"[а-я]{3,}", lambda m: "1" if s[: m.start()].endswith(HONORIFICS) and spelled(m[0]) else m[0], s)
     if any(find(pattern, s) for pattern in (ADDRESS, STREET, HOUSE, NAMED, PLACE)):
         return True
     # "Абая 15", "Абая-15", "1-мая 15": an unknown word right before a number may be a street.
     pieces = re.findall(r"[^\W\d_]+|\d+|[\s,.№#-]+|.", s)
     word = ""
     for piece in pieces:
-        if piece.isdecimal() or ((piece in NUMBERS or piece in AMOUNTS) and STREET_CASE.search(word)):
+        if piece.isdecimal() or piece in AMOUNTS or (piece in NUMBERS and STREET_CASE.search(word)):
             if len(word) > 2 and not before_number(word):
                 return True
             word = ""
