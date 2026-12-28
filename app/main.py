@@ -62,6 +62,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
             db = store if store is not None else Store(config.database_url)
             if store is None:
                 stack.callback(db.engine.dispose)
+            db.hide_rehearsal()
             state.store = db
             state.dashboard = dashboard.Dashboard(config, db)
             state.admin = admin.Sessions()

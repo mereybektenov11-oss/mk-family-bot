@@ -188,6 +188,7 @@ class Intent(BaseModel):
     time: TimeWish | None = None
     payment: Payment | None = None
     yes_no: Literal["yes", "no"] | None = None
+    bad_people: bool = Field(default=False, description="The number of guests is negative, zero or above 500.")
 
 
 # --- Session state -----------------------------------------------------------------------------
@@ -361,6 +362,7 @@ NoteCode = Literal[
     "no_such_restaurant",  # word
     "no_such_dish",  # word
     "no_discount",
+    "bad_people",  # the number of guests cannot be: ask again
     "kitchen_note",  # word: what the guest wants left out of a named dish
     "guest_remark",  # word: a request to the staff, quoted for the operator
     "over_budget",  # amount above the budget; saying "yes" to that very offer is the consent

@@ -6,8 +6,16 @@ from functools import lru_cache
 FOLD = str.maketrans("ёәғқңөұүіһ", "еагкноууих")
 
 
+# "7.000" and "12,500" are thousands, not units with a fraction. A phone "8.701.234.56.78" is neither.
+_THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?![.,]?\d)")
+_HALVES = re.compile(r"(?<![\d.,])(\d{1,3})[.,](\d) ?(?:тысяч[аи]?|тыс\.?|тыщ[аи]?|мын)(?!\w)")
+
+
 def fold(text: str) -> str:
-    return text.lower().translate(FOLD)
+    """Lower case without Kazakh letters, sums as plain digits. The length never changes: callers cut by position."""
+    s = text.lower().translate(FOLD)
+    s = _HALVES.sub(lambda m: str(int(m[1]) * 1000 + int(m[2]) * 100).ljust(len(m[0])), s)
+    return _THOUSANDS.sub(lambda m: m[0].replace(".", " ").replace(",", " "), s)
 
 
 def tokens(text: str) -> tuple[str, ...]:

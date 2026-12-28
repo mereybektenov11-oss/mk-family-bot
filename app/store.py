@@ -112,6 +112,17 @@ statuses = sa.Table(
 )
 
 OFFSET = 1000
+# 28.12.2026 the developers filled the live panel through the web chat without the test mark. Those talks are
+# marked as tests: they leave the numbers, stay under "test orders" and are never deleted.
+REHEARSAL_FROM = datetime(2026, 12, 28, 11, 22, 50, tzinfo=UTC)
+REHEARSAL_UNTIL = datetime(2026, 12, 28, 11, 24, 30, tzinfo=UTC)
+REHEARSAL_ORDERS = range(1011, 1023)
+REHEARSAL_STARTS = (  # the first words of the talks that ended without an order
+    "Хочу пиццу с ананасами из Sarqyt",
+    "хотим азиатское, нас двое, до 10000",
+    "суши с угрём есть?",
+    "менемен с сыром из Cakes&Bakes",
+)
 
 history = sa.Table(
     "order_history",
@@ -269,6 +280,27 @@ class Store:
                 )
                 for row in rows
             ]
+
+    def hide_rehearsal(self) -> None:
+        """Marks the developers' talks on the live service as tests. Safe to run at every start."""
+        window = (_utc(REHEARSAL_FROM), _utc(REHEARSAL_UNTIL))
+        ordered = sa.select(orders.c.session_id).where(
+            orders.c.channel == "web",
+            orders.c.created_at.between(*window),
+            orders.c.number.in_([number - OFFSET for number in REHEARSAL_ORDERS]),
+        )
+        said = sa.select(messages.c.session_id, messages.c.text).where(
+            messages.c.channel == "web", messages.c.direction == "in", messages.c.created_at.between(*window)
+        )
+        with self._lock, self.engine.begin() as conn:
+            first: dict[str, str] = {}
+            for row in conn.execute(said.order_by(messages.c.id)):
+                first.setdefault(row.session_id, row.text)
+            ids = set(conn.scalars(ordered)) | {sid for sid, text in first.items() if text in REHEARSAL_STARTS}
+            if not ids:
+                return
+            for table in (orders, events_table):
+                conn.execute(table.update().where(table.c.session_id.in_(ids)).values(is_test=True))
 
     def count_test_orders(self, since: datetime) -> int:
         query = sa.select(sa.func.count()).where(orders.c.created_at >= _utc(since), orders.c.is_test.is_(True))
