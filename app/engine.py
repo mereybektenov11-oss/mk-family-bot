@@ -144,6 +144,7 @@ class _Turn:
         self.order: Quote | None = None
         self.cart_before = [line.model_copy() for line in state.cart]
         self.pending_before = state.pending.copy()
+        self.unsure: str | None = None  # an address to repeat to the guest
 
     def note(
         self, code: NoteCode, item: MenuItem | None = None, word: str | None = None, amount: int | None = None
@@ -835,7 +836,9 @@ class _Turn:
         elif x.fulfilment == "delivery" and not x.address:
             r.questions = ["address"]
             self.note("fake_address")
-            if last := self.last_address():
+            if self.unsure:
+                r.data["new_address"] = s.offered_address = self.unsure
+            elif last := self.last_address():
                 r.data["last_address"] = s.offered_address = last
         else:
             if not x.time:
@@ -1126,8 +1129,10 @@ class _Turn:
             i, a = self.i, self.i.action
         old = x.model_copy(deep=True)
         offered, s.offered_address = s.offered_address, None
+        if i.address and i.address_unsure and s.pending == ["address"]:
+            self.unsure, i.address = i.address, None  # saved only after "да"
         if offered and s.pending == ["address"] and i.yes_no == "yes" and not i.address:
-            i.address = offered
+            i.address = (self.last_address() or offered) if i.address_unsure else offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:
@@ -1507,8 +1512,9 @@ class _Turn:
 def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
     """An answer beside the order: nothing that was asked or collected changes."""
     reply = Reply(kind="info", lang=s.lang)
-    if inquiry == "wait":
-        reply.data["wait"] = True
+    s.offered_address = None  # this reply names no address, so a later "да" accepts none
+    if inquiry in ("wait", "more"):
+        reply.data["wait" if inquiry == "wait" else "shop_more"] = True
     else:
         reply.data["mine"] = True
         ordered = s.stage == "handed_off"
@@ -1536,7 +1542,7 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
-    if intent.inquiry in ("wait", "my_order"):
+    if intent.inquiry in ("wait", "my_order", "more"):
         return _aside(menu, s, intent.inquiry)
     food = intent.action == "add" or (
         intent.action == "recommend"

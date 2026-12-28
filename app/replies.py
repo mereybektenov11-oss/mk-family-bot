@@ -939,7 +939,16 @@ class _Text:
                         ("Қуана көмектесемін! 🙌", "Жақсы, қазір таңдаймыз 🙌"),
                     )
                 )
-            self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
+            new = d.get("new_address") if "address" in pending else None
+            if new:
+                self.block(
+                    tr(
+                        f"Записать адрес: «{new}»? Ответьте «да» или напишите адрес с улицей и домом.",
+                        f"Мекенжай «{new}» деп жазайын ба? «Иә» деп жауап беріңіз немесе көше мен үйді жазыңыз.",
+                    )
+                )
+            else:
+                self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
             if (last := d.get("last_address")) and "address" in pending:
                 self.block(
                     tr(
@@ -961,6 +970,11 @@ def _aside(text: _Text) -> str:
     r, tr, kk = text.r, text.tr, text.kk
     if text.d.get("wait"):
         return tr("Хорошо, не тороплю 🙂 Напишите, когда решите.", "Жарайды, асықпаңыз 🙂 Дайын болғанда жазыңыз.")
+    if text.d.get("shop_more"):
+        return tr(
+            "Конечно 🙂 Что добавить? Напишите название блюда или напитка.",
+            "Әрине 🙂 Не қосайық? Тағамның немесе сусынның атын жазыңыз.",
+        )
     number = f" №{r.order_number}" if r.order_number else ""
     if text.d.get("ordered"):
         head = tr(f"Ваш заказ{number} принят.", f"Тапсырысыңыз{number} қабылданған.")
@@ -990,7 +1004,7 @@ def _aside(text: _Text) -> str:
 
 def render(reply: Reply) -> str:
     text = _Text(reply)
-    if reply.data.get("wait") or reply.data.get("mine"):
+    if any(reply.data.get(key) for key in ("wait", "mine", "shop_more")):
         return _aside(text)
     text.status()
     text.problems()
