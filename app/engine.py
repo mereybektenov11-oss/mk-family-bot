@@ -984,9 +984,10 @@ class _Turn:
             r.data["directory"] = True
             return self.finish("info")
         if a == "info" and not i.dish_query and not i.unknown_restaurant:
-            r.data["hours"] = [
-                rest.model_dump() for rest in self.menu.restaurants if not i.restaurant or rest.name == i.restaurant
-            ]
+            if not i.zone:  # a question about delivery to a district is not about opening hours
+                r.data["hours"] = [
+                    rest.model_dump() for rest in self.menu.restaurants if not i.restaurant or rest.name == i.restaurant
+                ]
             r.data["terms"] = [rules.delivery_info(0, "city"), rules.delivery_info(0, "suburb")]
             return self.finish("info")
         if s.stage in ("handed_off", "cancelled"):

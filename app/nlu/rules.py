@@ -663,6 +663,8 @@ def amounts(s: str) -> str:
                 part = (part or 1) * 100
             else:
                 part += float(word) if word.isdecimal() else 1.5 if word.startswith("полтор") else lex.AMOUNTS[word]
+        if len(parts) > 1 and parts[0] in ("тысяч", "тыщ") and not total - 1000 and part < 100:
+            total, part = part * 1000, 0  # "тысяч пятнадцать" is about fifteen thousand, not 1015
         value = str(int(total + part))
         if len(parts) == 1 and re.fullmatch(r"(?:тысяч|тыщ|тыс|косар)\w*", m[0]) and not m[0].endswith(("а", "у", "ь")):
             return m[0]  # "тысяч на 15"
@@ -723,6 +725,9 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
     per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
     if per and find(r"\d+|бюджет", s):
         s = mask(s, per)
+    if m := find(r"(?:ребенк\w*|сыну|дочке|дочери|малышу) \d{1,2} (?:лет|год\w*)", s):
+        intent.children = intent.children or 1  # the number is an age, not a number of guests
+        s = mask(s, m)
     bare = s.strip(" .!?,")
     if not per and bare.isdecimal() and len(bare) <= 8:
         n = int(bare)
@@ -804,6 +809,8 @@ def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
         prior = before[1] if before else ""  # "манты 2", "самса үшеу"
         if re.match(r"\s*%", after) or not 1 <= n <= 500:
             continue
+        if word == "торт" and noun in ("керек", "алайык", "алгым", "бересиз", "беринизши"):
+            continue  # "торт керек": a cake is wanted, not four of anything
         if word in ("торт", "он") and intent.lang == "ru" and not noun.startswith("адам"):
             continue
         if re.match("дет|ребен|бала|мелк|малыш|малолет|кишкентай", noun):
