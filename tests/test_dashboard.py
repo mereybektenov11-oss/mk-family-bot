@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from app.config import Settings
 from app.domain import TZ, SessionState
 from app.main import create_app
+from app.phones import mask_numbers
 from app.store import Store
 from tests.helpers import cart_chat
 
@@ -98,6 +99,12 @@ def test_an_unaccepted_order_of_yesterday_is_not_lost() -> None:
         report = c.get("/api/analytics?period=all").json()
         assert report["hours"] == {} and report["days"] == {} and report["converted"] == 0
         assert report["unsold_total"] is None
+
+
+def test_typed_phones_are_masked() -> None:
+    for text in ("87011234567", "8.701.123.45.67", "8–701–123–45–67", "+7\u00a0701\u00a0123\u00a045\u00a067"):
+        assert mask_numbers(f"тел {text}, кв 3") == "тел ••• •• 67, кв 3"
+    assert mask_numbers("Абая 15, кв 3, 12 990 ₸") == "Абая 15, кв 3, 12 990 ₸"
 
 
 def test_a_long_talk_still_opens_and_hides_typed_phones() -> None:

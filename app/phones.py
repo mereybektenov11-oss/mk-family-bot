@@ -14,7 +14,7 @@ def mask_phone(value: str) -> str:
 
 def mask_numbers(text: str) -> str:
     """Hide phone and card numbers that a guest typed into an address or a message."""
-    long = r"(?<!\d)\+?\d(?:[ \t()-]*\d){9,18}(?!\d)"
+    long = r"(?<!\d)\+?\d(?:[\s().\u2010-\u2015-]*\d){9,18}(?!\d)"
     return re.sub(long, lambda m: mask_phone(m[0]), text)
 
 
