@@ -75,8 +75,9 @@ class Sessions:
         if self.valid(cookie):
             self.revoked.add(cookie)
 
-    def blocked(self, address: str) -> bool:
-        return self._recent(address) >= MAX_FAILURES or self._recent(EVERYBODY) >= MAX_FAILURES_TOGETHER
+    def blocked(self, address: str, together: bool = True) -> bool:
+        everybody = self._recent(EVERYBODY)  # counted on every call: this also drops the old entries
+        return self._recent(address) >= MAX_FAILURES or (together and everybody >= MAX_FAILURES_TOGETHER)
 
     def _recent(self, address: str) -> int:
         recent = [at for at in self.failures.pop(address, []) if at > monotonic() - FAILURE_WINDOW]
@@ -130,9 +131,10 @@ async def login(data: Login, request: Request, response: Response) -> dict[str, 
     config: Settings = request.app.state.settings
     sessions: Sessions = request.app.state.admin
     address = request.client.host if request.client else "unknown"
-    if sessions.blocked(address):
-        raise HTTPException(429, "Слишком много попыток. Подождите 5 минут.")
     expected = config.panel_password.get_secret_value()
+    # The demo password is published: nothing to guess, and a shared limit would only let a stranger lock the owner out.
+    if sessions.blocked(address, together=expected != DEMO_PASSWORD):
+        raise HTTPException(429, "Слишком много попыток. Подождите 5 минут.")
     right_password = hmac.compare_digest(data.password.encode(), expected.encode())
     if data.login.strip().casefold() not in LOGINS or not right_password:
         sessions.failed(address)
