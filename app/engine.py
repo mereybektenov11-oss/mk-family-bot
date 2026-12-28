@@ -388,6 +388,10 @@ class _Turn:
             x.fulfilment = "delivery"
         if i.address and not x.zone:
             x.zone = "city"  # `parse` finds suburb names even inside an address; the quote states the zone
+        if i.zone == "city":
+            x.town = None
+        if x.town and x.address and x.town.lower() not in x.address.lower():
+            x.address = f"{x.town}, {x.address}"[:300]
         if self.s.cart:
             x.restaurant = self.menu.get(self.s.cart[0].item_id).restaurant
         elif x.restaurant and x.cuisine and x.restaurant not in planner._CUISINES[x.cuisine]:
@@ -1640,12 +1644,22 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
         first = step(menu, state, intent.model_copy(update={"then": None}), now)
         if first.state.pending[:1] and first.state.pending[0] in OPEN_QUESTIONS:
             return first  # "which one?" is asked before anything else is done
+        if first.state.cart == state.cart:
+            return first  # nothing was taken out: adding on top would not be what was asked
         second = step(menu, first.state, then, now)
         kept = [n for n in first.reply.notes if n.code in WARNINGS and n not in second.reply.notes]
         if kept:
             second.reply.notes += kept
             second.reply.text = replies.render(second.reply)
         return StepResult(state=second.state, reply=second.reply, events=[*first.events, *second.events])
+    if intent.what_if:  # "а если еще один, сколько выйдет?": the sum is told, the cart stays
+        tried = step(menu, state, intent.model_copy(update={"what_if": False}), now)
+        shown = step(menu, state, Intent(action="show_cart", lang=intent.lang), now)
+        if tried.state.cart != state.cart:
+            total = sum(menu.line(line.item_id, line.qty).amount for line in tried.state.cart)
+            shown.reply.notes.append(Note(code="would_be", amount=total))
+            shown.reply.text = replies.render(shown.reply)
+        return shown
     s = state.model_copy(deep=True)
     s.lang = intent.lang
     held, s.held_cart = s.held_cart, None

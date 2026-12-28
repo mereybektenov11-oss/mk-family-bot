@@ -799,6 +799,13 @@ class _Text:
         out: list[str] = []
         allergy = ""
         repeated = self.r.kind == "details" and not self.d.get("cart_changed", True)
+        for n in self.notes("would_be"):
+            out.append(
+                tr(
+                    f"С этим вышло бы {_money(n.amount or 0)}. Корзину не менял.",
+                    f"Мұнымен {_money(n.amount or 0)} болар еді. Себетті өзгерткен жоқпын.",
+                )
+            )
         if self.notes("drink_replaced"):
             out.append(
                 tr("Чайных напитков здесь нет, поэтому предлагаю другое.", "Мұнда шай жоқ, сондықтан басқасын ұсындым.")

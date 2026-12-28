@@ -357,7 +357,7 @@ def unlike(base: Intent, model: Intent) -> bool:
 
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
-    from app.nlu.rules import parse
+    from app.nlu.rules import parse, reordered
     from app.nlu.talk import (
         address_only,
         at_address,
@@ -375,6 +375,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
         return Intent(action="answer", address=text[len(PIN) :][:300], zone=read.zone, lang="ru")
+    text = reordered(text, ctx.pending)  # the same words for every reader below
     said_low = text.strip(" .!").lower()
     if ctx.pending == ["address"] and said_low not in ("конечно",) and SAME_PLACE.fullmatch(said_low):
         # address_unsure beside "yes": "туда же" is the last address, not the one just repeated.

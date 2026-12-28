@@ -3,7 +3,7 @@
 import functools
 import itertools
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 from app.domain import SPICE, UNNAMED, Action, DishWish, Intent, Lang, TimeWish
@@ -24,7 +24,8 @@ TAIL = re.compile(
     r"каспи\w*|kaspi|колма|оплат\w*|сегодня|завтра|бугин\w*|ертен\w*|самовывоз\w*|доставк\w*)"
 )
 HOUSE = r"(?!через)[а-я]{3,} \d{1,3}[а-я]?(?:, ?| )\d{1,3}"  # "Сынак 4, 18": street, house, flat
-TOWN = r"нур[-\s]?сити|келешек|заречный"  # named in the address as said; the case stays off
+TOWN = r"нур[-\s]?сити|келешек|заречн"  # the suburbs a courier must be told by name
+TOWNS = {"нур": "Нур-Сити", "келешек": "Келешек", "заречн": "Заречный"}
 ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город(?:ом|у)?|кала сырты\w*"
 CITY = r"город[аеу]?|кала(?:да|га|сы\w*|нын|дан)?(?:мын|мыз|мин|миз)?(?: (?:ишинде|озинде))?"
 # "That is all": ends the choice and goes on to the details.
@@ -122,7 +123,7 @@ COMMANDS: dict[Action, str] = {
         r"тири адам\w*|адаммен сойлес\w*"
     ),
     "remove": r"убер\w*|убрать|удали\w*|алып таста\w*|не нуж\w* больше",
-    "show_cart": r"корзин\w*|что в заказе|себет|сколько (?:я )?должен\w*|сколько с (?:меня|нас)|канша телеу\w*",
+    "show_cart": r"корзин\w*|что в заказе|себет|сколько (?:я )?(?:сейчас )?должен\w*|сколько с (?:меня|нас)|канша телеу\w*",
     "checkout": r"оформ\w*|дальше|тапсырыс беру|" + DONE,
     "info": (
         r"до скольки|работаете|(?:сколько|долго) ждать|сколько (?:стоит|стоят|будет)|почем|какая цена|(?:багасы )?канша (?:турады|тенге)|"
@@ -1789,16 +1790,32 @@ def remark(text: str) -> tuple[str, str, bool]:
 
 
 GENITIVE = {
-    "двух": 2,
-    "трех": 3,
-    "четырех": 4,
-    "пяти": 5,
-    "шести": 6,
-    "семи": 7,
-    "восьми": 8,
-    "девяти": 9,
-    "десяти": 10,
-}
+    word: n
+    for n, word in enumerate(
+        [
+            "двух",
+            "трех",
+            "четырех",
+            "пяти",
+            "шести",
+            "семи",
+            "восьми",
+            "девяти",
+            "десяти",
+            "одиннадцати",
+            "двенадцати",
+            "тринадцати",
+            "четырнадцати",
+            "пятнадцати",
+            "шестнадцати",
+            "семнадцати",
+            "восемнадцати",
+            "девятнадцати",
+            "двадцати",
+        ],
+        2,
+    )
+} | {"тридцати": 30, "сорока": 40, "пятидесяти": 50}
 TAKE = r"(?:убери|уберите|удали|удалите|убрать|убираем)"
 PUT = r"(?:добавь|добавьте|добавить|докинь|закажи|положи)"
 BOTH = re.compile(rf"(?i)^(.*?\b{TAKE}\b[^,.;]+?)(?:\s*[,;]\s*|\s+)(?:и |а |потом |затем )?({PUT}\b.+)$")
@@ -1809,10 +1826,70 @@ def thousands(text: str) -> str:
 
     def put(m: re.Match[str]) -> str:
         number = m[3].lower().replace("ё", "е")
-        return f"{m[2]} {GENITIVE.get(number, number)} тысяч"
+        return f"{m[2]} {(GENITIVE | lex.AMOUNTS | lex.NUMBERS).get(number, number)} тысяч"
 
-    numbers = "|".join(GENITIVE).replace("трех", "тр[её]х").replace("четырех", "четыр[её]х")
+    said = sorted(GENITIVE | lex.AMOUNTS | lex.NUMBERS, key=len, reverse=True)
+    numbers = "|".join(said).replace("трех", "тр[её]х").replace("четырех", "четыр[её]х")
     return re.sub(rf"(?i)\b(тыщ\w*|тысяч\w*|касар\w*) (до|на) (\d{{1,3}}|{numbers})\b", put, text)
+
+
+# Ingredients a guest refuses, by the way they are said; the value is "без <this>".
+GENITIVE_FOOD = {
+    "лук": "лука", "лука": "лука", "чеснок": "чеснока", "чеснока": "чеснока", "перец": "перца", "перца": "перца",
+    "сыр": "сыра", "сыра": "сыра", "соус": "соуса", "соуса": "соуса", "майонез": "майонеза", "майонеза": "майонеза",
+    "зелень": "зелени", "зелени": "зелени",
+}  # fmt: skip
+_FOODS = "|".join(sorted(GENITIVE_FOOD, key=len, reverse=True))
+NOT_PUT = r"не (?:кладите|добавляйте|ложите|надо|нужно|нужен|нужна)"
+UNWANTED = re.compile(
+    rf"(?i)(?:\bтолько |\bи )?\b(?:(?P<a>{_FOODS}) {NOT_PUT}|{NOT_PUT} (?P<b>{_FOODS})|не (?:кладите|добавляйте) (?P<c>{_FOODS}))\b"
+)
+
+
+def reordered(text: str, pending: Sequence[str]) -> str:
+    """The same wish in the order the readers know: no number is left to be taken for a count of something else."""
+    text = thousands(text)
+    text = UNWANTED.sub(lambda m: "без " + GENITIVE_FOOD[(m["a"] or m["b"] or m["c"]).lower()], text)
+    text = re.sub(r"(?i)(?<!сэндвич-)\b(?:курин\w+ донер\w*|донер\w* курин\w+)", "донер из курицы", text)
+    values = lex.AMOUNTS | lex.NUMBERS
+    spelled_out = "|".join(sorted(values, key=len, reverse=True))
+
+    def later(m: re.Match[str]) -> str:  # "минут через двадцать" -> "через 20 минут"
+        said = (m["n"] or m["k"]).lower().replace("ё", "е")
+        return f"через {values.get(said, said)} {m['unit'] or m['other']}"
+
+    text = re.sub(
+        rf"(?i)\b(?:(?P<unit>минут\w*|час\w*) через (?P<n>\d+|{spelled_out})|через (?P<k>{spelled_out}) (?P<other>минут\w*|час\w*))\b",
+        later,
+        text,
+    )
+
+    def before(m: re.Match[str]) -> str:  # "без четверти четыре" -> "к 15:45"
+        said = m[2].lower().replace("ё", "е")
+        hour = int(said) if said.isdecimal() else values[said]
+        short = m[1].lower().replace("ё", "е")
+        minutes = {"четверти": 15, "пяти": 5, "десяти": 10, "пятнадцати": 15, "двадцати": 20, "двадцати пяти": 25}
+        if not 1 <= hour <= 23:
+            return m[0]
+        hour -= 1
+        if 0 <= hour < 8:  # nobody orders for the small hours by counting back
+            hour += 12
+        return f"к {hour}:{60 - minutes[short]:02}"
+
+    text = re.sub(
+        rf"(?i)(?:\b(?:к|в) )?\bбез (четверти|двадцати пяти|двадцати|пятнадцати|десяти|пяти) (\d{{1,2}}|{spelled_out})\b"
+        r"(?! (?:тыс|тенге|порц|человек))",
+        before,
+        text,
+    )
+    if {"proposal", "dish_choice", "switch_restaurant"} & set(pending):
+        places = {"один": "первый", "1": "первый", "два": "второй", "2": "второй", "три": "третий", "3": "третий"}
+        text = re.sub(
+            r"(?i)(?<!дом )(?<!квартира )\b(?:вариант(?: номер)?|номер)[ №]*(один|два|три|[123])\b(?![-:.]?\d)",
+            lambda m: places[m[1].lower()] + " вариант",
+            text,
+        )
+    return text
 
 
 def warned(first: Intent, second: Intent) -> None:
@@ -1827,18 +1904,21 @@ def warned(first: Intent, second: Intent) -> None:
 
 def parse(text: str, ctx: NluContext) -> Parsed:
     """One message read by the rules. A command in two parts is split once, never again inside a part."""
-    whole = thousands(re.sub(r"\s+", " ", text.strip())[:MAX_CHARS])
+    text = reordered(text, ctx.pending)
+    whole = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if ctx.has_cart and (two := BOTH.match(whole)):
         first, second = _parse(two[1], ctx), _parse(two[2], ctx)
         if first.intent.action == "remove" and second.intent.dish_query:
             warned(first.intent, second.intent)
+            if second.intent.action == "add":
+                second.intent.additive = True  # "добавь" after "убери" never sets the count lower
             first.intent.then = second.intent
             return Parsed(intent=first.intent, confident=first.confident and second.confident)
     return _parse(text, ctx)
 
 
 def _parse(text: str, ctx: NluContext) -> Parsed:
-    whole = thousands(re.sub(r"\s+", " ", text.strip())[:MAX_CHARS])
+    whole = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     rest, asked, sure = remark(whole) if ctx.pending == ["confirm"] else (whole, "", True)
     if asked or not sure:
         result = read(rest, ctx) if rest else Parsed(intent=Intent(action="answer", lang=ctx.lang), confident=True)
@@ -2174,12 +2254,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         s = mask(s, m)
     if address and find(ZONE, fold(text)) and not find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", fold(text)):
         intent.zone = "suburb"  # the name may sit inside the address, which is masked by now
-    if intent.address and (town := find(TOWN, fold(text))):
-        town_said = text[town.start() : town.end()]
-        if fold(town_said) not in fold(intent.address) and not find(
-            r"(?:не (?:в )?|кроме )(?:" + TOWN + ")", fold(text)
-        ):
-            intent.address = f"{town_said}, {intent.address}"[:300]
+    if (town := find(rf"(?:{TOWN})\w*", fold(text))) and not find(rf"(?:не (?:в )?|кроме )(?:{TOWN})\w*", fold(text)):
+        intent.town = next(name for root, name in TOWNS.items() if town[0].startswith(root))
     if m := find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", s):
         intent.zone = "city"
         s = mask(s, m)
@@ -2564,6 +2640,14 @@ def read(text: str, ctx: NluContext) -> Parsed:
             intent.action = "info"
     if find(r"детск\w* (?:обед|ужин|меню|набор)\w* на (?:двоих|троих|[2-9])", fold(text)):
         intent.kids_unclear = True
+    if intent.action == "show_cart" and intent.time and intent.time.model_fields_set == {"asap"}:
+        intent.time = None  # "сколько с меня сейчас" asks for the sum, not for a delivery now
+    if (
+        ctx.has_cart
+        and intent.dish_query
+        and find(r"если.*(?:сколько|почем)\b.*|(?:сколько|почем)\b.*если.*", fold(text))
+    ):
+        intent.what_if, intent.action, intent.additive = True, "add", True
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)

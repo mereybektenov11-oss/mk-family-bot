@@ -175,6 +175,8 @@ class Intent(BaseModel):
     address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
     then: Intent | None = Field(default=None, exclude=True, description="The second command of one message.")
+    town: str | None = Field(default=None, exclude=True, description="The suburb named, kept for the courier.")
+    what_if: bool = Field(default=False, exclude=True, description="Asks what it would cost: nothing changes.")
     kids_unclear: bool = Field(default=False, exclude=True, description="Who of them eats from the children's menu.")
     cuisine_asked: str | None = Field(default=None, exclude=True, description="A cuisine we only have a neighbour of.")
     count_unclear: int | None = Field(
@@ -227,6 +229,7 @@ class Slots(BaseModel):
     """Everything known about the wish. Filled from Intent patches."""
 
     pickup_house: str | None = None
+    town: str | None = None
     cuisine: Cuisine | None = None
     restaurant: RestaurantName | None = None
     budget_kzt: int | None = None
@@ -400,6 +403,7 @@ NoteCode = Literal[
     "budget_short",  # item, amount: even this much for the group is over the limit
     "over_limit",  # amount: the held change would exceed the limit by this much
     "cart_now",  # amount: what the order costs while the change waits
+    "would_be",  # amount: what the order would cost with what was only asked about
     "serves_estimated",  # item: a dish for company, the menu gives only its weight
     "serves_stated",  # item, amount: the menu itself says how many people it is for
     "recount_over_budget",  # the new portions cost this much more than the budget

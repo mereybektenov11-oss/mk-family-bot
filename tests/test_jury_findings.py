@@ -156,3 +156,137 @@ def test_an_address_in_the_second_command_never_reaches_the_model() -> None:
     second = Intent(action="add", dish_query="плов", address="Самал, дом напротив школы")
     first.then = second
     assert private("убери колу и добавь плов", NluContext(has_cart=True), first)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "привезите плов минут через двадцать",
+        "плов через двадцать минут пожалуйста",
+        "нужен плов минуток через пятнадцать",
+        "доставьте плов через сорок минут",
+    ],
+)
+def test_minutes_are_not_portions_or_guests(text: str) -> None:
+    intent = parse(text, NluContext()).intent
+    assert intent.people is None and intent.quantity is None, intent
+    assert intent.time and (intent.time.in_minutes or 0) >= 15, intent
+
+
+@pytest.mark.parametrize(
+    ("text", "clock"),
+    [
+        ("заберу рамен без четверти четыре", "15:45"),
+        ("рамен без пятнадцати семь", "18:45"),
+        ("самовывоз без двадцати пять, рамен", "16:40"),
+        ("к без десяти восемь рамен", "19:50"),
+    ],
+)
+def test_a_time_counted_back_from_the_hour(text: str, clock: str) -> None:
+    intent = parse(text, NluContext()).intent
+    assert intent.time and intent.time.at == clock, intent
+    assert intent.quantity is None and not intent.kitchen and not intent.exclude, intent
+
+
+@pytest.mark.parametrize(
+    "text", ["вариант номер один", "возьмем вариант номер один", "номер 1 давайте", "вариант один"]
+)
+def test_an_option_by_its_number_keeps_the_guests(text: str) -> None:
+    chat = Chat()
+    chat.say("на четверых обед до 20000")
+    chat.say(text)
+    assert chat.state.slots.people == 4 and chat.state.cart, (chat.state.slots.people, cart(chat))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "убери напиток и положи одну маргариту",
+        "убери лимонад и добавь одну маргариту",
+        "удали сок, и добавь еще маргариту",
+        "убери суп и закажи одну маргариту",
+    ],
+)
+def test_a_two_part_command_never_loses_a_dish(text: str) -> None:
+    chat = Chat()
+    chat.say("две маргариты из Wok Point")
+    chat.say("да")
+    chat.say(text)
+    assert dict(cart(chat)).get("Пицца «Маргарита»", 0) >= 2, cart(chat)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "а если еще один плов чайханский сколько выйдет",
+        "сколько будет если добавить еще плов чайханский?",
+        "если взять еще один плов чайханский, сколько получится",
+        "а если еще плов чайханский, почем выйдет",
+    ],
+)
+def test_asking_the_price_of_more_changes_nothing(text: str) -> None:
+    chat = Chat()
+    chat.say("плов чайханский")
+    before = list(chat.state.cart)
+    reply = chat.say(text)
+    assert chat.state.cart == before, cart(chat)
+    assert "6 780" in reply.text.replace("\u00a0", " "), reply.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["а сколько с меня выходит сейчас", "сколько с меня сейчас", "сколько я сейчас должен", "что сейчас в корзине"],
+)
+def test_the_sum_asked_now_is_said(text: str) -> None:
+    chat = Chat()
+    chat.say("плов чайханский")
+    chat.say("нет")
+    reply = chat.say(text)
+    assert "3 390" in reply.text.replace("\u00a0", " "), reply.text
+
+
+@pytest.mark.parametrize("text", ["это Келешек", "это в Келешеке", "район Келешек", "мы в Заречном"])
+def test_a_town_named_after_the_street_joins_the_address(text: str) -> None:
+    chat = Chat()
+    chat.say("две маргариты из Wok Point")
+    chat.say("нет")
+    chat.say("доставка, улица Фантазии 21 к 18:30 картой")
+    quote = chat.say(text).quote
+    town = "заречн" if "Заречн" in text else "келешек"
+    assert quote and town in (quote.address or "").lower(), quote
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "два плова чайханских только лук не кладите",
+        "два плова чайханских, не кладите лук",
+        "плов чайханский, лук не добавляйте",
+        "плов чайханский и не надо лука",
+    ],
+)
+def test_a_wish_said_the_other_way_round_is_kept(text: str) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert any("лук" in note for note in chat.state.operator_notes), chat.state.operator_notes
+
+
+@pytest.mark.parametrize("text", ["три куриных донера", "куриный донер", "два куриных донера плиз", "донер куриный"])
+def test_the_chicken_doner_is_found(text: str) -> None:
+    reply = Chat().say(text)
+    assert reply.kind != "not_found" and "ничего нет" not in reply.text, reply.text
+
+
+@pytest.mark.parametrize(
+    ("text", "budget"),
+    [
+        ("на пятерых тыщ до двенадцати", 12000),
+        ("на пятерых тысяч до пятнадцати", 15000),
+        ("на пятерых тыщ на двадцать", 20000),
+        ("на пятерых касарей до тридцати", 30000),
+    ],
+)
+def test_bigger_spoken_thousands(text: str, budget: int) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert chat.state.slots.budget_kzt == budget
