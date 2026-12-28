@@ -1,6 +1,7 @@
 """A guest's question is answered and never changes the order."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -168,3 +169,9 @@ def test_dishes_shown_by_a_question_are_listed_once() -> None:
 def test_a_greeting_before_the_menu_request_is_fine(text: str) -> None:
     reply = ask(Chat(), text)
     assert all(r.name in reply.text for r in menu().restaurants)
+
+
+def test_a_long_word_after_a_question_does_not_hang_the_parser() -> None:
+    started = time.perf_counter()
+    asyncio.run(nlu.understand("что такое " + "а" * 980 + "!", nlu.context(menu(), cart().state), None))
+    assert time.perf_counter() - started < 2
