@@ -10,7 +10,7 @@ from app.domain import UNNAMED, Action, DishWish, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
-from app.text import fold
+from app.text import fold, roots
 
 ADDRESS = (
     r"(?:переул\w*|проезд\w*|улиц[аеуы]|ул\.?|мкр\.?|микрорайон\w*|пр\.|проспект\w*|пр-т|кошеси|мекенжай|"
@@ -1883,12 +1883,14 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.address = intent.address or text[address.start() : address.end()][:300]
         s = mask(s, address)
     s = restaurant(s, text, intent)
+    manner = None
     for cuisine, pattern in lex.CUISINES.items():
         if m := find(pattern, s):
             previous = s[: m.start()].split()
             if previous and lex.dish_word(previous[-1]) and lex.dish_word(m[0]):
                 continue
             intent.cuisine = cuisine
+            manner = re.search(r"\w+$", m[0])  # "лагман по-узбекски" may be the name of a dish
             s = mask(s, m)
             break
     if intent.fulfilment == "pickup":
@@ -2005,6 +2007,10 @@ def read(text: str, ctx: NluContext) -> Parsed:
             s = mask(s, m)
     unknown = dish(s, text, intent)
     several = dishes(unnumbered, text, intent.lang)
+    if intent.dish_query and manner and len(several) < 2:
+        kind = roots(intent.dish_query)
+        if roots(manner[0]) and any(kind | roots(manner[0]) <= name for name in lex.MENU_NAMES):
+            intent.dish_query, intent.cuisine = f"{intent.dish_query} {manner[0]}", None
     if len(several) > 1:
         intent.dish_query, intent.quantity = several[0].query, several[0].quantity
         if ctx.has_cart:

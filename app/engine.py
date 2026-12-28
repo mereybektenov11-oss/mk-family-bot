@@ -1246,6 +1246,8 @@ class _Turn:
                 more = i.additive or {"и", "тоже", "еще", "тагы"} & set(i.choice_words)
                 if more or not self.same_dish(i.dish_query):
                     s.deferred_choices.append(s.options)
+                elif s.options and not i.quantity:
+                    i.quantity = s.options[0].lines[0].qty  # "two lagmans", then the name of another kind
                 s.options = []
                 s.pending = []
             if i.replace:

@@ -185,3 +185,10 @@ def test_the_jury_cannot_sign_the_cookie_of_the_owner() -> None:
     with jury_client(db, JURY) as web:  # equal passwords give the smaller rights
         web.post("/api/login", headers=HEAD, json={"password": JURY})
         assert web.get(f"/api/orders/{number}").status_code == 404
+        web.cookies.clear()
+        web.cookies.set("owner", sign(JURY.encode(), int(time()) + 100, "owner"))
+        assert web.get("/api/orders").status_code == 401
+    from app.dashboard import known_allergy
+
+    assert known_allergy("Аллергия: рыба") == "Аллергия: рыба"
+    assert known_allergy("Аллергия: 87010000001") == "Аллергия: указана гостем"

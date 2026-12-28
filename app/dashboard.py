@@ -16,6 +16,7 @@ from app.config import ROOT, Settings
 from app.domain import TZ, OrderStatus, RestaurantName
 from app.insights import GeminiWriter, Insights, InsightWriter
 from app.menu import load_menu
+from app.nlu.lexicon import INGREDIENTS
 from app.phones import mask_numbers, mask_phone
 from app.store import OrderRow, SampleOverflow, Store
 
@@ -36,6 +37,8 @@ class Dashboard:
         self.store = store
         self.key = secret(settings.dashboard_password)
         self.jury_key = secret(settings.dashboard_jury_password)
+        if self.jury_key and hmac.compare_digest(self.key, self.jury_key):
+            self.key = b""  # equal passwords: whoever knows one could sign the cookie of the owner
         self.attempts: deque[tuple[float, str]] = deque()
         self.menu = load_menu()
         writer: InsightWriter | None = None
@@ -46,7 +49,6 @@ class Dashboard:
         self.insights = Insights(writer)
 
     def passwords(self) -> list[tuple[Role, bytes]]:
-        """The jury first: with equal passwords nobody gets more rights than the jury."""
         both: list[tuple[Role, bytes]] = [("jury", self.jury_key), ("owner", self.key)]
         return [(role, key) for role, key in both if key]
 
@@ -179,6 +181,14 @@ class Sample:
 Data = Annotated[Sample, Depends()]
 
 
+ALLERGY = "Аллергия: "
+
+
+def known_allergy(note: str) -> str:
+    """A guest may have typed anything as an allergen: only foods from our own list are shown to the jury."""
+    return note if note.removeprefix(ALLERGY) in INGREDIENTS else ALLERGY + "указана гостем"
+
+
 def brief(o: OrderRow, now: datetime) -> dict[str, Any]:
     q = o.quote
     return dict(
@@ -222,7 +232,7 @@ def detail(number: int, s: Data) -> dict[str, Any]:
         messages = []
         hidden = {
             "address": "скрыт" if o.quote.address else None,
-            "operator_notes": [n for n in o.quote.operator_notes if n.startswith("Аллергия: ")],
+            "operator_notes": sorted({known_allergy(n) for n in o.quote.operator_notes if n.startswith(ALLERGY)}),
         }
     return (
         s.meta

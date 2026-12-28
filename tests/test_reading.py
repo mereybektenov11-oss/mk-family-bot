@@ -467,3 +467,23 @@ def test_daily_quota_is_told_from_the_quota_of_a_minute(period: str, wait: int) 
 def test_hyphenated_dish_is_no_street(text: str) -> None:
     ctx = NluContext()
     assert not private(text, ctx, rules.parse(text, ctx).intent)
+
+
+def test_a_manner_of_cooking_in_the_name_of_a_dish_and_the_quantity_stay() -> None:
+    chat = Chat()
+    chat.say("2 лагмана по узбекски можно?")
+    assert [(menu().get(line.item_id).name, line.qty) for line in chat.state.cart] == [("Лагман по-узбекски", 2)]
+    chat = Chat()
+    assert chat.say("2 лагмана").options
+    chat.say("Лагман по-узбекски")
+    assert [(menu().get(line.item_id).name, line.qty) for line in chat.state.cart] == [("Лагман по-узбекски", 2)]
+    assert rules.parse("хочу что-нибудь узбекское", NluContext()).intent.cuisine
+
+
+def test_the_model_cannot_exclude_a_food_that_nobody_named() -> None:
+    text = "сәлем! екі донер тауық етінен керек еді"
+    wish = {"action": "add", "dish_query": "донер", "quantity": 2, "exclude": ["говядина"]}
+    said = asyncio.run(understand(text, NluContext(), Says(**wish)))
+    assert not said.exclude and said.quantity == 2
+    wish = {"action": "add", "dish_query": "донер", "exclude": ["лук"]}
+    assert asyncio.run(understand("донер, лук туда не кладите", NluContext(), Says(**wish))).exclude == ["лук"]

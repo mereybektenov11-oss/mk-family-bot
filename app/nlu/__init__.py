@@ -212,8 +212,8 @@ CHANGES = {"quantity", "additive", "corrected", "replace", "dish_query", "time",
 
 
 def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: bool) -> dict[str, Any]:
-    from app.nlu.rules import partial, real_dish
-    from app.text import fold
+    from app.nlu.rules import ingredient, partial, real_dish
+    from app.text import fold, roots
 
     known = base.model_dump(exclude_defaults=True)
     patch = model.model_dump(exclude_defaults=True, exclude={"lang", "address", "option", "consent", "keep_only"})
@@ -226,6 +226,13 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
     if model.people and not base.people and partial(fold(text)):
         model = model.model_copy(update={"people": None})  # "у одного аллергия": the group stays
         patch.pop("people", None)
+    if model.exclude:  # an unwanted food has to be named, a wish for chicken does not exclude beef
+        said = {ingredient(word) or word for word in re.findall(r"\w+", fold(text))}
+        words = [word for word in model.exclude if {ingredient(fold(word)) or fold(word)} & said]
+        words = words or [word for word in model.exclude if roots(word) & roots(fold(text))]
+        model = model.model_copy(update={"exclude": words})
+        patch.pop("exclude", None)
+        patch |= {"exclude": words} if words else {}
     if model.yes_no and not may_answer(model, base, text, ctx):
         patch.pop("yes_no")
     if not ctx.has_cart:
