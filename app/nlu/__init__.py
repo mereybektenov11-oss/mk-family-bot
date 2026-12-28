@@ -402,6 +402,9 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if asked and base.address:
         unsure = not sure_address(base.address)
         update = {"address": address_only(base.address), "address_unsure": unsure}
+        if "аллерги" in text.lower():  # "Абая 15, у меня аллергия на орехи": both are kept
+            aside = parse(text, ctx.model_copy(update={"pending": []})).intent
+            update["allergies"] = list(dict.fromkeys([*base.allergies, *aside.allergies]))
         result.intent = base = base.model_copy(update=update)
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further

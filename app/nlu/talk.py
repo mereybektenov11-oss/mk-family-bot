@@ -209,8 +209,11 @@ _CHATTER = re.compile(
     r"|что|чего|какой|какая|какие|сколько|когда|почему|зачем|вы|вас|можно|подскажите|позже|потом"
     r"|аллерги\w*|убери|уберите)\b|^\s*без\b|\?"
 )
+# Whole words only: "Саламатова 12" and "Приветливая 5" are streets.
 _GREETING = re.compile(
-    r"^\s*(?:привет\w*|здравствуйте|здравствуй|салам\w*|сәлеметсіз бе|сәлем\w*|добрый (?:день|вечер))\b[\s,.!]*", re.I
+    r"^\s*(?:приветствую|привет(?:ик)?|здравствуйте|здравствуй|салам(?: алейкум)?|сәлеметсіз бе|сәлем"
+    r"|добрый (?:день|вечер))(?!\w)[\s,.!]*",
+    re.I,
 )
 # A question about a street, or "I will tell the address later": no address, although it has the word.
 _NOT_YET = re.compile(
@@ -269,10 +272,15 @@ def sure_address(text: str) -> bool:
     from app.nlu.rules import ADDRESS, HOUSE, STREET, find
     from app.text import fold
 
-    low = fold(address_only(text))
+    # the allergy said beside the address does not make it doubtful
+    low = fold(re.split(r"[,;.]\s*(?:у меня )?аллерги", address_only(text), maxsplit=1, flags=re.I)[0])
     if any(find(p, low) for p in (ADDRESS, STREET, HOUSE)) or place(address_only(text)) or _FLAT.search(text.lower()):
         return True
-    return bool(re.search(r"[^\W\d]{3,}[ -]\d", low)) and not _COUNTED.search(low)
+    return (
+        bool(re.search(r"[^\W\d]{3,}\s*[,-]?\s*\d|\bел\s*\d|\bе-?\d", low))
+        and not _COUNTED.search(low)
+        and not _FOOD & set(re.findall(r"\w+", low))
+    )
 
 
 def without_ingredient(text: str) -> str:

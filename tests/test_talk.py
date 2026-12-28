@@ -384,3 +384,22 @@ def test_a_leading_refusal_is_not_part_of_the_address() -> None:
     chat = at_the_address_question()
     ask(chat, "нет, Абая 15")
     assert chat.state.slots.address == "Абая 15"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Саламатова 12, кв 3", "Саламат Мұқашев көшесі 12", "Приветливая 5, подъезд 2", "Сәлемет 5, 12 пәтер",
+     "Саламатова 12", "Мангилик Ел 20", "Мангилик Ел 55/22", "Сарыарка, 12", "Е-10 7"],
+)  # fmt: skip
+def test_a_street_is_saved_at_once_and_whole(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address == text
+
+
+@pytest.mark.parametrize("text", ["Абая 15, у меня аллергия на орехи", "ЖК Лея, аллергия на арахис, кв 12"])
+def test_an_allergy_said_with_the_address_is_recorded(text: str) -> None:
+    chat = at_the_address_question()
+    ask(chat, text)
+    assert chat.state.slots.address == text
+    assert chat.state.slots.allergies
