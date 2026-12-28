@@ -1139,7 +1139,8 @@ class _Turn:
             if s.pending == ["dish_choice"] and not i.replace and i.yes_no != "no":
                 if len(s.deferred_choices) >= 8:
                     return self.offer(s.options, "dish_choice", "dish_choice")
-                if i.additive or not self.same_dish(i.dish_query):
+                more = i.additive or {"и", "тоже", "еще", "тагы"} & set(i.choice_words)
+                if more or not self.same_dish(i.dish_query):
                     s.deferred_choices.append(s.options)
                 s.options = []
                 s.pending = []

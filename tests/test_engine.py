@@ -545,3 +545,55 @@ def test_refused_allergen_is_remembered(text: str) -> None:
             chat.say(said)
         chat.say(text)
         assert chat.state.slots.allergies == ["рыба"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["бас тартамын, балыққа аллергия бар", "не надо ничего, аллергия на рыбу", "бәрін алып тастаңыз, балыққа аллергия"],
+)
+def test_order_is_cancelled_because_of_an_allergy(text: str) -> None:
+    chat = Chat()
+    chat.say("бешбармак на 2 персоны")
+    chat.say("нет")
+    assert chat.say(text).kind == "cancelled" and not chat.state.cart
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "первый вариант слишком дорогой",
+        "вариант 1 или 2",
+        "нұсқа 2 адамға",
+        "второй вариант подешевле",
+        "вариант 1 и ещё плов",
+        "квартира номер 2",
+    ],
+)
+def test_a_number_of_an_option_is_not_always_a_choice(text: str) -> None:
+    chat = Chat()
+    chat.say("Нас двое, хотим азиатское, до 7 000 ₸")
+    chat.say(text)
+    assert not chat.state.cart
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "у меня аллергия на орехи, у жены на рыбу",
+        "аллергия на орехи, ещё у двоих на рыбу",
+        "аллергия на орехи. У двоих на рыбу.",
+        "один с аллергией на орехи, двое на рыбу",
+        "у двух девушек аллергия на рыбу, у одного парня на орехи",
+    ],
+)
+def test_second_allergy_is_not_lost(text: str) -> None:
+    chat = Chat()
+    chat.say(text)
+    assert set(chat.state.slots.allergies) == {"орехи", "рыба"} and not chat.state.cart
+
+
+def test_another_dish_after_a_refused_one() -> None:
+    chat = Chat()
+    chat.say("плов")
+    reply = chat.say("плов не надо, лагман")
+    assert reply.kind == "dish_choice" and all("агман" in o.lines[0].name for o in reply.options)

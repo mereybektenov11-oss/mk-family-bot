@@ -17,7 +17,7 @@ ADDRESS = (
     r"адрес)(?:[.:] ?| ).+?(?=,\s*(?:карт|налич|каспи|kaspi|завтра|сейчас|через|к \d|на \d)|$)"
 )
 HOUSE = r"(?!через)[а-я]{3,} \d{1,3}[а-я]?(?:, ?| )\d{1,3}"  # "Сынак 4, 18": street, house, flat
-ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город\w*|кала сырты\w*"
+ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город(?:ом|у)?|кала сырты\w*"
 CITY = r"город[аеу]?|кала(?:да|га|сы\w*|нын|дан)?(?:мын|мыз|мин|миз)?(?: (?:ишинде|озинде))?"
 # "That is all": ends the choice and goes on to the details.
 DONE = (
@@ -64,19 +64,21 @@ def chosen(short: str, sets: bool) -> int | None:
     return picked[0]
 
 
+DOUBTS = (  # a judgement, a comparison, one more wish or a count: the number alone does not settle it
+    r"не|нет|емес|жок|кроме|или|чем|и|еще|плюс|тагы|баска|друг\w*|\w*дорог\w*|\w*деше\w*|плох\w*|кымбат\w*|арзан\w*|"
+    r"порци\w*|шт\w*|дана|человек\w*|адам\w*|квартир\w*|кв|дом\w*|подъезд\w*|этаж\w*"
+)
+
+
 def pointed(s: str, sets: bool) -> int | None:
     """ "Мне нравится где воккер, под номером два", "2, который с водой": a number that names an option."""
-    if find("не|нет|емес|жок|кроме", s) or "?" in s:
+    if "?" in s or find(DOUBTS, s):
         return None
     words = "|".join(lex.NUMBERS)
-    found = [m[1] for m in re.finditer(rf"(?:номер\w*|вариант\w*|нуска\w*|№) ?(\d|{words})(?!\w)", s)]
+    found = [m[1] for m in re.finditer(rf"(?<!\w)(?:под )?номер(?:ом)? (\d|{words})(?=\W*$)", s)]
     if sets:
-        found += [m[1] for m in re.finditer(r"^\W*([1-5])(?:,| -) ?(?:котор|где|там|тот|с )", s)]
-        found += [
-            str(i)
-            for i, p in enumerate(ORDINAL, 1)
-            if re.search(rf"(?<!\w)(?:{p}),? (?:котор|где|тот|вариант|нуска)", s)
-        ]
+        found += [m[1] for m in re.finditer(r"^\W*([1-5]),? (?:котор\w*|где|там где|тот) ", s)]
+        found += [str(i) for i, p in enumerate(ORDINAL, 1) if re.search(rf"^\W*(?:{p}),? (?:котор\w*|где|тот) ", s)]
     picked = {int(n) if n.isdecimal() else lex.NUMBERS[n] for n in found}
     return picked.pop() if len(picked) == 1 and max(picked) <= 5 else None
 
@@ -442,7 +444,7 @@ CANCEL = (
     r"болдырма\w* (?:ак )?кой\w*|барин алып таста\w*|не (?:надо|нужно) (?:уже )?ничего(?: готов\w*)?"
 )
 SERVICE_WORD = (
-    r"(?:картон|пакет|накладн|клиент|кусоч|чек|остав|остальн|закрыва|персон|отдел|офис|команд|цифр|клад|сходят|адрес|косыл|салын)\w*|"
+    r"(?:картон|пакет|накладн|клиент|кусоч|чек|остав|остальн|закрыва|персон|отдел|офис|команд|цифр|клад|сходят|адрес|косыл|салын|парн|девуш|мужчин|женщин|супруг|подруг)\w*|"
     r"тоже|вместо|дал|тура|ровно|солай|жаксы|даете|"
     + PAYMENT
     + "|"
@@ -682,11 +684,11 @@ def amounts(s: str) -> str:
     return s
 
 
-EATERS = r"(?:одно(?:го|й)|двоих|троих|четверых|пятерых|двух|трех|\d+)"
+EATERS = r"(?:одно(?:го|й)|двоих|троих|четверых|[а-я]+ерых|двух|трех|\d+)"
 PERSON = r"(?:гост\w*|человек\w*|коллег\w*|друз\w*|девушк\w*)"
 WITH_DIET = r"(?:с аллерг\w*|аллерги\w*|вегетариан\w*|веган\w*|не (?:ест|едят)|ет жемейди)"
 SOME = (  # "у одного гостя аллергия": a part of the group, not how many will eat
-    rf"у {EATERS}(?: {PERSON}| из \w+)?|(?:один|одна|одного|двое|трое|четверо|\d+) из (?:нас|них|\w*гост\w*|коллег\w*|друзей)|"
+    rf"у {EATERS}(?: {PERSON}| из \w+)?|(?:один|одна|одного|двое|трое|четверо|(?<!нас )\d+) из (?:нас|них|\w*гост\w*|коллег\w*|друзей)|"
     rf"(?:один|одна|одного)(?: {PERSON})?(?= {WITH_DIET})|"
     r"(?:бир|еки|уш|торт|бес|\d+) (?:адамда|адамнын|конакта|конактын|кисиде|кисинин)|(?:биреуи|екеуи|ушеуи)(?:нде|нин|нын)?"
 )
@@ -1102,9 +1104,14 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         if name not in target and len(target) < 10 and name not in ("разницы", "острого", "скидки", "скидок"):
             target.append(name)
 
-    if told := find(ALLERGY, s):  # "у одного аллергия на орехи, у двоих на рыбу": one list
-        more = rf"(?<!\w)(?:а )?у {EATERS}(?: {PERSON})? на(?= \w)"
-        s = s[: told.end()] + re.sub(more, lambda m: " " * len(m[0]), s[told.end() :])
+    heard: list[str] = []
+    if (told := find(ALLERGY, s)) and not find(SWAP, s) and not find(HEALTHY, s):
+        # "у меня аллергия на орехи, у жены на рыбу": every food named this way counts, a false alarm is no harm
+        for m in re.finditer(r"(?<!\w)(?:на|непереносимост\w*) (?:\w+ )?(\w+)", s[told.start() :]):
+            words = m[0].split()[1:]
+            for word in words:
+                if ingredient(word):
+                    heard.append(word)
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
@@ -1125,7 +1132,9 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             known = any(re.fullmatch(p, extra[1]) for p in lex.INGREDIENTS.values())
             # An allergen we do not know must still reach the operator: only a new clause ends the list.
             alone = re.match(r"\s*(?:[,.!?]|и\s|$)", s[extra.end() :])
-            if not known and (target is not intent.allergies or not alone or extra[1] in lex.STOP):
+            if not known and (
+                target is not intent.allergies or not alone or extra[1] in lex.STOP or extra[1] in lex.NUMBERS
+            ):
                 break
             record(extra[1], target)
             end = extra.end()
@@ -1137,6 +1146,10 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             continue  # a polite verb ending, "аласыз"
         record(m[1], intent.exclude)
         s = mask(s, m)
+    for word in heard:
+        record(word, intent.allergies)
+        s = re.sub(rf"(?<!\w){word}(?!\w)", " " * len(word), s)
+    intent.exclude = [name for name in intent.exclude if name not in intent.allergies or not heard]
     return s
 
 
@@ -1737,7 +1750,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
             s = mask(s, m)
     s = re.sub(r"\b(?:дал|тура|ровно)\b", lambda m: " " * len(m[0]), s)
     if m := find(
-        r"не (?:в|к|на) \d{1,2}(?::\d\d)?(?: час\w*)?,? а(?= (?:в|к|на) )|\d{1,2}(?::\d\d)?-?(?:га|ге|ка|ке|да|де|та|те) емес",
+        r"не (?:в|к|на) \d{1,2}(?::\d\d)?(?: час\w*)?,? а(?= (?:в|к|на) )|\d{1,2}(?::\d\d)?-?(?:га|ге|ка|ке|да|де|та|те) емес|\d{1,2}:\d\d емес",
         s,
     ):
         s = mask(s, m)  # "не в 19, а в 21"
@@ -1837,7 +1850,9 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         )
         editing = bool(intent.replace or "remove" in commands or find(SWAP, whole) or intent.corrected)
         repeating = bool("confirm" in ctx.pending and find(AGREE, whole))
-        refusing = bool(intent.yes_no == "no" and find(r"не (?:надо|беру|хочу|нуж\w*)|алмай\w*|коспа\w*", whole))
+        refusing = bool(intent.yes_no == "no" and find(r"не (?:надо|беру|хочу|нуж\w*)|алмай\w*|коспа\w*", whole)) and (
+            refused(whole, True) == whole  # "плов не надо, лагман": one dish is refused, another is asked for
+        )
         protected = bool(ctx.has_cart or ctx.pending)
         if (repaired and (detail or (protected and not marked))) or (
             protected
@@ -1863,12 +1878,12 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         cart_count(whole, intent)
     if intent.corrected:
         intent.people = None
-    if intent.option and intent.dish_query and pointed(whole, "proposal" in ctx.pending):
-        intent.dish_query, intent.also = None, []  # the dish only describes the option
+    if intent.option and pointed(whole, "proposal" in ctx.pending):
+        intent.dish_query, intent.also, intent.address = None, [], None  # the dish only describes the option
     if (
         "cancel" in commands
-        and (intent.allergies or intent.exclude)
-        and not find(r"заказ\w*|тапсырыс\w*|отмен\w*", whole)
+        and (food := find(r"(?:бар|барын|косылган)(?: \w+)? барин алып таста\w*", whole))
+        and not (find(CANCEL + "|" + COMMANDS["cancel"], mask(whole, food)))
     ):
         commands.discard("cancel")  # "жаңғақ барын бәрін алып тастаңыз" is about the food, not the order
     if not ctx.has_cart and not intent.dish_query and (intent.allergies or intent.exclude):
