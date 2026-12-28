@@ -7,6 +7,7 @@ retried and there are no read receipts here.
 import hmac
 import json
 import logging
+import re
 from collections.abc import Sequence
 from datetime import datetime
 
@@ -29,6 +30,10 @@ SERVICE_WORDS = {"START", "NEW KEY"}  # commands to the sandbox itself, an answe
 def hook_token(key: str) -> str:
     """The sandbox does not sign webhooks, so the address holds a secret made from the key."""
     return hmac.digest(key.encode(), b"d360-webhook", "sha256").hex()[:40]
+
+
+def hide_token(text: str) -> str:
+    return re.sub(rf"({PATH})[^/?\s\"']+", r"\1[hidden]", text)
 
 
 class D360Client:
@@ -54,7 +59,9 @@ class D360Client:
         if response.status_code == 429:
             log.warning("360dialog: the sandbox limit of 25 messages is reached")
         else:
-            log.warning("360dialog HTTP %s %s", response.status_code, _safe(json.dumps(data)[:300], self._key))
+            log.warning(
+                "360dialog HTTP %s %s", response.status_code, _safe(hide_token(json.dumps(data)), self._key)[:300]
+            )
         return response.status_code, {}
 
     async def set_webhook(self, public_url: str) -> bool:

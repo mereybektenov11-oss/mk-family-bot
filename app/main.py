@@ -25,12 +25,12 @@ MAX_BODY = 16_384
 
 
 class HideQuery(logging.Filter):
-    """Meta sends the verify token in the query string, the access log must not keep it."""
+    """Meta sends the verify token in the query string, the 360dialog address ends with a secret: keep both out."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple) and len(record.args) == 5:
             client, method, path, *rest = record.args
-            record.args = (client, method, str(path).split("?")[0], *rest)
+            record.args = (client, method, d360.hide_token(str(path).split("?")[0]), *rest)
         return True
 
 

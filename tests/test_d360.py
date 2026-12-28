@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any
 
 import httpx
@@ -8,7 +9,7 @@ from pydantic import SecretStr
 
 from app.channels.d360 import PATH, D360Client, hook_token
 from app.domain import Button
-from app.main import create_app
+from app.main import HideQuery, create_app
 from app.service import Bot
 from app.store import Store
 from tests.helpers import menu
@@ -120,3 +121,18 @@ def test_long_text_is_split_without_buttons() -> None:
     sandbox = Sandbox()
     asyncio.run(sandbox.client.send_text({"to": PHONE}, "a" * 3000 + "\n" + "b" * 3000, [Button(id="1", title="1")]))
     assert [len(body["text"]["body"]) for _, body in sandbox.sent] == [3000, 3000]
+
+
+def test_secret_address_stays_out_of_the_logs(caplog: pytest.LogCaptureFixture) -> None:
+    import asyncio
+
+    args = ("1.2.3.4", "POST", URL + "?a=1", "1.1", 200)
+    record = logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d', args, None)
+    assert HideQuery().filter(record) and record.getMessage().count(PATH + "[hidden]") == 1
+    assert hook_token(KEY) not in record.getMessage()
+
+    refused = {"detail": "x" * 250 + f" bad url https://bot.example{URL}", "key": KEY}
+    client = D360Client(KEY, httpx.MockTransport(lambda _: httpx.Response(400, json=refused)))
+    asyncio.run(client.set_webhook("https://bot.example"))
+    assert "360dialog HTTP 400" in caplog.text
+    assert hook_token(KEY)[:8] not in caplog.text and KEY not in caplog.text
