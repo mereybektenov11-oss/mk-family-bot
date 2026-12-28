@@ -337,3 +337,32 @@ def test_heat_answer_does_not_look_like_a_changed_order() -> None:
     chat.state.cart[0].qty = 2
     reply = chat.say("а острое там есть?")
     assert "1 ×" not in reply.text
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "а позвоните за 10 минут?",
+        "а можете позвонить за 15 минут?",
+        "можно позвонить за 10 минут до доставки?",
+        "10 минут бұрын қоңырау шалыңыз",
+        "10 минут бұрын хабарласасыз ба?",
+        "а приборы положите?",
+        "а салфетки положите?",
+    ],
+)
+def test_a_request_put_as_a_question_reaches_the_staff_and_keeps_the_time(said: str) -> None:
+    chat = quoted()
+    first = chat.state.quote
+    reply = chat.say(said, LATER)
+    assert reply.kind != "fallback", reply.text
+    assert chat.state.quote and first and chat.state.quote.slot == first.slot, reply.text
+    assert any(note.startswith("Просьба гостя") for note in chat.state.operator_notes), reply.text
+    assert chat.state.pending == ["confirm"] and not chat.orders
+
+
+@pytest.mark.parametrize("said", ["а привезите через 40 минут?", "а через 2 часа можно?"])
+def test_a_new_time_put_as_a_question_is_still_a_time(said: str) -> None:
+    chat = quoted()
+    chat.say(said, LATER)
+    assert not any(note.startswith("Просьба гостя") for note in chat.state.operator_notes)

@@ -1687,7 +1687,7 @@ KITCHEN = (
 SERVICE = (
     r"прибор\w*|салфет\w*|вилк\w*|ложк\w*|палочк\w*|(?:по|пере)?звон\w*|наберите|упак\w*|сдач\w*|опазд\w*|задерж\w*|"
     r"двер\w*|побыстре\w*|поскоре\w*|быстре\w*|скоре\w*|горяч\w*|конырау|звандан\w*|майлык\w*|касык\w*|шанышкы\w*|"
-    r"тез(?:ирек)?|кешик\w*|ыстык\w*"
+    r"тез(?:ирек)?|кешик\w*|ыстык\w*|хабарлас\w*"
 )
 STAFF = KITCHEN + "|" + SERVICE + r"|отдельно|болек\w*"
 MINUTES = r"(?:\d{1,2}|" + "|".join(lex.NUMBERS) + r") мин\w*"
@@ -1700,6 +1700,8 @@ REQUEST = "|".join(
         rf"(?:по|пере)?звоните (?:мне )?за {MINUTES}(?: до (?:приезда|доставки))?",
         r"(?:по|пере)?звоните(?: мне)?,? (?:когда|как) (?:приедете|подъедете|будете (?:рядом|на месте|у подъезда))",
         rf"пусть (?:курьер )?(?:по|пере)?звон\w* за {MINUTES}",
+        rf"(?:можете|сможете|можно)(?: ли)?(?: вы)?(?: пожалуйста)? (?:по|пере)?звонить(?: мне)? за {MINUTES}(?: до (?:приезда|доставки))?",
+        rf"{MINUTES} бурын (?:конырау шалыныз(?:дар)?|конырау шаласыз ба|хабарласыныз(?:дар)?|хабарласасыз ба)",
         r"не звоните(?: в (?:дверь|домофон))?",
         rf"(?:положите |и |еще ){{0,2}}{CUTLERY}(?: и {CUTLERY})?(?: положите)?(?: не забудьте)?|не забудьте {CUTLERY}(?: и {CUTLERY})?",
         rf"{CUTLERY} не (?:нужны|надо|кладите)|без {CUTLERY}|не кладите {CUTLERY}",
@@ -1742,7 +1744,8 @@ def remark(text: str) -> tuple[str, str, bool]:
             joined.append((said, s))
     lead = r"(?:(?:и|а|но|только|пожалуйста) )*"
     polite = r"(?: (?:пожалуйста|спасибо|рахмет))?"
-    asked = [said for said, s in joined if re.fullmatch(rf"{lead}(?:{REQUEST}){polite}", s)]
+    # "а приборы положите?" is a request too: left unread, its "за 10 минут" would move the delivery time.
+    asked = [said for said, s in joined if re.fullmatch(rf"{lead}(?:{REQUEST}){polite}", s.rstrip(" ?"))]
     others = [(said, s) for said, s in joined if said not in asked]
     if asked and all(re.fullmatch(rf"{lead}(?:{AGREED})", s) for _, s in others) and "?" not in text:
         return ", ".join(said for said, _ in others), clean(asked), True
