@@ -143,7 +143,8 @@ def test_the_model_still_checks_allergies_of_a_two_part_command() -> None:
 
 
 class Listens:
-    heard: list[str] = []
+    def __init__(self) -> None:
+        self.heard: list[str] = []
 
     async def extract(self, text: str, ctx: NluContext) -> Intent:
         self.heard.append(text)
