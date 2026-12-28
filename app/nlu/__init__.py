@@ -68,7 +68,7 @@ HONORIFICS = ("хана ", "хан ", "батыра ", "батыр ", "би ", "
 
 
 CONTACT = re.compile(
-    r"\b(?:номер\w*|телефон\w*|тел)\b\D{0,12}\d{4}|\b(?:инстаграм|инста|телеграм|телеграмм|instagram|telegram)\w*|"
+    r"\b(?:номер\w*|телефон\w*|тел)\b\D{0,12}\d(?:[\s().-]*\d){3}|\b(?:инстаграм|инста|телеграм|телеграмм|instagram|telegram)\w*|"
     r"\b(?:у|возле|напротив) [а-я]{3,}(?:ского|ова|ева)\b"  # "жду у маяковского"
 )
 
@@ -77,7 +77,9 @@ def dictated(s: str) -> bool:
     """A phone in words: six numbers in a row or more."""
     run = 0
     for word in re.findall(r"\w+", s):
-        run = run + 1 if spelled(word) or word.isdecimal() else 0
+        if word in ("и", "плюс"):
+            continue
+        run = run + 1 if spelled(word) or word.isdecimal() or word in ("ноль", "нол", "ноля", "нуль", "жуз") else 0
         if run >= 6:
             return True
     return False

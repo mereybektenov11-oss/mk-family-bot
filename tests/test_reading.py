@@ -142,7 +142,18 @@ def test_meter_moves_to_the_spare_model_and_keeps_a_reserve() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["погоди", "давайте попозже", "сомневаюсь", "посмотрим", "отложим", "иә кейінірек", "тоқта", "..."],
+    [
+        "погоди",
+        "давайте попозже",
+        "сомневаюсь",
+        "посмотрим",
+        "отложим",
+        "иә кейінірек",
+        "тоқта",
+        "тоқтап тұрыңыз",
+        "тоқташы",
+        "...",
+    ],
 )
 def test_model_cannot_turn_a_delay_into_a_consent(text: str) -> None:
     assert read(text, ["confirm"], action="answer", yes_no="yes").yes_no != "yes"
