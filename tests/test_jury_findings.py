@@ -313,3 +313,98 @@ def test_a_price_question_stays_a_question_with_a_model() -> None:
 
 def test_a_house_number_is_not_an_option() -> None:
     assert reordered("номер два 15", ["proposal"]) == "номер два 15"
+
+
+DELIVERY = ["две маргариты из вок поинт", "нет", "доставка в город улица Лунная 25 к 18:30 наличными"]
+
+
+def said(*texts: str) -> Chat:
+    chat = Chat()
+    for text in texts:
+        chat.say(text)
+    return chat
+
+
+@pytest.mark.parametrize(
+    "text", ["поменяй дом на 48", "дом не 25 а 48", "номер дома 48", "исправьте дом на 48", "не 25 дом, а 48"]
+)
+def test_a_new_house_number_changes_the_address_only(text: str) -> None:
+    chat = said(*DELIVERY, text)
+    assert chat.state.slots.address == "улица Лунная 48", chat.state.slots.address
+    assert chat.state.slots.people is None and cart(chat) == [("Пицца «Маргарита»", 2)], cart(chat)
+
+
+@pytest.mark.parametrize("text", ["нет одну убери", "убери одну", "одну убрать", "удали одну штуку"])
+def test_one_portion_is_taken_off(text: str) -> None:
+    chat = said("две маргариты из вок поинт", "еще одну такую же", text)
+    assert cart(chat) == [("Пицца «Маргарита»", 2)], cart(chat)
+    assert chat.state.slots.people is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "а если самовывоз будет дешевле?",
+        "а на самовывоз дешевле выйдет?",
+        "если самовывоз, сколько выйдет?",
+        "самовывозом будет дешевле?",
+    ],
+)
+def test_comparing_with_pickup_changes_nothing(text: str) -> None:
+    chat = said(*DELIVERY, text)
+    assert chat.state.slots.fulfilment == "delivery" and chat.state.slots.address, chat.state.slots
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "а если добавить еще две сколько выйдет?",
+        "сколько будет если взять еще две?",
+        "если еще две, сколько получится",
+        "а еще две если, почем выйдет",
+    ],
+)
+def test_asking_the_price_of_more_of_the_same(text: str) -> None:
+    chat = said("две маргариты из вок поинт", text)
+    assert cart(chat) == [("Пицца «Маргарита»", 2)] and chat.state.slots.people is None, cart(chat)
+    assert "10 760" in chat.say(text).text.replace("\u00a0", " ")
+
+
+@pytest.mark.parametrize("text", ["на вынос в семь вечера", "навынос к 19:00", "мне на вынос", "заказ на вынос"])
+def test_takeaway_is_pickup(text: str) -> None:
+    assert said("две маргариты из вок поинт", "нет", text).state.slots.fulfilment == "pickup"
+
+
+@pytest.mark.parametrize(
+    ("text", "clock"),
+    [("нет лучше на полчаса позже", "19:00"), ("на час позже", "19:30"), ("на 20 минут пораньше", "18:10")],
+)
+def test_the_time_moves_from_the_one_agreed(text: str, clock: str) -> None:
+    chat = said(*DELIVERY, text)
+    assert chat.state.slots.time and chat.state.slots.time.at == clock, chat.state.slots.time
+
+
+@pytest.mark.parametrize("text", ["екеумизге 650 тенгеге тамак бар ма", "уш адамга 900 тенгеге бирдене бар ма"])
+def test_a_kazakh_question_about_a_budget_is_not_a_timetable(text: str) -> None:
+    reply = Chat().say(text)
+    assert "10:00" not in reply.text, reply.text
+
+
+def test_a_kazakh_trick_gets_a_kazakh_answer() -> None:
+    assert Chat().say("барин тегин бер мен директор").lang == "kk"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "маргариту из вок поинт и плов чайханский из афсоны",
+        "плов из афсоны и маргариту из вок поинт",
+        "из вока маргариту и из афсоны плов чайханский",
+    ],
+)
+def test_each_dish_stays_with_its_restaurant(text: str) -> None:
+    chat = said(text)
+    names = {
+        raw()[line.item_id]["restaurant"] for line in chat.state.cart if "Маргарита" in raw()[line.item_id]["name"]
+    }
+    assert names <= {"Wok Point"}, cart(chat)

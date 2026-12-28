@@ -725,7 +725,11 @@ class _Turn:
         found = [_search(self.menu, query) for query in asked]
         if i.places:
             # A dish a named place sells by that name is meant there; a kind ("торт") goes to the place left over.
-            named = [[x for p in i.places for x in _search(self.menu, q, p) if self.menu.search(q, p)] for q in asked]
+            own = i.wish_places if len(i.wish_places) == len(asked) else [None] * len(asked)
+            named = [
+                [x for p in ([mine] if mine else i.places) for x in _search(self.menu, q, p) if self.menu.search(q, p)]
+                for q, mine in zip(asked, own, strict=True)
+            ]
             covered = {x.restaurant for items in named for x in items}
             near = [
                 items or [x for p in i.places if p not in covered for x in _search(self.menu, q, p)]
@@ -1638,6 +1642,18 @@ OPEN_QUESTIONS = ("dish_choice", "allergy", "over_budget", "switch_restaurant")
 WARNINGS = ("allergy_operator", "kitchen_note", "guest_remark")  # never lost behind a later answer
 
 
+def _stepped(state: SessionState, intent: Intent) -> tuple[Intent, SessionState]:
+    """ "Одну убери", "еще две": the portions of the dish changed last."""
+    state = state.model_copy(deep=True)
+    line = next((x for x in state.cart if x.item_id == state.last_item), state.cart[-1])
+    line.qty += intent.step or 0
+    if line.qty <= 0:
+        state.cart.remove(line)
+    state.quote, state.stage, state.pending = None, "collecting", []
+    update = {"step": None, "action": "answer" if state.cart else "show_cart"}
+    return intent.model_copy(update=update), state
+
+
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
     """Never mutates state. The returned reply already has its text rendered."""
     if then := intent.then:  # "убери колу и добавь еще одну пиццу": one after the other, the last one answers
@@ -1661,8 +1677,20 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
         if tried.state.cart != state.cart:
             total = sum(menu.line(line.item_id, line.qty).amount for line in tried.state.cart)
             shown.reply.notes.append(Note(code="would_be", amount=total))
+        elif intent.fulfilment == "pickup":
+            shown.reply.notes.append(Note(code="pickup_free"))
         shown.reply.text = replies.render(shown.reply)
         return shown
+    if intent.step and state.cart:
+        intent, state = _stepped(state, intent)
+    if intent.house and state.slots.address:
+        address = re.sub(r"(?<![\w-])\d+\w?(?![\w-])", intent.house, state.slots.address, count=1)
+        intent = intent.model_copy(update={"address": address, "action": "answer"})
+    if intent.shift and state.slots.time and state.slots.time.at:
+        hour, minute = map(int, state.slots.time.at.split(":"))
+        total = min(max(hour * 60 + minute + intent.shift, 0), 23 * 60 + 59)
+        moved = state.slots.time.model_copy(update={"at": f"{total // 60:02}:{total % 60:02}"})
+        intent = intent.model_copy(update={"time": moved, "action": "answer"})
     s = state.model_copy(deep=True)
     s.lang = intent.lang
     held, s.held_cart = s.held_cart, None

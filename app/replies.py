@@ -799,6 +799,13 @@ class _Text:
         out: list[str] = []
         allergy = ""
         repeated = self.r.kind == "details" and not self.d.get("cart_changed", True)
+        if self.notes("pickup_free"):
+            out.append(
+                tr(
+                    "При самовывозе доставка не платится. Чтобы переключить, напишите «самовывоз».",
+                    "Алып кетсеңіз, жеткізу ақысы жоқ. Ауыстыру үшін «самовывоз» деп жазыңыз.",
+                )
+            )
         for n in self.notes("would_be"):
             out.append(
                 tr(

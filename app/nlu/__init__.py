@@ -435,6 +435,9 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         or said
         or base.then
         or base.what_if
+        or base.step
+        or base.house
+        or base.shift
         or hidden
         or (result.confident and trivial(text, base, ctx))
     ):
@@ -455,6 +458,10 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
                 "allergy_only",
                 "not_allergic",
                 "town",
+                "house",
+                "step",
+                "shift",
+                "wish_places",
             )
         }
         if base.hold:

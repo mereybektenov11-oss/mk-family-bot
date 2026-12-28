@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Literal
 
-from app.domain import SPICE, UNNAMED, Action, DishWish, Intent, Lang, TimeWish
+from app.domain import SPICE, UNNAMED, Action, DishWish, Intent, Lang, RestaurantName, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
@@ -260,7 +260,7 @@ RU_WORDS = (
 )
 GREETING = r"ты кто|кто ты|вы кто|что (?:ты |вы )?умее\w*|привет\w*|здравствуй\w*|добрый (?:день|вечер)|салем\w*"
 KK_WORDS = (
-    r"палау|кешк[еи]|маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
+    r"тегин|палау|кешк[еи]|маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
     r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен\w*|бола ма|болсын|бер(?:уге|ейин|есиз\w*)|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
     r"бар|тауык\w*|балык\w*|кос(?:ыныз|а салы\w*)|бер(?:иниз|ши)|кайда|кашан|калайсыз\w*|бизге|ушин|"
@@ -1849,6 +1849,7 @@ UNWANTED = re.compile(
 def reordered(text: str, pending: Sequence[str]) -> str:
     """The same wish in the order the readers know: no number is left to be taken for a count of something else."""
     text = thousands(text)
+    text = re.sub(r"(?i)\bна ?вынос\b", "самовывоз", text)
     text = UNWANTED.sub(lambda m: "без " + GENITIVE_FOOD[(m["a"] or m["b"] or m["c"]).lower()], text)
     text = re.sub(r"(?i)(?<!сэндвич-)\b(?:курин\w+ донер\w*|донер\w* курин\w+)", "донер из курицы", text)
     values = lex.AMOUNTS | lex.NUMBERS
@@ -1891,6 +1892,55 @@ def reordered(text: str, pending: Sequence[str]) -> str:
             text,
         )
     return text
+
+
+HOUSE_CHANGE = re.compile(
+    r"(?:(?:поменя|измени|исправ)\w* (?:номер )?дома? на|(?:номер )?дома? не \d+\w?,? а|номер дома(?: на)?|"
+    r"не \d+\w? дом\w*,? а) (\d{1,4}[а-я]?)(?!\w)"
+)
+FEWER = r"(?:убери\w*|убрать|удали\w*)"
+PORTIONS = r"(одну|одна|один|1|две|два|2|три|3)(?: порци\w*| штук\w*)?"
+ONE_OFF = re.compile(rf"(?:нет,? )?(?:{PORTIONS} {FEWER}|{FEWER} {PORTIONS})[.! ]*")
+ONE_MORE = re.compile(rf"еще {PORTIONS}(?!\w)")
+ASKS_PRICE = r"если.*(?:сколько|почем|дешевле)\b.*|(?:сколько|почем)\b.*если.*|.*если.*дешевле.*|.*дешевле (?:будет|выйдет).*|.*(?:будет|выйдет) дешевле.*"
+SHIFT = re.compile(r"на (полчаса|час|\d{1,3} минут\w*|\d час\w*) (?:по)?(позже|раньше)")
+
+
+def corrections(s: str, intent: Intent, ctx: NluContext) -> str:
+    """Short changes of what is already agreed: a house number, portions, the time. Their numbers count nothing else."""
+    if m := HOUSE_CHANGE.search(s):
+        intent.house = m[1]
+        s = mask(s, m)
+    if m := SHIFT.search(s):
+        said = m[1].split()
+        minutes = (
+            30
+            if said[0] == "полчаса"
+            else 60
+            if said == ["час"]
+            else int(said[0]) * (60 if said[1].startswith("час") else 1)
+        )
+        intent.shift = minutes if m[2] == "позже" else -minutes
+        s = mask(s, m)
+    if ctx.has_cart and (m := ONE_OFF.fullmatch(s.strip())):
+        word = m[1] or m[2]
+        intent.step = -(int(word) if word.isdecimal() else lex.NUMBERS[word])
+        s = " " * len(s)
+    return s
+
+
+def places_of(s: str, queries: list[str]) -> list[RestaurantName | None]:
+    """ "X из вока и Y из афсоны": which restaurant was named beside which dish."""
+    found: list[RestaurantName | None] = []
+    for query in queries:
+        stem = re.escape(fold(query).split()[0][:5])
+        near = [
+            name
+            for name, alias in lex.RESTAURANTS.items()
+            if re.search(rf"{stem}\w*(?: (?!и )\w+)?? (?:из|от) (?:{alias})|(?<!\w)(?:из|от) (?:{alias}) {stem}", s)
+        ]
+        found.append(near[0] if len(near) == 1 else None)
+    return found
 
 
 def warned(first: Intent, second: Intent) -> None:
@@ -2317,6 +2367,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         s = mask(s, m)  # "не в 19, а в 21"
     if ctx.pending == ["confirm"] and (m := find(r"не (?:сейчас|прямо сейчас)|казир емес", s)):
         s = mask(s, m)  # a delay of the answer, not a new time
+    s = corrections(s, intent, ctx)
     s = timing(s, intent, ctx)
     if ctx.pending == ["allergy"]:
         s = allergy_answer(s, intent, "?" in text)
@@ -2643,12 +2694,25 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.kids_unclear = True
     if intent.action == "show_cart" and intent.time and intent.time.model_fields_set == {"asap"}:
         intent.time = None  # "сколько с меня сейчас" asks for the sum, not for a delivery now
-    if (
-        ctx.has_cart
-        and intent.dish_query
-        and find(r"если.*(?:сколько|почем)\b.*|(?:сколько|почем)\b.*если.*", fold(text))
-    ):
-        intent.what_if, intent.action, intent.additive = True, "add", True
+    if ctx.has_cart and find(ASKS_PRICE, fold(text)):
+        if more := ONE_MORE.search(fold(text)):
+            intent.what_if = True
+            if not intent.dish_query:
+                intent.step = int(more[1]) if more[1].isdecimal() else lex.NUMBERS[more[1]]
+                intent.action, intent.people, intent.quantity = "answer", None, None
+            else:
+                intent.action, intent.additive = "add", True
+        elif intent.dish_query and find(r"сколько|почем", fold(text)):
+            intent.what_if, intent.action, intent.additive = True, "add", True
+        elif intent.fulfilment:
+            intent.what_if = True
+    if intent.step:
+        intent.people = intent.quantity = None
+    if len(intent.places) > 1 and intent.dish_query:
+        queries = [intent.dish_query, *(wish.query for wish in intent.also)]
+        intent.wish_places = places_of(fold(text), queries)
+    if intent.action == "info" and intent.budget_kzt and intent.people and not intent.inquiry:
+        intent.action = "recommend"  # "is there food for two for 650?" asks for an offer, not for opening hours
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)
