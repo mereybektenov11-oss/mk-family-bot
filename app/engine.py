@@ -983,8 +983,9 @@ class _Turn:
         if i.bad_people:
             i.people = i.children = None  # whatever else was read from that number
             self.note("bad_people")
-            if a == "unknown":
-                a = i.action = "recommend"
+            # Nothing is offered before the number is known: the next message must be read as the answer.
+            s.pending, r.questions = ["people"], ["people"]
+            return self.finish("question")
         old = x.model_copy(deep=True)
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
