@@ -170,20 +170,24 @@ async function load(){
     if(turn===loading){draw(data);problem('')}
   }catch(error){if(turn===loading)problem(error instanceof TypeError?'Нет связи с сервером.':error.message)}
 }
-const confirmWindow=8000;
+const confirmWindow=8000,doubleClick=700;
+let moved={};
 function forget(){if(confirming!==null&&Date.now()-asked>=confirmWindow){confirming=null;draw(last)}}
 async function change(number,status,button){
+  // A new button takes the place of the old one: the second half of a double click must not press it.
+  if(moved.number===number&&Date.now()-moved.at<doubleClick)return;
   if(status==='cancelled'){
     if(confirming!==number||Date.now()-asked>=confirmWindow){
       confirming=number;asked=Date.now();draw(last);setTimeout(forget,confirmWindow);return;
     }
-    if(Date.now()-asked<700)return; // the second half of a double click is not a confirmation
+    if(Date.now()-asked<doubleClick)return;
   }
   confirming=null;button.disabled=true;
   let failed='';
   try{await call(`/api/admin/orders/${number}/status`,{status})}
   catch(error){failed=error instanceof TypeError?'Нет связи с сервером.':error.message}
   shown='';await load();
+  moved={number,at:Date.now()};
   if(failed)problem(failed);
 }
 document.querySelector('.period').onclick=event=>{
