@@ -51,6 +51,39 @@ REFUSED = re.compile(r"(?<!ничего )\b(?:не надо|не нужно|не
 ORDERS = re.compile(r"\b(?:хочу|хотим|закажу|закажите|добавь|добавьте|давай|давайте|ещё|еще|можно|қосыңыз|алайын)\b")
 
 
+# "Давай ещё что-то купим": the guest wants to go on shopping. It must be made of these words only.
+_AGAIN = {"ещё", "еще", "тағы"}
+_SHOP = [
+    "купим",
+    "купить",
+    "возьмём",
+    "возьмем",
+    "взять",
+    "закажем",
+    "заказать",
+    "добавим",
+    "добавить",
+    "выберем",
+    "выбрать",
+    "что-то",
+    "что-нибудь",
+    "чего-то",
+    "чего-нибудь",
+    "алайық",
+    "алайын",
+    "қосайық",
+    "қосайын",
+    "бірдеңе",
+    "бірнәрсе",
+]
+_AROUND = {"а", "ну", "и", "так", "давай", "давайте", "хочу", "хотим", "можно", "надо", "нужно", "пожалуйста"}
+
+
+def more(text: str) -> bool:
+    words = set(re.sub(r"[^\w\s-]", " ", text.lower()).split())
+    return bool(words & _AGAIN and words & set(_SHOP)) and words <= _AGAIN | set(_SHOP) | _AROUND
+
+
 def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:
     said = " ".join(re.sub(r"[^\w\s-]", " ", text.lower()).split())
     if WAIT.fullmatch(said):

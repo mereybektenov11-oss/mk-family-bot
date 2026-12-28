@@ -146,7 +146,17 @@ class Intent(BaseModel):
     choice_words: list[str] = Field(default_factory=list, exclude=True)
     inquiry: (
         Literal[
-            "area", "how", "popular", "branches", "documents", "privacy", "portion", "composition", "wait", "my_order"
+            "area",
+            "how",
+            "popular",
+            "branches",
+            "documents",
+            "privacy",
+            "portion",
+            "composition",
+            "wait",
+            "my_order",
+            "more",
         ]
         | None
     ) = None

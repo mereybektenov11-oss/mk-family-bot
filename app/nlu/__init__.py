@@ -348,13 +348,30 @@ def unlike(base: Intent, model: Intent) -> bool:
     return bool(theirs - ours and ours)
 
 
+def ordered_instead(text: str, ctx: NluContext) -> bool:
+    """ "Кола" or "манты 2" in answer to "what is the address?" is one more dish."""
+    from app.nlu.rules import real_dish
+
+    words = re.findall(r"\w+", text)
+    named_dishes = [word for word in words if not word.isdecimal()]
+    return (
+        "address" in ctx.pending
+        and ctx.has_cart
+        and 0 < len(words) <= 3
+        and bool(named_dishes)
+        and all(map(real_dish, named_dishes))
+    )
+
+
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
     from app.nlu.rules import parse
-    from app.nlu.talk import dishes, talk
+    from app.nlu.talk import dishes, more, talk
 
     if inquiry := talk(text, ctx.has_cart or ctx.ordered):
         return Intent(action="info", inquiry=inquiry, lang=parse(text, ctx).intent.lang)
-    result = parse(text, ctx)
+    if ctx.has_cart and more(text):  # at the address step any other text would be saved as the address
+        return Intent(action="info", inquiry="more", lang=parse(text, ctx).intent.lang)
+    result = parse(text, ctx.model_copy(update={"pending": []}) if ordered_instead(text, ctx) else ctx)
     result.intent = base = dishes(text, result.intent, ctx.has_cart)
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further

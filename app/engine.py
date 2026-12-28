@@ -1478,8 +1478,8 @@ class _Turn:
 def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
     """An answer beside the order: nothing that was asked or collected changes."""
     reply = Reply(kind="info", lang=s.lang)
-    if inquiry == "wait":
-        reply.data["wait"] = True
+    if inquiry in ("wait", "more"):
+        reply.data["wait" if inquiry == "wait" else "shop_more"] = True
     else:
         reply.data["mine"] = True
         ordered = s.stage == "handed_off"
@@ -1507,7 +1507,7 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
-    if intent.inquiry in ("wait", "my_order"):
+    if intent.inquiry in ("wait", "my_order", "more"):
         return _aside(menu, s, intent.inquiry)
     food = intent.action == "add" or (
         intent.action == "recommend"

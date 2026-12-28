@@ -6,6 +6,7 @@ import pytest
 
 from app import engine, nlu
 from app.domain import Reply
+from app.nlu import talk as nlu_talk
 from tests.helpers import NOW, Chat, cart_chat, check_reply, menu
 
 DONER = next(i.id for i in menu().items if "донер" in i.name.lower())
@@ -94,3 +95,44 @@ def test_without_an_order_the_question_is_read_as_before() -> None:
     chat = Chat()
     intent = asyncio.run(nlu.understand("из какого ресторана донер", nlu.context(menu(), chat.state), None))
     assert intent.inquiry != "my_order"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Давай еще что-то купим.",
+        "давайте ещё что-нибудь закажем",
+        "хочу ещё что-то добавить",
+        "а давай ещё возьмём",
+        "тағы бірдеңе алайық",
+    ],
+)
+def test_a_wish_to_buy_more_is_not_taken_for_an_address(text: str) -> None:
+    chat = cart_chat((DONER, 1), fulfilment="delivery", zone="city", payment="card")
+    chat.say("оформляем")
+    if chat.state.pending == ["upsell"]:
+        chat.say("нет")
+    assert chat.state.pending[:1] == ["address"]
+    cart = chat.state.cart
+    reply = ask(chat, text)
+    assert chat.state.slots.address is None
+    assert chat.state.cart == cart
+    assert "Что добавить" in reply.text or "Не қосайық" in reply.text
+
+
+@pytest.mark.parametrize("text", ["Абая 15", "давайте на Абая 15", "ещё раз: Достык, дом пять", "микрорайон Самал"])
+def test_an_address_is_still_an_address(text: str) -> None:
+    assert nlu_talk.talk(text, False) is None
+    assert nlu_talk.more(text) is False
+
+
+@pytest.mark.parametrize("text", ["кола", "айран", "манты 2"])
+def test_a_dish_named_at_the_address_question_goes_to_the_cart(text: str) -> None:
+    chat = cart_chat((DONER, 1), fulfilment="delivery", zone="city", payment="card")
+    chat.say("оформляем")
+    if chat.state.pending == ["upsell"]:
+        chat.say("нет")
+    assert chat.state.pending[:1] == ["address"]
+    reply = ask(chat, text)
+    assert chat.state.slots.address is None
+    assert reply.options or len(chat.state.cart) == 2
