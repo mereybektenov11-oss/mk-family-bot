@@ -714,7 +714,9 @@ BAD_GUESTS = (
 
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
     s = amounts(s)
-    if m := find(BAD_GUESTS, s):
+    # Asked how many: a bare "-3" or "0" needs no word about guests.
+    asked = re.match(r"\W*?(?:[-−]\d+|0+)(?![\w.,:])", s) if "people" in ctx.pending else None
+    if m := asked or find(BAD_GUESTS, s):
         intent.bad_people = True
         s = mask(s, m)
     for crowd in re.finditer(rf"(?<!\w)нас (\d+) {GUESTS}|^\W*(\d+) {GUESTS}\W*$", s):
