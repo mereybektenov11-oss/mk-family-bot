@@ -988,6 +988,8 @@ class _Turn:
         if i.bad_people:
             i.people = i.children = None  # whatever else was read from that number
             self.note("bad_people")
+        # A dish, a cancellation or a call for a person said with it goes the usual way.
+        if i.bad_people and a in ("unknown", "recommend", "answer") and not (i.dish_query or s.cart):
             self.merge()  # the sum and the cuisine said with it are not asked again
             # Nothing is offered before the number is known: the next message must be read as the answer.
             s.pending, r.questions = ["people"], ["people"]

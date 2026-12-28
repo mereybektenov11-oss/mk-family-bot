@@ -705,15 +705,16 @@ def partial(s: str) -> list[re.Match[str]]:
 
 GUESTS = r"(?:человек\w*|чел(?!\w)|гост\w*|персон\w*|адам\w*|киси\w*)"
 # Only a number that is surely about the guests: "у нас 5000" is money, "на -2 этаже" is a floor, "5 -6" a range.
-ENDS = rf"(?=\s*(?:[,.!?;]|$)| {GUESTS})"
+# A masked word leaves spaces behind: "0 острого" must not look like "0" and the end.
+ENDS = rf"(?=[,.!?;]|$| {GUESTS})"
 BAD_GUESTS = (
-    rf"(?:^|(?<!\w)(?:нас|мы|на|будет|будем) )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d+{ENDS}|"
+    rf"(?:^|(?<!\w)(?:нас|мы|на|будет|будем) )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d{{1,3}}{ENDS}|"
     rf"(?<![\w.,-])(?<!\d )0+ {GUESTS}|(?<!\w)нас 0+{ENDS}"
 )
 
 
-# The whole answer is an impossible number: "-3", "0", "-3 острое", not "0 детей, 2 взрослых".
-BARE_BAD = rf"\W*?(?:[-−]\d{{1,3}}|0+)(?: ?{GUESTS})?(?:\W+(?:не )?остр\w*)?\W*"
+# The whole answer is an impossible number: "-3", "0", not "0 детей" or "0 острого".
+BARE_BAD = rf"\W*?(?:[-−]\d{{1,3}}|0+)(?: ?{GUESTS})?[.!?,)]*"
 
 
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
