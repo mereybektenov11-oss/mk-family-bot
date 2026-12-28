@@ -2156,9 +2156,11 @@ def read(text: str, ctx: NluContext) -> Parsed:
     if address and find(ZONE, fold(text)) and not find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", fold(text)):
         intent.zone = "suburb"  # the name may sit inside the address, which is masked by now
     if intent.address and (town := find(TOWN, fold(text))):
-        named = text[town.start() : town.end()]
-        if fold(named) not in fold(intent.address) and not find(r"(?:не (?:в )?|кроме )(?:" + TOWN + ")", fold(text)):
-            intent.address = f"{named}, {intent.address}"[:300]
+        town_said = text[town.start() : town.end()]
+        if fold(town_said) not in fold(intent.address) and not find(
+            r"(?:не (?:в )?|кроме )(?:" + TOWN + ")", fold(text)
+        ):
+            intent.address = f"{town_said}, {intent.address}"[:300]
     if m := find(r"(?:не (?:в )?|кроме )(?:" + ZONE + ")", s):
         intent.zone = "city"
         s = mask(s, m)
@@ -2388,12 +2390,12 @@ def read(text: str, ctx: NluContext) -> Parsed:
     if intent.restaurant and find(r"во сколько|до скольки|открыва\w*|закрыва\w*|ашылады|жабылады", whole):
         commands.add("info")
         commands.discard("recommend")
-    topic = s
+    asked_in = s
     if intent.restaurant and find(r"бывают|бывает|имеется|имеются", whole):
-        topic = fold(text)  # "суши" there is the dish asked about, not a cuisine wished for
-        for name in lex.RESTAURANTS.values():
-            topic = re.sub(rf"(?<!\w)(?:{name})(?!\w)", lambda m: " " * len(m[0]), topic)
-    if not intent.dish_query and not intent.inquiry and (unmet := asked_about(topic, intent)):
+        asked_in = fold(text)  # "суши" there is the dish asked about, not a cuisine wished for
+        for alias in lex.RESTAURANTS.values():
+            asked_in = re.sub(rf"(?<!\w)(?:{alias})(?!\w)", lambda m: " " * len(m[0]), asked_in)
+    if not intent.dish_query and not intent.inquiry and (unmet := asked_about(asked_in, intent)):
         intent.cuisine = None
         intent.dish_query = unmet
         commands.add("info")
