@@ -94,3 +94,23 @@ def test_four_in_kazakh_stays_a_number(text: str) -> None:
 
 def test_a_grown_son_is_not_a_child() -> None:
     assert parse("сыну 25 лет, нас 10, до 50000", NluContext()).intent.children is None
+
+
+@pytest.mark.parametrize("text", ["-3", "0", "-3 острое"])
+def test_an_impossible_answer_to_the_guest_question_is_asked_again(text: str) -> None:
+    intent = parse(text, NluContext(pending=["people"])).intent
+    assert intent.bad_people and intent.people is None, intent
+
+
+@pytest.mark.parametrize(
+    ("text", "people", "sum_"),
+    [
+        ("екі адамбыз, 5000 адам басына", 2, 5000),
+        ("бюджет 10000 гостей 5", 5, 10000),
+        ("мы на -2 этаже, нас 3, до 9000", 3, 9000),
+        ("у нас 5000 на двоих", 2, 5000),
+    ],
+)
+def test_guests_and_sum_are_both_kept(text: str, people: int, sum_: int) -> None:
+    intent = parse(text, NluContext()).intent
+    assert (intent.people, intent.budget_kzt) == (people, sum_)
