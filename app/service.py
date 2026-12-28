@@ -173,6 +173,7 @@ class Bot:
     ) -> StepResult:
         """Answers about the code itself. They change nothing in the order."""
         kk = state.lang == "kk"
+        state.offered_address = None  # "yes" takes an address only from the message right before it
         if unknown:
             text = "Мұндай код таппадым." if kk else "Такой код я не нашёл. Проверьте его, пожалуйста."
         elif ask == "forget":
@@ -289,6 +290,7 @@ class Bot:
                 logging.getLogger(__name__).warning(
                     "%s %s", type(exc).__name__, hashlib.sha256(session_id.encode()).hexdigest()[:16]
                 )
+                state.offered_address = None
                 reply = Reply(kind="fallback", lang=lang, data={"pending": state.pending})
                 reply.text = replies.render(reply)
                 result = StepResult(state=state, reply=reply)
