@@ -34,8 +34,6 @@ services:
         sync: false
       - key: TWILIO_AUTH_TOKEN
         sync: false
-      - key: DASHBOARD_PASSWORD
-        sync: false
 
 databases:
   - name: mk-family-db

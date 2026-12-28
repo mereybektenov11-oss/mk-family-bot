@@ -95,3 +95,18 @@ def test_an_unknown_code_is_said_to_be_unknown() -> None:
     bot, _ = setup()
     reply = Guest(bot, "web:a").say("мой код MK-AAAAAAAA")
     assert "не нашёл" in reply.text
+
+
+def test_forget_me_also_drops_the_offered_address() -> None:
+    bot, code = setup()
+    guest = Guest(bot, "web:a", code)
+    for text in ("хочу донер", "1", "нет", "доставка по городу", "ул. Примерная 5", "сейчас картой"):
+        guest.say(text)
+    assert guest.say("да").kind == "confirmed"
+    for text in ("хочу донер", "1", "нет"):
+        guest.say(text)
+    assert "Примерная" in guest.say("доставка по городу").text
+    guest.say("удали мои данные")
+    guest.say("да")
+    state = bot.store.load_state("web:a")
+    assert state and state.slots.address is None and state.offered_address is None

@@ -15,7 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from starlette.datastructures import State
 
-from app.channels import media
+from app.channels import geo, media
 from app.channels.limits import SLOW_DOWN
 from app.config import Settings
 from app.domain import TZ, Button
@@ -246,6 +246,9 @@ async def _message(state: State, item: Record) -> None:
     sid = "wa:" + sender
     now = datetime.now(TZ)
     text = _text(item)
+    if pin := item.get("type") == "location":
+        point = _obj(item.get("location"))
+        text = await geo.from_pin(state.geocoder, point.get("latitude"), point.get("longitude"))
     voice_id = _string(_obj(item.get("audio")).get("id"))
     if text is None and voice_id and client:
         sound, mime = await client.audio(voice_id)
@@ -254,7 +257,7 @@ async def _message(state: State, item: Record) -> None:
         return
     if text is None:
         if client and state.store.claim_message(mid, sid, "whatsapp", "", now):
-            await client.send_text(sender, TEXT_ONLY, [])
+            await client.send_text(sender, geo.NOT_FOUND if pin else TEXT_ONLY, [])
         return
     if not text:
         return

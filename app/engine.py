@@ -773,6 +773,17 @@ class _Turn:
         if x.zone and x.fulfilment != "pickup":
             r.delivery = rules.delivery_info(r.total, x.zone)
 
+    def last_address(self) -> str | None:
+        """Where the last delivery of this talk went. Offered only in the same zone and never filled in by itself."""
+        return next(
+            (
+                q.address
+                for q in reversed(self.s.placed)
+                if q.address and q.delivery and q.delivery.zone == self.s.slots.zone
+            ),
+            None,
+        )
+
     def details(self) -> StepResult:
         s, r, x = self.s, self.r, self.x
         if s.deferred_choices:
@@ -812,6 +823,8 @@ class _Turn:
         elif x.fulfilment == "delivery" and not x.address:
             r.questions = ["address"]
             self.note("fake_address")
+            if last := self.last_address():
+                r.data["last_address"] = s.offered_address = last
         else:
             if not x.time:
                 r.questions.append("time")
@@ -1100,6 +1113,9 @@ class _Turn:
                 return done
             i, a = self.i, self.i.action
         old = x.model_copy(deep=True)
+        offered, s.offered_address = s.offered_address, None
+        if offered and s.pending == ["address"] and i.yes_no == "yes" and not i.address:
+            i.address = offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:

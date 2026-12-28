@@ -17,6 +17,9 @@ from app.llm.errors import LLMError
 from app.menu import Menu
 from app.nlu.lexicon import AMOUNTS, HYPHENATED, NUMBERS
 
+PIN = "📍 Адрес: "  # what a location shared in WhatsApp is turned into
+SAME_PLACE = re.compile(r"(?:да,? )?(?:туда же|тот же адрес|конечно)|(?:иә,? )?сол жерге")
+
 
 class NluContext(BaseModel):
     """What short answers depend on."""
@@ -418,6 +421,11 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     from app.nlu.rules import parse
     from app.nlu.talk import dishes, more, talk
 
+    if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
+        read = parse(text, ctx).intent
+        return Intent(action="answer", address=text[len(PIN) :][:300], zone=read.zone, lang="ru")
+    if ctx.pending == ["address"] and SAME_PLACE.fullmatch(text.strip(" .!").lower()):
+        return Intent(action="answer", yes_no="yes", lang=parse(text, ctx).intent.lang)
     if inquiry := talk(text, ctx.has_cart or ctx.ordered):
         return Intent(action="info", inquiry=inquiry, lang=parse(text, ctx).intent.lang)
     if ctx.has_cart and more(text):  # at the address step any other text would be saved as the address

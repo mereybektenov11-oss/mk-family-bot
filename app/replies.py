@@ -930,6 +930,13 @@ class _Text:
                     )
                 )
             self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
+            if (last := d.get("last_address")) and "address" in pending:
+                self.block(
+                    tr(
+                        f"Прошлый раз везли: {last}. Туда же? Ответьте «да» или напишите другой адрес.",
+                        f"Өткен жолы: {last}. Сол жерге ме? «Иә» деп жауап беріңіз немесе басқа мекенжай жазыңыз.",
+                    )
+                )
         elif d.get("conflict"):
             self.block(tr("Напишите, какое блюдо убрать.", "Қай тағамды алып тастайын?"))
         elif r.kind == "refusal" and d.get("off_topic"):
