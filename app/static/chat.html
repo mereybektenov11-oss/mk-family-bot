@@ -76,7 +76,7 @@ button:disabled{cursor:wait;filter:saturate(.3)}
       <button class="ghost" data-text="Маған екі адамға бірдеңе" lang="kk">😋 Маған екі адамға бірдеңе</button>
       <button class="ghost" data-text="Донер из курицы">🌯 Донер из курицы</button>
     </div>
-    <p class="note">Это учебный прототип для хакатона, не официальный аккаунт. Оплата имитируется, адрес пишите вымышленный.</p>
+    <p class="note">Это учебный прототип для хакатона, не официальный аккаунт. Оплата имитируется, адрес пишите вымышленный. Бот его запомнит и предложит в следующий раз, а геопозицию в адрес переводит OpenStreetMap.</p>
   </div>
 </section>
 <form>
@@ -167,7 +167,51 @@ function choice(row, title, action) {
   button.onclick = action;
   row.append(button);
 }
+// The delivery address stays in this browser and is offered when the bot asks for it again. It is never sent by itself.
+const HOME = 'mk-address';
+function home(value) {
+  try {
+    if (value === undefined) return localStorage.getItem(HOME);
+    if (value) localStorage.setItem(HOME, value);
+    else localStorage.removeItem(HOME);
+  } catch {}
+  return null;
+}
+function locate(button) {
+  const fail = text => { button.disabled = false; append(text, 'note'); };
+  if (!navigator.geolocation) return fail('Браузер не умеет определять место. Напишите адрес текстом.');
+  button.disabled = true;
+  navigator.geolocation.getCurrentPosition(async ({coords}) => {
+    try {
+      const response = await fetch('/api/geo', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({lat: coords.latitude, lon: coords.longitude})
+      });
+      if (!response.ok) throw new Error();
+      input.value = (await response.json()).address;
+      button.disabled = false;
+      append('Проверьте адрес, допишите квартиру и отправьте.', 'note');
+      input.focus();
+    } catch {
+      fail('Адрес не определился. Напишите его текстом.');
+    }
+  }, () => fail('Нет доступа к геопозиции. Напишите адрес текстом.'), {enableHighAccuracy:true, timeout:10000});
+}
+function addressRow() {
+  const row = append('', 'row');
+  const saved = home();
+  if (saved) {
+    choice(row, '🏠 ' + saved, () => start(saved));
+    choice(row, 'Забыть адрес', () => { home(''); row.remove(); addressRow(); });
+  }
+  const here = document.createElement('button');
+  here.className = 'ghost';
+  here.textContent = '📍 Определить по геолокации';
+  here.onclick = () => locate(here);
+  row.append(here);
+}
 function start(text, label = text) {
+  if (/забудь|удали.*данные|ұмыт/i.test(text)) home('');
   if (!text || reset.disabled) return;
   examples.remove();
   log.querySelectorAll('.row').forEach(row => row.remove());
@@ -196,12 +240,6 @@ async function send(payload) {
       return;
     }
     if (reply.data?.guest && reply.data.guest !== guest) keep(reply.data.guest);
-    if (byVoice && window.speechSynthesis) {
-      byVoice = false;
-      const speech = new SpeechSynthesisUtterance(reply.text.replace(/[*_]|\p{Extended_Pictographic}/gu, ''));
-      speech.lang = reply.lang === 'kk' ? 'kk-KZ' : 'ru-RU';
-      speechSynthesis.speak(speech);
-    }
     const bubble = append(reply.text, 'message bot');
     bubble.lang = reply.lang;
     if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));
@@ -209,6 +247,8 @@ async function send(payload) {
       const row = append('', 'row');
       for (const {id, title} of reply.buttons) choice(row, title, () => start(id, title));
     }
+    if (reply.quote?.address) home(reply.quote.address);
+    if (reply.questions?.includes('address')) addressRow();
   } catch {
     const row = append(error, 'row');
     choice(row, 'Повторить', () => { row.remove(); send(payload); });
@@ -240,7 +280,7 @@ input.onkeydown = event => {
   }
 };
 // Voice: record, turn into 16 kHz WAV (every browser records its own format), let the server write it down.
-let recorder = null, byVoice = false;
+let recorder = null;
 const mic = $('#mic');
 async function wav(blob) {
   const context = new AudioContext();
@@ -269,7 +309,6 @@ async function recorded(chunks) {
     });
     const text = response.ok ? (await response.json()).text : null;
     if (!text) throw new Error();
-    byVoice = true;
     start(text, '🎤 ' + text);
   } catch {
     append('Не расслышал. Попробуйте ещё раз или напишите текстом.', 'note');

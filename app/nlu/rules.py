@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from typing import Literal
 
-from app.domain import UNNAMED, Action, DishWish, Inquiry, Intent, Lang, TimeWish
+from app.domain import SPICE, UNNAMED, Action, DishWish, Inquiry, Intent, Lang, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
@@ -131,6 +131,10 @@ COMMANDS: dict[Action, str] = {
     ),
     "restaurants": (
         r"что (?:у вас )?по ?чем|"
+        # The whole message only: "меню на двоих" or "меню суши" is a wish, not a question what there is.
+        r"^(?:(?:здравствуйте|привет|добрый (?:день|вечер))\W+)?(?:а )?(?:что (?:у вас )?(?:есть )?в меню|(?:можно )?меню(?: у вас)?(?: есть)?|есть (?:ли )?(?:у вас )?меню|"
+        r"(?:покажи\w*|скинь\w*|отправь\w*) (?:мне )?меню|какие (?:у вас )?(?:есть )?(?:блюда|кухни)(?: у вас)?(?: есть)?)"
+        r"(?: пожалуйста)? ?\??$|"
         r"(?:как\w*|что за|список|все) (?:\w+ ){0,3}(?:ресторан|кафе|заведени)\w*|"
         r"кандай (?:\w+ )?мейрамхана\w*"
     ),
@@ -408,13 +412,6 @@ PICKUP = (
     r"(?:сам[аи]? )?забер(?:у|ем)(?: сам[аи]?)?|забира?ть (?:буду|будем)|алып кет\w*|акет(?:ем\w*|у)"
 )
 ORDER_MARK = r"закаж\w*|заказат\w*|хоч\w*|хотим|добав\w*|дай(?:те)?|возьм\w*|бериниз\w*|косыныз\w*|керек|еще|тагы"
-# "Is it hot?" asks about a dish on the screen; "anything hot?" is a wish.
-HEAT_WORD = r"(?<!\w)(?<!не)(?<!не )остр(?:ый|ая|ое|ые|оват\w*)(?!\w)"
-THAT = r"(?:это|этот|эта|эти|он|она|оно|они|там|тут|в (?:нем|ней|них|заказе))"
-HEAT = (
-    rf"{THAT} (?:\w+ ){{0,2}}{HEAT_WORD}(?=[^?]*\?)|{HEAT_WORD} (?:ли )?{THAT}(?: есть)?(?!\w)(?=[^?]*\?)|"
-    rf"(?<!есть ){HEAT_WORD}(?: ли| или нет)? ?(?=\?)|ащы (?:ма|емес пе)(?!\w)"
-)
 PORTION = (
     r"(?:на )?(?:сколько|скольких|скольки) (?:человек|чел|персон|людей|гостей)(?: \w+){0,2} (?:хватит|рассчитан\w*|хватает)|"
     r"на (?:сколько|скольких) (?:человек|персон|людей)|(?:хватит|хватает)(?: ли)? (?:на|для|нам|одному|двоим|троим)[^?]*\?|"
@@ -442,7 +439,7 @@ COMPOSITION = (
     r"курамы\w*(?: кандай)?|(?:ишинде|курамында) (?:не бар|\w+ бар ма)|не косылган|"
     r"(?<=[а-я] )есть(?= (?:"
     + "|".join(lex.INGREDIENTS.values())
-    + r") ?\?)|есть ли(?= (?:в|во) )|содерж\w*|кладете|что такое|это что(?: такое)?|с чем(?=\s*(?:\?|$))|что за блюдо"
+    + r") ?\?)|есть ли(?= (?:в|во) )|содерж\w*|кладете|это что(?: такое)?|с чем(?=\s*(?:\?|$))|что за блюдо"
 )
 # Questions that change nothing: about the guest's order, about the service, about data we do not have.
 ASIDES: dict[Inquiry, str] = {
@@ -514,6 +511,30 @@ def drinks_asked(text: str) -> str:
 
 
 FAMILY = r"family|ф[аеэ]мил[иы]"
+# A question that is the whole message. With anything else in it the message is read as before,
+# so that an order, a wish or an allergy said together with a question is never lost.
+_ASK = r"^(?:(?:а|и|ну|да) )?"
+_END = r" ?\??$"
+ENTERS = _ASK + r"что (?:(?:в )?(?:него|нее|нем) |туда )?входит(?: в(?: [\w-]+){1,3})?" + _END
+WHAT_IS = (
+    _ASK
+    + r"что такое (?P<dish>(?!(?:без|не|у|я|мы)\b)[\w-]+(?: (?!(?:без|не|у|я|мы)\b)[\w-]+){0,3}?)(?:, есть ли (?:там |в нем )?(?P<has>[\w-]+))?"
+    + _END
+)
+# "а он острый?" asks about a dish, "хочу острое" wishes for it.
+SPICE_ASKED = (
+    r"\b(?:он|она|оно|это|этот|эта) (?:не )?остр\w*(?= ?\?)|\bостр(?:ый|ая|ое) (?:ли|он|она|это)(?: (?:он|она|это))?\b(?= ?\?)|"
+    r"\bащы (?:ма|емес пе)\b"
+)
+SPICE_ONLY = (
+    _ASK + r"(?:(?:он|она|оно|это|этот|эта|ол|бул) )?(?P<dish>(?:(?!(?:есть|хочу|что|можно)\b)[\w-]+ ){0,3}?)"
+    r"(?:(?:не )?остр(?:ый|ая|ое)(?: ли)?(?: (?:он|она|это))? ?\?|ащы (?:ма|емес пе) ?\??)$"
+)
+# "а острое там есть?" asks about the dishes on the screen, "а том ям острый?" about a dish of two words.
+SPICE_MORE = (
+    _ASK + r"(?:(?:там|тут) (?:есть )?остр(?:ое|ый|ая)(?: есть)? ?\?|остр(?:ое|ый|ая) (?:там|тут)(?: есть)? ?\?|"
+    r"(?P<dish>(?:(?!(?:есть|хочу|что|можно)\b)[\w-]+ ){1,2}?)остр(?:ый|ая|ое) ?\?)$"
+)
 FINISH = (
     r"(?:вс[еьо]+|усе)(?: (?:пока|что|вроде|спасибо)|$|[,.!])|весь заказ|"
     r"болды|бари(?: (?:осы|сол)|$)|осы гана|барин айт\w*|осымен бит\w*|тандап бол\w*|жеткилик\w*|"
@@ -1863,6 +1884,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
     s = fold(text)
     short = s.strip(" .!?")
     intent = Intent(lang=ctx.lang)
+    pure = False  # the whole message is one question about a dish
     if ctx.has_cart:
         s = changes(s, intent)
         if m := find(r"адрес\w* (?:тот же|тот самый|прежн\w*|верн\w*|правильн\w*|не меня\w*)", s):
@@ -1995,8 +2017,24 @@ def read(text: str, ctx: NluContext) -> Parsed:
             s,
         ):
             intent.inquiry = "branches"
+        elif (m := find(SPICE_ONLY, s)) and (
+            all(map(lex.dish_word, m["dish"].split())) and (m["dish"] or ctx.has_cart or ctx.options)
+        ):
+            intent.inquiry, intent.asks_about, pure = "composition", [SPICE], True
+            s = mask(s, find(SPICE_ASKED, s) or find(r"(?:не )?остр\w*", s) or m)
+        elif (m := find(SPICE_MORE, s)) and (
+            any(map(lex.dish_word, m["dish"].split())) if m["dish"] else ctx.has_cart or ctx.options
+        ):
+            intent.inquiry, intent.asks_about, pure = "composition", [SPICE], True
+            s = mask(s, find(r"остр\w*", s) or m)  # the dish name stays to be found
+        elif (m := find(WHAT_IS, s)) and any(map(lex.dish_word, m["dish"].split())):
+            intent.inquiry, pure = "composition", True
+            if m["has"]:
+                intent.asks_about = [ingredient(m["has"]) or m["has"]]
+                s = s[: m.start("has")] + " " * len(m["has"]) + s[m.end("has") :]
+            s = re.sub(r"что такое|есть ли", lambda w: " " * len(w[0]), s)
         elif (
-            (m := find(COMPOSITION, s))
+            (m := find(COMPOSITION, s) or find(ENTERS, s))
             and (ctx.has_cart or ctx.pending or any(map(lex.dish_word, said)))
             and not find(r"закаж\w*|добав\w*|косыныз\w*|бериниз\w*", s)
         ):
@@ -2006,16 +2044,6 @@ def read(text: str, ctx: NluContext) -> Parsed:
             asked = [w for w in re.findall(r"\w+", s) if ingredient(w)]
             intent.asks_about = list(dict.fromkeys(ingredient(w) or w for w in asked))
             s = re.sub(r"\w+", lambda w: " " * len(w[0]) if w[0] in asked else w[0], s)
-        elif (
-            (m := find(HEAT, s))
-            and (ctx.has_cart or ctx.pending or any(map(lex.dish_word, said)))
-            and not find(
-                r"нибудь|что[- ]то|как(?:ие|ой|ое|ая)|посовет\w*|хоч\w*|хотим|можно|закаж\w*|добав\w*|дай(?:те)?", s
-            )
-        ):
-            intent.inquiry = "heat"
-            intent.action = "info"
-            s = mask(s, m)
         elif found := aside(s):
             intent.inquiry, m = found
             s = mask(s, m)
@@ -2031,6 +2059,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         elif m := find(r"популярн\w*|популярнее|танымал|жи[иі] заказ\w*", s):
             intent.inquiry = "popular"
             s = mask(s, m)
+        if not pure and "?" in text and (m := find(SPICE_ASKED, s)):
+            s = mask(s, m)  # ordered and asked at once: the question is not a wish for the food
         if intent.inquiry in ("area", "branches", "documents", "privacy"):
             restaurant(s, text, intent)
             diet(s, intent, ctx.allergy_open)
@@ -2457,6 +2487,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         else:
             intent.action = "info"
     if intent.inquiry:
+        if pure and intent.action in ("add", "recommend"):
+            intent.action = "info"  # a question is not an order
         wish = intent.dish_query or intent.people or intent.cuisine or intent.budget_kzt or intent.restaurant
         if intent.inquiry == "how" and wish:
             intent.inquiry = None

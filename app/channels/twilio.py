@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from starlette.datastructures import State
 
-from app.channels import media
+from app.channels import geo, media
 from app.channels.limits import SLOW_DOWN
 from app.channels.whatsapp import TEXT_ONLY, _chunks, _safe
 from app.config import Settings
@@ -134,6 +134,8 @@ async def _process(state: State, params: dict[str, str]) -> None:
     now = datetime.now(TZ)
     text = params.get("ButtonPayload") or params.get("Body", "")
     try:
+        if pin := bool(params.get("Latitude")):
+            text = await geo.from_pin(state.geocoder, params.get("Latitude"), params.get("Longitude")) or ""
         mime = params.get("MediaContentType0", "").split(";")[0]
         if not text and mime.startswith("audio/"):
             sound = await client.audio(params.get("MediaUrl0", ""))
@@ -141,9 +143,9 @@ async def _process(state: State, params: dict[str, str]) -> None:
                 await client.send_text(sender, heard.text)
             return
         if not text:
-            # Media, location and contacts all arrive with an empty body.
+            # Media and contacts arrive with an empty body.
             if state.store.claim_message(mid, sid, "whatsapp", "", now):
-                await client.send_text(sender, TEXT_ONLY)
+                await client.send_text(sender, geo.NOT_FOUND if pin else TEXT_ONLY)
             return
         reply = await state.bot.handle_message("whatsapp", sid, text[:1000], now, mid)
         if reply:

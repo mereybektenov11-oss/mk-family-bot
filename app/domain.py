@@ -123,7 +123,7 @@ class TimeWish(BaseModel):
 # What a message asks about, when it is a question rather than a change of the order.
 Inquiry = Literal[
     "area", "how", "popular", "branches", "documents", "privacy", "portion", "composition",
-    "order", "eta", "delivery", "payment", "menu", "unlisted", "heat", "wait", "my_order",
+    "order", "eta", "delivery", "payment", "menu", "unlisted", "wait", "my_order", "more",
 ]  # fmt: skip
 
 
@@ -133,6 +133,9 @@ class DishWish(BaseModel):
     additive: bool = False
     query: str = Field(min_length=1, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
+
+
+SPICE = "острота"  # in Intent.asks_about: the guest asks whether a dish is spicy
 
 
 class Intent(BaseModel):
@@ -161,6 +164,7 @@ class Intent(BaseModel):
     hold: bool = Field(default=False, exclude=True, description="A request that may change the order: no consent yet.")
     allergy_doubt: bool = Field(default=False, exclude=True, description="Mixed or unclear: repeat the list and ask.")
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
+    address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
     additive: bool = False
     keep_only: bool = False
@@ -329,6 +333,7 @@ class SessionState(BaseModel):
     last_order_number: int | None = None
     last_order: Quote | None = Field(default=None, description="The accepted order: questions about it are answered.")
     promised: Quote | None = Field(default=None, description="The last quote shown: its time holds while possible.")
+    offered_address: str | None = Field(default=None, description="Asked about in the last reply: 'yes' takes it.")
 
 
 # --- Reply -------------------------------------------------------------------------------------
@@ -360,6 +365,7 @@ NoteCode = Literal[
     "spicy_dish",  # item: a dish is spicy
     "spicy_warning",  # item: not spicy, but the site text warns (pepper on the side, "пикантный")
     "allergy_operator",  # word: nothing is guaranteed, operator will answer
+    "spicy_unmarked",  # item: the guest asks, the menu does not call it spicy
     "contains",  # item, word: the menu text mentions it
     "not_mentioned",  # item, word: the menu text does not mention it, nothing is guaranteed
     "composition_unknown",  # word: not mentioned, full composition unknown

@@ -487,8 +487,11 @@ class _Text:
                 else:
                     self.block(
                         self.pick(
-                            ("Не совсем понял вас 🤔", "Хочу понять вас правильно 🤔 Скажите чуть иначе."),
-                            ("Дұрыс түсінбедім 🤔",),
+                            (
+                                "Не совсем понял вас 🤔 Я помогаю с едой и заказами MK Family.",
+                                "Хочу понять вас правильно 🤔 Я отвечаю про блюда и заказы MK Family.",
+                            ),
+                            ("Дұрыс түсінбедім 🤔 Мен MK Family тағамы мен тапсырысы бойынша көмектесемін.",),
                         ),
                         example,
                     )
@@ -617,15 +620,6 @@ class _Text:
     def info(self) -> None:
         d, tr = self.d, self.tr
         self.about_order()
-        if heat := d.get("heat"):
-            hot, mild = (", ".join(f"«{name}»" for name in heat[key]) for key in ("hot", "mild"))
-            if hot:
-                self.block(tr(f"По меню острое: {hot} 🌶️", f"Мәзірде ащы деп белгіленген: {hot} 🌶️"))
-            if mild:
-                self.block(tr(f"В меню не отмечено как острое: {mild}.", f"Мәзірде ащы деп белгіленбеген: {mild}."))
-            if not (hot or mild):
-                ask_ru, ask_kk = "Напишите блюдо, и я скажу, острое ли оно.", "Тағамды жазыңыз, ащы ма, айтып беремін."
-                self.block(tr(ask_ru, ask_kk))
         if d.get("payment"):
             self.block(
                 tr(
@@ -795,7 +789,7 @@ class _Text:
         r, d, tr = self.r, self.d, self.tr
         self.opening()
         # The receipt is not repeated while it waits for consent; "1 × dish" under an answer would look like an edit.
-        if r.lines and not (d.get("waiting") or d.get("heat")):
+        if r.lines and not (d.get("waiting") or d.get("spice_only")):
             full = r.kind != "details" or d.get("cart_changed", True)
             group = (d.get("people") or 0) >= 8
             if full:
@@ -885,6 +879,13 @@ class _Text:
                 else tr(
                     f"{_quoted([name])}: состав в меню не указан, его уточнит оператор.",
                     f"{_quoted([name])}: құрамы мәзірде жазылмаған, оператор нақтылайды.",
+                )
+            )
+        for n in self.notes("spicy_unmarked"):
+            out.append(
+                tr(
+                    f"{self.items([n])}: в меню не отмечено как острое.",
+                    f"{self.items([n])}: мәзірде ащы деп белгіленбеген.",
                 )
             )
         if found := self.notes("contains"):
@@ -1037,7 +1038,23 @@ class _Text:
                         ("Қуана көмектесемін! 🙌", "Жақсы, қазір таңдаймыз 🙌"),
                     )
                 )
-            self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
+            new = d.get("new_address") if "address" in pending else None
+            if new:
+                self.block(
+                    tr(
+                        f"Записать адрес: «{new}»? Ответьте «да» или напишите адрес с улицей и домом.",
+                        f"Мекенжай «{new}» деп жазайын ба? «Иә» деп жауап беріңіз немесе көше мен үйді жазыңыз.",
+                    )
+                )
+            else:
+                self.block(" ".join(self.pick(*QUESTIONS[q]) for q in pending))
+            if (last := d.get("last_address")) and "address" in pending:
+                self.block(
+                    tr(
+                        f"Прошлый раз везли: {last}. Туда же? Ответьте «да» или напишите другой адрес.",
+                        f"Өткен жолы: {last}. Сол жерге ме? «Иә» деп жауап беріңіз немесе басқа мекенжай жазыңыз.",
+                    )
+                )
         elif d.get("conflict"):
             self.block(tr("Напишите, какое блюдо убрать.", "Қай тағамды алып тастайын?"))
         elif r.kind == "refusal" and d.get("off_topic"):
@@ -1052,6 +1069,11 @@ def _aside(text: _Text) -> str:
     r, tr, kk = text.r, text.tr, text.kk
     if text.d.get("wait"):
         return tr("Хорошо, не тороплю 🙂 Напишите, когда решите.", "Жарайды, асықпаңыз 🙂 Дайын болғанда жазыңыз.")
+    if text.d.get("shop_more"):
+        return tr(
+            "Конечно 🙂 Что добавить? Напишите название блюда или напитка.",
+            "Әрине 🙂 Не қосайық? Тағамның немесе сусынның атын жазыңыз.",
+        )
     number = f" №{r.order_number}" if r.order_number else ""
     if text.d.get("ordered"):
         head = tr(f"Ваш заказ{number} принят.", f"Тапсырысыңыз{number} қабылданған.")
@@ -1081,7 +1103,7 @@ def _aside(text: _Text) -> str:
 
 def render(reply: Reply) -> str:
     text = _Text(reply)
-    if reply.data.get("wait") or reply.data.get("mine"):
+    if any(reply.data.get(key) for key in ("wait", "mine", "shop_more")):
         return _aside(text)
     text.status()
     text.problems()

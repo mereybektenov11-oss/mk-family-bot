@@ -13,8 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import dashboard
-from app.channels import admin, d360, twilio, web, whatsapp
+from app.channels import admin, d360, geo, twilio, web, whatsapp
 from app.channels.limits import SenderLimit
 from app.channels.media import MAX_AUDIO
 from app.config import ROOT, Settings, get_settings
@@ -65,10 +64,11 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                 stack.callback(db.engine.dispose)
             db.hide_rehearsal()
             state.store = db
-            state.dashboard = dashboard.Dashboard(config, db)
             state.admin = admin.Sessions()
             state.menu = load_menu()
             state.rate_limit = web.RateLimit()
+            state.geocoder = geo.Geocoder()
+            stack.push_async_callback(state.geocoder.aclose)
             state.voice_limit = web.RateLimit(per_session=4)
             state.sender_limit = SenderLimit()
             state.whatsapp = None
@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     application = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     application.include_router(web.router)
     application.include_router(admin.router)
-    application.include_router(dashboard.router)
+    application.include_router(geo.router)
     application.include_router(whatsapp.router)
     application.include_router(twilio.router)
     application.include_router(d360.router)
@@ -149,8 +149,6 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
-        if request.url.path in ("/dashboard", "/static/dashboard.html"):
-            response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response

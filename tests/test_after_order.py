@@ -11,6 +11,7 @@ from app.nlu.gemini import decode
 from tests.helpers import NOW, Chat, cart_chat, menu
 
 ADDRESS = "ул. Тестовая, 1"
+SPICE_NOTES = {"spicy_dish", "spicy_warning", "spicy_unmarked"}
 LATER = NOW + timedelta(minutes=5)
 
 
@@ -255,14 +256,14 @@ def test_question_about_heat_is_answered(text: str) -> None:
     chat = with_doner()
     reply = chat.say(text)
     assert reply.kind == "info"
-    assert reply.data["heat"]["hot"] + reply.data["heat"]["mild"] == ["Донер из курицы"]
+    assert {note.code for note in reply.notes} & SPICE_NOTES and "Донер из курицы" in reply.text
     assert chat.state.slots.spicy is None  # a question is not a wish for hot food
     assert len(chat.state.cart) == 1
 
 
 def test_heat_of_a_named_dish() -> None:
     reply = Chat().say("а том ям острый?")
-    assert reply.kind == "info" and reply.data["heat"]["hot"]
+    assert reply.kind == "info" and "spicy_dish" in {note.code for note in reply.notes}
 
 
 def test_heat_question_keeps_the_quote() -> None:
@@ -274,7 +275,7 @@ def test_heat_question_keeps_the_quote() -> None:
 
 def test_wish_for_hot_food_is_not_a_question() -> None:
     reply = Chat().say("а есть что-нибудь острое?")
-    assert "heat" not in reply.data
+    assert reply.kind != "info" and "composition" not in reply.data
 
 
 @pytest.mark.parametrize("text", ["есть ли у вас фуа-гра?", "а фуа-гра у вас есть?"])

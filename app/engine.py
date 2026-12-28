@@ -12,6 +12,7 @@ from typing import Literal, cast
 
 from app import planner, replies, rules
 from app.domain import (
+    SPICE,
     UNNAMED,
     Button,
     CartLine,
@@ -148,6 +149,7 @@ class _Turn:
         self.order: Quote | None = None
         self.cart_before = [line.model_copy() for line in state.cart]
         self.pending_before = state.pending.copy()
+        self.unsure: str | None = None  # an address to repeat to the guest
 
     def note(
         self, code: NoteCode, item: MenuItem | None = None, word: str | None = None, amount: int | None = None
@@ -439,7 +441,7 @@ class _Turn:
             item = self.menu.get(line.item_id)
             if item.spicy_warning:
                 self.note("spicy_warning", item, item.spicy_warning)
-            if item.spicy and not x.spicy and not r.data.get("heat"):
+            if item.spicy and not x.spicy:
                 self.note("spicy_dish", item)
             if item.serves_estimated:
                 self.note("serves_estimated", item)
@@ -647,10 +649,21 @@ class _Turn:
         items = self.asked_items()
         for item in items:
             for word in self.i.asks_about:
+                if word == SPICE:
+                    warned: NoteCode = "spicy_warning" if item.spicy_warning else "spicy_unmarked"
+                    self.note("spicy_dish" if item.spicy else warned, item, item.spicy_warning)
+                    continue
                 self.note("contains" if self.menu.mentions(item, word) else "not_mentioned", item, word)
-        self.r.data["texts"] = [(item.name, _facts(item)) for item in items]
+        if SPICE not in self.i.asks_about:  # "is it spicy?" gets the short answer, not the whole description
+            self.r.data["texts"] = [(item.name, _facts(item)) for item in items]
+        elif self.s.cart:
+            self.r.data["spice_only"] = True  # the lines only give the notes their names
         if not items:
             self.r.data["portion"] = True
+        s = self.s
+        if items and self.i.dish_query and not s.cart and s.stage in ("collecting", "proposed"):
+            self.r.lines = []  # the choices list them already, with numbers
+            return self.offer(_choices(items, self.menu, 1), "info", "dish_choice")  # "1" picks what was shown
         return self.finish("info")
 
     def portion(self) -> StepResult:
@@ -661,17 +674,10 @@ class _Turn:
                 self.note("serves_stated", item, amount=item.serves)
             else:
                 self.note("serves_estimated", item)
-        if not items:
+        if items:
+            self.r.data.pop("portion", None)  # the dish is known, do not ask for its name
+        else:
             self.r.data["portion"] = True
-        return self.finish("info")
-
-    def heat(self) -> StepResult:
-        """Whether a dish is hot: the menu's tag; the dish's own warning is added like on any reply."""
-        items = self.asked_items()
-        self.r.data["heat"] = {
-            "hot": [item.name for item in items if item.spicy],
-            "mild": [item.name for item in items if not item.spicy],
-        }
         return self.finish("info")
 
     def two_places(self) -> StepResult | None:
@@ -801,6 +807,17 @@ class _Turn:
         if x.zone and x.fulfilment != "pickup":
             r.delivery = rules.delivery_info(r.total, x.zone)
 
+    def last_address(self) -> str | None:
+        """Where the last delivery of this talk went. Offered only in the same zone and never filled in by itself."""
+        return next(
+            (
+                q.address
+                for q in reversed(self.s.placed)
+                if q.address and q.delivery and q.delivery.zone == self.s.slots.zone
+            ),
+            None,
+        )
+
     def details(self) -> StepResult:
         s, r, x = self.s, self.r, self.x
         if s.deferred_choices:
@@ -840,6 +857,10 @@ class _Turn:
         elif x.fulfilment == "delivery" and not x.address:
             r.questions = ["address"]
             self.note("fake_address")
+            if self.unsure:
+                r.data["new_address"] = s.offered_address = self.unsure
+            elif last := self.last_address():
+                r.data["last_address"] = s.offered_address = last
         else:
             if not x.time:
                 r.questions.append("time")
@@ -1179,6 +1200,11 @@ class _Turn:
                 return done
             i, a = self.i, self.i.action
         old = x.model_copy(deep=True)
+        offered, s.offered_address = s.offered_address, None
+        if i.address and i.address_unsure and s.pending == ["address"]:
+            self.unsure, i.address = i.address, None  # saved only after "да"
+        if offered and s.pending == ["address"] and i.yes_no == "yes" and not i.address:
+            i.address = (self.last_address() or offered) if i.address_unsure else offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:
@@ -1232,8 +1258,6 @@ class _Turn:
                 return self.portion()
             if i.inquiry == "composition":
                 return self.composition()
-            if i.inquiry == "heat":
-                return self.heat()
             if i.inquiry == "privacy":
                 return self.finish("refusal")
             if i.inquiry == "branches":
@@ -1322,7 +1346,8 @@ class _Turn:
             r.data["directory"] = True
             return self.finish("info")
         if a == "info" and not i.dish_query and not i.unknown_restaurant:
-            if not i.zone:  # a question about delivery to a district is not about opening hours
+            about_delivery = i.fulfilment == "delivery" and not i.restaurant
+            if not i.zone and not about_delivery:  # a question about delivery is not about every opening hour
                 r.data["hours"] = [
                     rest.model_dump() for rest in self.menu.restaurants if not i.restaurant or rest.name == i.restaurant
                 ]
@@ -1589,8 +1614,9 @@ class _Turn:
 def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
     """An answer beside the order: nothing that was asked or collected changes."""
     reply = Reply(kind="info", lang=s.lang)
-    if inquiry == "wait":
-        reply.data["wait"] = True
+    s.offered_address = None  # this reply names no address, so a later "да" accepts none
+    if inquiry in ("wait", "more"):
+        reply.data["wait" if inquiry == "wait" else "shop_more"] = True
     else:
         reply.data["mine"] = True
         ordered = s.stage == "handed_off"
@@ -1618,7 +1644,7 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
     """Never mutates state. The returned reply already has its text rendered."""
     s = state.model_copy(deep=True)
     s.lang = intent.lang
-    if intent.inquiry in ("wait", "my_order"):
+    if intent.inquiry in ("wait", "my_order", "more"):
         return _aside(menu, s, intent.inquiry)
     food = (intent.inquiry in (None, "popular") and intent.action == "add") or (
         intent.action == "recommend"
