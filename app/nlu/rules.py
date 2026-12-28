@@ -1135,7 +1135,7 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
 
     heard = allergens(s)
     if find(ALLERGY, s):  # "аллергия на орехи, на рыбу нет": fish is neither an allergen nor an order
-        s = re.sub(r"(?<!\w)на \w+ (?:нет|жок)(?!\w)(?! аллерг)", lambda m: " " * len(m[0]), s)
+        s = re.sub(r"(?<=[,.;] )(?:а )?на \w+ (?:нет|жок)(?!\w)(?! ли| аллерг)", lambda m: " " * len(m[0]), s)
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
