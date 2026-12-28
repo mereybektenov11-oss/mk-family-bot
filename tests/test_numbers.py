@@ -123,3 +123,37 @@ def test_after_a_bad_number_the_bot_waits_and_takes_the_next_one(say: Say) -> No
     assert asked.kind == "question" and not asked.options and asked.questions == ["people"], asked.text
     text = say("4", session=session).text
     assert "четверых" in text or "4" in text, text
+
+
+@pytest.mark.parametrize(
+    ("text", "people"),
+    [
+        ("0 детей, 2 взрослых", 2),
+        ("0 аллергий, нас 3", 3),
+        ("0 идей, нас двое", 2),
+        ("доставка -1 этаж, 3 человека", 3),
+    ],
+)
+def test_a_zero_or_a_dash_inside_a_longer_answer_is_not_the_guest_number(text: str, people: int) -> None:
+    intent = parse(text, NluContext(pending=["people"])).intent
+    assert not intent.bad_people and intent.people == people, intent
+
+
+@pytest.mark.parametrize(
+    ("text", "people"),
+    [
+        ("заказ -3 человека, до 9000", 3),
+        ("доставка -3 человека, до 9000", 3),
+        ("обед на завтра -5 человек, 20000", 5),
+        ("бюджет 9000 тг -3 человека", 3),
+        ("ужин -4 персоны", 4),
+    ],
+)
+def test_a_hyphen_used_as_a_dash_is_not_a_minus(text: str, people: int) -> None:
+    intent = parse(text, NluContext()).intent
+    assert not intent.bad_people and intent.people == people, intent
+
+
+@pytest.mark.parametrize("text", ["-3 человека", "нас будет -3 человека", "мы -2 человека"])
+def test_a_negative_number_of_guests_is_still_asked_again(text: str) -> None:
+    assert parse(text, NluContext()).intent.bad_people

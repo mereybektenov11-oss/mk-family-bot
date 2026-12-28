@@ -707,15 +707,19 @@ GUESTS = r"(?:человек\w*|чел(?!\w)|гост\w*|персон\w*|ада�
 # Only a number that is surely about the guests: "у нас 5000" is money, "на -2 этаже" is a floor, "5 -6" a range.
 ENDS = rf"(?=\s*(?:[,.!?;]|$)| {GUESTS})"
 BAD_GUESTS = (
-    rf"(?<![\w-])(?<!\d )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d+{ENDS}|"
+    rf"(?:^|(?<!\w)(?:нас|мы|на|будет|будем) )[-−]\d+(?= ?{GUESTS})|(?<!\w)нас [-−]\d+{ENDS}|"
     rf"(?<![\w.,-])(?<!\d )0+ {GUESTS}|(?<!\w)нас 0+{ENDS}"
 )
+
+
+# The whole answer is an impossible number: "-3", "0", "-3 острое", not "0 детей, 2 взрослых".
+BARE_BAD = rf"\W*?(?:[-−]\d+|0+)(?: ?{GUESTS})?(?:\W+(?:не )?остр\w*)?\W*"
 
 
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
     s = amounts(s)
     # Asked how many: a bare "-3" or "0" needs no word about guests.
-    asked = re.match(r"\W*?(?:[-−]\d+|0+)(?![\w.,:])", s) if "people" in ctx.pending else None
+    asked = re.fullmatch(BARE_BAD, s) if "people" in ctx.pending else None
     if m := asked or find(BAD_GUESTS, s):
         intent.bad_people = True
         s = mask(s, m)
