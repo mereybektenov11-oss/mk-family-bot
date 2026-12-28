@@ -109,7 +109,7 @@ def _quoted(names: Iterable[str]) -> str:
     return ", ".join(name if "«" in name else f"«{name}»" for name in dict.fromkeys(map(_name, names)))
 
 
-def _portion(portion: str) -> str:
+def tidy_portion(portion: str) -> str:
     text = re.sub(r"(\d)\s*(?:грамм|гр|г)\b\.?", "\\1\u00a0г", portion)
     text = re.sub(r"(\d)\s*мл\b\.?", "\\1\u00a0мл", text)
     return re.sub(r"(\d)\s*(?:литр\w*|л)\b\.?", "\\1\u00a0л", text)
@@ -117,7 +117,7 @@ def _portion(portion: str) -> str:
 
 def _dish(line: ReplyLine, always_qty: bool = True) -> str:
     qty = f"{line.qty} × " if always_qty or line.qty > 1 else ""
-    portion = f", {_portion(line.portion)}" if line.portion else ""
+    portion = f", {tidy_portion(line.portion)}" if line.portion else ""
     return f"{qty}{_bold(_name(line.name))}{portion}"
 
 

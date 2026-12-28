@@ -10,8 +10,8 @@
 ## Шаги
 1. Render → Account Settings → Git Deployment Credentials → подключить GitHub и дать доступ только к репозиторию `mk-family-bot`.
 2. New → Blueprint → выбрать репозиторий, ветка `main`. Render сам найдёт `render.yaml`.
-3. Render спросит шесть значений. Их нужно скопировать из локального `.env`, строка в строку, без кавычек и пробелов:
-   `LLM_API_KEY`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `DASHBOARD_PASSWORD`.
+3. Render спросит значения. Их нужно скопировать из локального `.env`, строка в строку, без кавычек и пробелов:
+   `LLM_API_KEY`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`. Остальные можно оставить пустыми.
    `DATABASE_URL` Render подставит сам.
 4. Проверить, что у сервиса и базы стоит план Free, и нажать Apply (в части версий кнопка называется Deploy Blueprint).
 5. Дождаться статуса Live и скопировать адрес вида `https://mk-family-bot-xxxx.onrender.com`.
@@ -54,6 +54,10 @@ Meta for Developers → приложение → WhatsApp → Configuration:
 
 Проверка настройки: `/health` показывает `"twilio": true`. Если переменной не хватает, вебхук отвечает 503 и называет её.
 Там же видны версия (`commit`) и вид базы (`storage`).
+
+## Панель заказов
+Адрес `https://АДРЕС/admin`, логин `админ`, пароль `111`. Это открытый пароль для показа, поэтому адреса гостей в панели
+скрыты. Чтобы закрыть панель и видеть адреса, задайте в Environment переменную `PANEL_PASSWORD` со своим паролем.
 
 ## Обновления
 Новый коммит в `main` выкатывается, когда прошли проверки GitHub. Перед показом автообновление лучше выключить: Settings → Auto-Deploy → Off.

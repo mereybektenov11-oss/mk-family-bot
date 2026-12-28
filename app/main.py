@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import dashboard
-from app.channels import d360, twilio, web, whatsapp
+from app.channels import admin, d360, twilio, web, whatsapp
 from app.channels.limits import SenderLimit
 from app.config import ROOT, Settings, get_settings
 from app.domain import Channel, Reply
@@ -64,6 +64,8 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                 stack.callback(db.engine.dispose)
             state.store = db
             state.dashboard = dashboard.Dashboard(config, db)
+            state.admin = admin.Sessions()
+            state.menu = load_menu()
             state.rate_limit = web.RateLimit()
             state.sender_limit = SenderLimit()
             state.whatsapp = None
@@ -95,13 +97,14 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
                         )
                         stack.push_async_callback(gemini.aclose)
                         providers.append(gemini)
-                state.bot = Bot(load_menu(), db, providers, providers[-1] if providers else None)
+                state.bot = Bot(state.menu, db, providers, providers[-1] if providers else None)
             else:
                 state.bot = bot
             yield
 
     application = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     application.include_router(web.router)
+    application.include_router(admin.router)
     application.include_router(dashboard.router)
     application.include_router(whatsapp.router)
     application.include_router(twilio.router)

@@ -249,9 +249,14 @@ class Store:
                 )
         return number
 
-    def orders(self, limit: int = 100) -> list[OrderRow]:
+    def orders(self, limit: int = 100, since: datetime | None = None, tests: bool = True) -> list[OrderRow]:
+        query = orders.select().order_by(orders.c.number.desc()).limit(limit)
+        if since:
+            query = query.where(orders.c.created_at >= _utc(since))
+        if not tests:
+            query = query.where(orders.c.is_test.is_(False))
         with self._lock, self.engine.connect() as conn:
-            rows = conn.execute(orders.select().order_by(orders.c.number.desc()).limit(limit))
+            rows = conn.execute(query)
             return [
                 OrderRow.model_validate(
                     dict(row._mapping)
@@ -265,10 +270,17 @@ class Store:
                 for row in rows
             ]
 
-    def events(self, since: datetime | None = None, limit: int = 10_000) -> list[EventRow]:
+    def count_test_orders(self, since: datetime) -> int:
+        query = sa.select(sa.func.count()).where(orders.c.created_at >= _utc(since), orders.c.is_test.is_(True))
+        with self._lock, self.engine.connect() as conn:
+            return int(conn.execute(query).scalar_one())
+
+    def events(self, since: datetime | None = None, limit: int = 10_000, tests: bool = True) -> list[EventRow]:
         query = events_table.select().order_by(events_table.c.at.desc(), events_table.c.id.desc()).limit(limit)
         if since:
             query = query.where(events_table.c.at >= _utc(since))
+        if not tests:
+            query = query.where(events_table.c.is_test.is_(False))
         with self._lock, self.engine.connect() as conn:
             return [
                 EventRow(
@@ -281,9 +293,12 @@ class Store:
                 for row in conn.execute(query)
             ]
 
-    def set_order_status(self, number: int, status: OrderStatus) -> bool:
+    def set_order_status(self, number: int, status: OrderStatus, before: Sequence[OrderStatus] = ()) -> bool:
+        """With `before` the change happens only from one of these statuses: operators do not overwrite each other."""
         with self._lock, self.engine.begin() as conn:
             update = orders.update().where(orders.c.number == number - OFFSET)
+            if before:
+                update = update.where(orders.c.status.in_(before))
             return conn.execute(update.values(status=status, updated_at=_utc(datetime.now(TZ)))).rowcount == 1
 
     def save_delivery_status(self, status: DeliveryStatus) -> None:

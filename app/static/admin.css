@@ -1,0 +1,27 @@
+/* Owner's panel: white page, peach gradients that drift behind panes of glass, square corners everywhere. */
+:root{color-scheme:light;
+--page:#FFFFFF;--wash:#FFF3EB;--peach:#FFC7A6;--peach-deep:#FFAE80;--line:#F0CDB8;--ink:#3B2118;--muted:#5F3D30;--alert:#A32A1C;--glass:#FFFFFF8C;--pane:#FFFFFF73;--edge:#FFFFFFE6;
+--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box;min-width:0;border-radius:0}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.45 "Golos Text",system-ui,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+h1,h2,h3,p,ul,dl,dd{margin:0;padding:0}ul{list-style:none}
+.flow{position:fixed;inset:0;z-index:-1;overflow:hidden}
+.flow i{position:absolute;width:62vmax;height:62vmax;will-change:transform;animation:drift 22s ease-in-out infinite alternate}
+.flow i:nth-child(1){left:-18vmax;top:-24vmax;background:radial-gradient(closest-side,#FF9E6B 30%,#FFB288 62%,#FFB28800)}
+.flow i:nth-child(2){right:-20vmax;top:6vmax;background:radial-gradient(closest-side,#FFB98A 25%,#FFCDA9 65%,#FFCDA900);animation-name:drift-back;animation-duration:27s}
+.flow i:nth-child(3){left:16vmax;bottom:-38vmax;background:radial-gradient(closest-side,#FFA98A 30%,#FFBFA3 60%,#FFBFA300);animation-duration:33s}
+@keyframes drift{to{transform:translate(26vw,20vh) scale(1.15)}}
+@keyframes drift-back{to{transform:translate(-30vw,18vh) scale(.9)}}
+button,input,select{font:inherit;color:inherit;min-height:44px}
+button{font-weight:600;padding:9px 18px;border:1px solid var(--ink);background:var(--glass);cursor:pointer;transition:background 160ms var(--ease)}
+button:hover{background:var(--wash)}button:disabled{opacity:.55;cursor:default}
+.main{background:var(--peach-deep);border-color:var(--peach-deep)}.main:hover{background:#FF9E6B}
+.quiet{border-color:transparent;background:none;color:var(--muted);padding-inline:10px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.muted{color:var(--muted);font-size:14px}.error{color:var(--alert);font-weight:500}
+[hidden]{display:none!important}
+/* A pane: see-through white, a light edge on top and on the left, a warm shadow below. */
+.glass{background:linear-gradient(135deg,#FFFFFFB8,var(--pane));border:1px solid var(--edge);box-shadow:0 12px 32px #A8522A2E,inset 1px 1px 0 #FFFFFF;-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5)}
+.mark{width:44px;height:44px;flex:none;display:block}
+@media(prefers-reduced-transparency:reduce){.glass{background:var(--page);border-color:var(--line);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
