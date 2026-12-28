@@ -1,6 +1,7 @@
 """Single-request Gemini intent extraction."""
 
 import asyncio
+import base64
 import json
 import time
 from typing import Any, get_args
@@ -172,6 +173,14 @@ def validated(model: type[Intent] | type[TimeWish], raw: dict[str, Any], fields:
     return clean
 
 
+HEAR = (
+    "You write down a voice message of a restaurant guest in Aktobe. The speech is Russian, Kazakh or a mix. "
+    "Return only the spoken words in Cyrillic, without translation and without answering them. "
+    "Numbers are written as digits. If there are no words, return an empty string."
+)
+HEAR_SCHEMA: dict[str, Any] = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+
+
 class GeminiProvider:
     """The free tier counts requests per model and day, so on 429 the spare model answers."""
 
@@ -211,6 +220,14 @@ class GeminiProvider:
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise LLMOutputError("Invalid response") from None
 
+    async def transcribe(self, audio: bytes, mime: str) -> str:
+        part = {"inline_data": {"mime_type": mime, "data": base64.b64encode(audio).decode()}}
+        data = await self._ask(HEAR, "Write down the words.", "", HEAR_SCHEMA, self.timeout_s * 3, [part])
+        try:
+            return " ".join(str(answer(data)["text"]).split())
+        except (KeyError, IndexError, TypeError, ValueError, RecursionError):
+            raise LLMOutputError("Invalid response") from None
+
     async def mood(self, text: str) -> str:
         data = await self._ask(MOOD, "Name the mood.", text, MOOD_SCHEMA, self.timeout_s)
         try:
@@ -218,11 +235,19 @@ class GeminiProvider:
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise LLMOutputError("Invalid response") from None
 
-    async def _ask(self, system: str, context: str, text: str, schema: dict[str, Any], wait: float) -> Any:
+    async def _ask(
+        self,
+        system: str,
+        context: str,
+        text: str,
+        schema: dict[str, Any],
+        wait: float,
+        media: list[dict[str, Any]] | None = None,
+    ) -> Any:
         guest = json.dumps(text, ensure_ascii=False).replace("<", r"\u003c").replace(">", r"\u003e")
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": f"{context}\n<guest>{guest}</guest>"}]}],
+            "contents": [{"role": "user", "parts": [{"text": f"{context}\n<guest>{guest}</guest>"}, *(media or [])]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": schema,

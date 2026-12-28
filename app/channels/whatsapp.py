@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from starlette.datastructures import State
 
+from app.channels import media
 from app.channels.limits import SLOW_DOWN
 from app.config import Settings
 from app.domain import TZ, Button
@@ -74,7 +75,24 @@ class WhatsAppClient:
     ) -> None:
         self._token = token
         self._url = f"https://graph.facebook.com/{api_version}/{phone_number_id}/messages"
+        self._graph = f"https://graph.facebook.com/{api_version}/"
         self._transport = transport
+
+    async def audio(self, media_id: str) -> tuple[bytes | None, str]:
+        """A voice message: Meta first gives the address of the file, then the file itself."""
+        if not re.fullmatch(r"[\w-]+", media_id):
+            return None, ""
+        headers = {"Authorization": "Bearer " + self._token}
+        async with httpx.AsyncClient(transport=self._transport, timeout=15, headers=headers) as client:
+            try:
+                info = _obj((await client.get(self._graph + media_id)).json())
+            except (httpx.HTTPError, ValueError):
+                log.warning("WhatsApp media lookup failed")
+                return None, ""
+            url = _string(info.get("url"))
+            if not url.startswith("https://"):
+                return None, ""
+            return await media.download(client, url), _string(info.get("mime_type")).split(";")[0]
 
     async def _post(self, payload: Record) -> Record:
         payload["messaging_product"] = "whatsapp"
@@ -228,6 +246,12 @@ async def _message(state: State, item: Record) -> None:
     sid = "wa:" + sender
     now = datetime.now(TZ)
     text = _text(item)
+    voice_id = _string(_obj(item.get("audio")).get("id"))
+    if text is None and voice_id and client:
+        sound, mime = await client.audio(voice_id)
+        if heard := await media.answer(state.bot, state.store, "whatsapp", sid, sound, mime, now, mid):
+            await client.send_text(sender, heard.text, heard.buttons)
+        return
     if text is None:
         if client and state.store.claim_message(mid, sid, "whatsapp", "", now):
             await client.send_text(sender, TEXT_ONLY, [])

@@ -63,6 +63,19 @@ async def chat(data: ChatRequest, request: Request) -> dict[str, Reply | None]:
     return {"reply": reply}
 
 
+@router.post("/api/voice")
+async def voice(request: Request, session_id: UUID4) -> dict[str, str | None]:
+    """A recording of the web chat. The page then sends the words to /api/chat as a usual message."""
+    mime = request.headers.get("content-type", "").split(";")[0]
+    if mime != "audio/wav":
+        raise HTTPException(415, "Нужна запись audio/wav.")
+    state = request.app.state
+    state.rate_limit.check(f"voice:{session_id}", request.client.host if request.client else "unknown")
+    audio = await request.body()  # the size is limited before this by the middleware
+    hear = getattr(state.bot, "hear", None)
+    return {"text": await hear(audio, mime) if hear and audio else None}
+
+
 @router.post("/api/guest")
 async def new_guest(request: Request) -> dict[str, str]:
     """A personal code for a new visitor. The page keeps it in the browser for good."""

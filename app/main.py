@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from app import dashboard
 from app.channels import admin, d360, twilio, web, whatsapp
 from app.channels.limits import SenderLimit
+from app.channels.media import MAX_AUDIO
 from app.config import ROOT, Settings, get_settings
 from app.domain import Channel, Reply
 from app.menu import load_menu
@@ -133,13 +134,14 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     @application.middleware("http")
     async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         size = request.headers.get("content-length", "")
+        limit = MAX_AUDIO if request.url.path == "/api/voice" else MAX_BODY
         if (
             request.method not in ("GET", "HEAD", "OPTIONS")
             and request.url.path.startswith("/api/")
             and (not size.isdecimal() or "transfer-encoding" in request.headers)
         ):
             response: Response = JSONResponse({"detail": "Нужен заголовок Content-Length."}, 411)
-        elif request.url.path.startswith("/api/") and size.isdecimal() and int(size) > MAX_BODY:
+        elif request.url.path.startswith("/api/") and size.isdecimal() and int(size) > limit:
             response = JSONResponse({"detail": "Слишком большой запрос."}, 413)
         else:
             response = await call_next(request)

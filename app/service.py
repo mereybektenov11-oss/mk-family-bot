@@ -9,6 +9,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from typing import Protocol, runtime_checkable
 
 from app import engine, memory, nlu, replies, voice
 from app.domain import CartLine, Channel, Intent, Reply, SessionState, StepResult
@@ -79,6 +80,11 @@ class Meter:
         return self._used(n) < self.limit // 2 and self._take(n, True)
 
 
+@runtime_checkable
+class Transcriber(Protocol):
+    async def transcribe(self, audio: bytes, mime: str) -> str: ...
+
+
 class Bot:
     def __init__(
         self,
@@ -95,7 +101,18 @@ class Bot:
         providers = list(provider) if isinstance(provider, Sequence) else [provider] if provider else []
         self.provider = Meter(providers, llm_calls_per_minute, clock) if providers else None
         self.reader = reader
+        self.ear: Transcriber | None = reader if isinstance(reader, Transcriber) else None
         self._locks: dict[int, asyncio.Lock] = {}
+
+    async def hear(self, audio: bytes, mime: str) -> str | None:
+        """The words of a recording. None: no model, a failure or silence."""
+        if self.ear is None:
+            return None
+        try:
+            return (await self.ear.transcribe(audio, mime))[:1000] or None
+        except Exception as exc:
+            logging.getLogger(__name__).warning("No transcript: %s", type(exc).__name__)
+            return None
 
     async def _add_lead(self, reply: Reply, text: str, state: SessionState) -> None:
         """Open the reply by the guest's mood. Understanding comes first, so this uses at most half of the calls."""
@@ -180,7 +197,7 @@ class Bot:
         memory.seed(fresh, profile)
         fresh.slots.allergies = list(dict.fromkeys([*state.slots.allergies, *fresh.slots.allergies]))[:10]
         fresh.slots.restaurant = self.menu.get(items[0][0]).restaurant
-        return engine.step(self.menu, fresh, Intent(action="show_cart", lang=state.lang), now)
+        return engine.step(self.menu, fresh, Intent(action="answer", lang=state.lang), now)
 
     async def handle_message(
         self,

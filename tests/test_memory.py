@@ -57,7 +57,8 @@ def test_the_code_said_in_another_channel_brings_the_memory() -> None:
     phone = Guest(bot, "wa:77000000000")
     reply = phone.say(f"мой код {code.lower()}")
     assert "Донер" in reply.text
-    assert phone.say("повтори прошлый заказ").lines
+    repeated = phone.say("повтори прошлый заказ")
+    assert repeated.lines and repeated.questions == ["fulfilment"]
 
 
 def test_repeat_after_an_order_in_the_same_talk_makes_a_new_order() -> None:

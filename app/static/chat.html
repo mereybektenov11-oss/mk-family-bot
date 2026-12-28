@@ -81,6 +81,7 @@ button:disabled{cursor:wait;filter:saturate(.3)}
 </section>
 <form>
   <textarea rows="1" aria-label="Сообщение" placeholder="Напишите сообщение" maxlength="1000" required></textarea>
+  <button type="button" id="mic" class="ghost" aria-label="Голосовое сообщение" aria-pressed="false">🎤</button>
   <button type="submit">Отправить</button>
 </form>
 </main>
@@ -195,6 +196,12 @@ async function send(payload) {
       return;
     }
     if (reply.data?.guest && reply.data.guest !== guest) keep(reply.data.guest);
+    if (byVoice && window.speechSynthesis) {
+      byVoice = false;
+      const speech = new SpeechSynthesisUtterance(reply.text.replace(/[*_]|\p{Extended_Pictographic}/gu, ''));
+      speech.lang = reply.lang === 'kk' ? 'kk-KZ' : 'ru-RU';
+      speechSynthesis.speak(speech);
+    }
     const bubble = append(reply.text, 'message bot');
     bubble.lang = reply.lang;
     if (reply.kind === 'confirmed') bubble.prepend($('#tick').content.cloneNode(true));
@@ -230,6 +237,66 @@ input.onkeydown = event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     form.requestSubmit();
+  }
+};
+// Voice: record, turn into 16 kHz WAV (every browser records its own format), let the server write it down.
+let recorder = null, byVoice = false;
+const mic = $('#mic');
+async function wav(blob) {
+  const context = new AudioContext();
+  const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+  await context.close();
+  const rate = 16000, offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const samples = (await offline.startRendering()).getChannelData(0);
+  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const tag = (at, text) => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  tag(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); tag(8, 'WAVE'); tag(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true); tag(36, 'data'); view.setUint32(40, samples.length * 2, true);
+  samples.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return new Blob([view], {type:'audio/wav'});
+}
+async function recorded(chunks) {
+  mic.disabled = true;
+  try {
+    const response = await fetch('/api/voice?session_id=' + sid, {
+      method:'POST', headers:{'Content-Type':'audio/wav'}, body: await wav(new Blob(chunks))
+    });
+    const text = response.ok ? (await response.json()).text : null;
+    if (!text) throw new Error();
+    byVoice = true;
+    start(text, '🎤 ' + text);
+  } catch {
+    append('Не расслышал. Попробуйте ещё раз или напишите текстом.', 'note');
+  } finally {
+    mic.disabled = false;
+  }
+}
+mic.onclick = async () => {
+  if (recorder?.state === 'recording') return recorder.stop();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = event => chunks.push(event.data);
+    const limit = setTimeout(() => recorder.stop(), 45000);
+    recorder.onstop = () => {
+      clearTimeout(limit);
+      stream.getTracks().forEach(track => track.stop());
+      mic.textContent = '🎤';
+      mic.setAttribute('aria-pressed', 'false');
+      recorded(chunks);
+    };
+    recorder.start();
+    mic.textContent = '⏹️';
+    mic.setAttribute('aria-pressed', 'true');
+  } catch {
+    append('Нет доступа к микрофону. Разрешите его в браузере или напишите текстом.', 'note');
   }
 };
 if (window.visualViewport) {
