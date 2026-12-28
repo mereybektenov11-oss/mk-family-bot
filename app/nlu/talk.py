@@ -6,6 +6,8 @@ Only a complete message counts, so a detail said next to such words is read by t
 import re
 from typing import Literal
 
+from app.domain import DishWish, Intent
+
 _FILLER = r"(?:(?:а|ну|так|и|ой|ок|окей) )*"
 _PLEASE = r"(?: (?:пожалуйста|плиз|пж))?"
 
@@ -46,3 +48,22 @@ def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:
     if WAIT.fullmatch(said):
         return "wait"
     return "my_order" if has_order and MINE.fullmatch(said) else None
+
+
+# Words the rules read as a cuisine only, although the guest names a dish to add.
+_DISHES = {"суши": r"суши", "ролл": r"ролл(?:ы|ов)?"}
+
+
+def dishes(text: str, intent: Intent, has_cart: bool) -> Intent:
+    """Next to another dish or a filled cart, "суши" is one more dish, not a change of the cuisine."""
+    if intent.action not in ("add", "recommend") or not (intent.dish_query or (has_cart and intent.additive)):
+        return intent
+    said = text.lower()
+    wished = " ".join([intent.dish_query or "", *(wish.query for wish in intent.also)])
+    for query, pattern in _DISHES.items():
+        if re.search(rf"\b(?:{pattern})\b", said) and query not in wished:
+            if not intent.dish_query:
+                return intent.model_copy(update={"action": "add", "dish_query": query, "cuisine": None})
+            also = [*intent.also, DishWish(query=query)]
+            return intent.model_copy(update={"action": "add", "also": also, "cuisine": None})
+    return intent

@@ -114,10 +114,8 @@ def test_switch_and_allergy() -> None:
     chat.say("плов")
     if chat.state.pending == ["dish_choice"]:
         chat.say("1")
-    assert chat.state.pending == ["switch_restaurant"]
-    cart = chat.state.cart
-    chat.say("нет")
-    assert chat.state.cart == cart
+    # A dish of another restaurant no longer asks to replace the cart: it waits as a separate order.
+    assert chat.state.later and [line.item_id for line in chat.state.cart] == ["MK009"]
     chat.say("отмена")
     chat.say("донер из курицы")
     assert chat.state.slots.allergies
