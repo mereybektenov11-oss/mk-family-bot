@@ -14,7 +14,7 @@ from pydantic import BaseModel, SecretStr
 from app.analytics import LABELS, PRODUCT_KEYS, Period, by_hour, calculate, period_start, summary
 from app.config import ROOT, Settings
 from app.domain import TZ, OrderStatus, RestaurantName
-from app.insights import GeminiWriter, Insights, InsightWriter, TemplateWriter
+from app.insights import GeminiWriter, Insights, InsightWriter
 from app.menu import load_menu
 from app.phones import mask_numbers, mask_phone
 from app.store import OrderRow, SampleOverflow, Store
@@ -30,9 +30,11 @@ class Dashboard:
         self.key = settings.dashboard_password.get_secret_value().encode() if settings.dashboard_password else b""
         self.attempts: deque[tuple[float, str]] = deque()
         self.menu = load_menu()
-        writer: InsightWriter = TemplateWriter()
+        writer: InsightWriter | None = None
         if settings.llm_enabled and settings.llm_api_key:
-            writer = GeminiWriter(settings.llm_api_key.get_secret_value(), settings.llm_model, settings.llm_timeout_s)
+            # The spare model: the main one keeps its free calls for the guests.
+            model = settings.llm_spare_model or settings.llm_model
+            writer = GeminiWriter(settings.llm_api_key.get_secret_value(), model, settings.llm_timeout_s)
         self.insights = Insights(writer)
 
 

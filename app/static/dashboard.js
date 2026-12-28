@@ -253,7 +253,7 @@ function report(d,i){
   const insights=panel('Выводы');
   if(i.note)insights.append(note(i.note));
   for(const item of i.insights)insights.append(box('inner col',el('p','',item.text),
-    note(i.period.label+' · Заказов: '+i.count+' · '+item.formula)));
+    note(i.period.label+' · Заказов: '+i.count+' · '+item.formula+(item.by==='model'?' · Текст: ИИ, цифры из базы':' · Текст по шаблону'))));
   const comparison=panel('Все рестораны');
   for(const r of d.restaurants)comparison.append(box('inner',pair(r.restaurant,money(r.amount)),
     note('Заказов без отмен: '+r.count+' · Средний чек: '+money(r.average)+' · В меню: '+r.menu_size)));

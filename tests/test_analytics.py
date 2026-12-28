@@ -1,10 +1,13 @@
+from collections.abc import Callable
 from datetime import UTC, timedelta
+from typing import Any
 
 import httpx
+import pytest
 
 from app.analytics import calculate, period_start
 from app.domain import Event
-from app.insights import GeminiWriter, Insights, TemplateWriter
+from app.insights import CALLS_A_DAY, GeminiWriter, Insights
 from app.store import EventRow, Store
 from tests.helpers import NOW, menu
 from tests.test_dashboard import seed
@@ -37,20 +40,63 @@ def test_math() -> None:
     assert calculate(rows[1:] * 10, [], menu(), NOW, None)["unsold"]
 
 
-def test_writer() -> None:
-    calls = []
+class Writer:
+    def __init__(self, change: Callable[[str], str]) -> None:
+        self.change = change
+        self.seen: list[list[str]] = []
 
-    def respond(req: httpx.Request) -> httpx.Response:
-        calls.append(req)
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '["Чек 999","Всего 10"]'}]}}]})
+    def write(self, facts: list[str]) -> list[str]:
+        self.seen.append(facts)
+        return [self.change(fact) for fact in facts]
 
-    order_rows = Store("sqlite://")
+
+def full() -> dict[str, Any]:
+    db = Store("sqlite://")
     for name in range(10):
-        seed(order_rows, str(name), NOW)
-    full = calculate(order_rows.orders(), [], menu(), NOW, None)
-    service = Insights(GeminiWriter("test", "model", 1, httpx.MockTransport(respond)))
-    assert not service.write(full | {"count": 9}, NOW) and not calls
-    for _ in range(2):  # a wrong number in the model's text brings the template back
-        assert service.write(full, NOW) == Insights(TemplateWriter()).write(full, NOW)
-    assert len(calls) == 1
-    assert any(full["sold"][0]["name"] in item["text"] for item in service.write(full, NOW))
+        seed(db, str(name), NOW)
+    metrics = calculate(db.orders(), [], menu(), NOW, None)
+    return metrics | {"offered": 9, "accepted": 4, "missing": {"секрет гостя 87011234567": 3}}
+
+
+def test_model_words_the_facts_and_never_sees_a_guest() -> None:
+    writer = Writer(lambda fact: "Итог: " + fact)
+    service, metrics = Insights(writer), full()
+    assert not service.write(metrics | {"count": 9}, NOW) and not writer.seen
+    for _ in range(2):
+        items = service.write(metrics, NOW)
+    assert len(writer.seen) == 1 and "секрет" not in str(writer.seen)
+    assert {item["by"] for item in items} == {"model"} and all("[" not in item["text"] for item in items)
+    assert any(metrics["sold"][0]["name"] in item["text"] for item in items)
+    assert any("секрет гостя 87011234567" in item["text"] for item in items)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda fact: fact + " Это 90 заказов.",
+        lambda fact: fact.replace("4 из", "9 из"),
+        lambda fact: "Продажи выросли. " + fact,
+        lambda fact: fact + " Это больше обычного.",
+        lambda fact: fact.replace("не нашли", "нашли"),
+        lambda fact: fact.replace("[A]", "Плов"),
+    ],
+)
+def test_false_text_is_replaced_by_the_fact(change: Callable[[str], str]) -> None:
+    metrics = full()
+    plain = Insights(None).write(metrics, NOW)
+    for item, fact in zip(Insights(Writer(change)).write(metrics, NOW), plain, strict=True):
+        assert (item["by"] == "template" and item["text"] == fact["text"]) or change(fact["text"]) == item["text"]
+
+
+def test_model_failure_and_daily_cap() -> None:
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    metrics = full()
+    broken = Insights(GeminiWriter("test", "model", 1, httpx.MockTransport(respond)))
+    assert {item["by"] for item in broken.write(metrics, NOW)} == {"template"}
+    writer = Writer(lambda fact: "Итог: " + fact)
+    service = Insights(writer)
+    for n in range(CALLS_A_DAY + 5):
+        service.write(metrics | {"offered": 100 + n}, NOW)
+    assert len(writer.seen) == CALLS_A_DAY
