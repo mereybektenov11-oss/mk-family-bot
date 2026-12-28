@@ -42,3 +42,22 @@ def test_an_impossible_number_of_guests_is_asked_again(say: Say, text: str) -> N
 def test_a_dash_between_words_is_not_a_minus(text: str) -> None:
     intent = parse(text, NluContext()).intent
     assert not intent.bad_people
+
+
+@pytest.mark.parametrize(("text", "sum_"), [("тысяч пятнадцать", 15000), ("бюджет тыщ десять", 10000)])
+def test_a_sum_with_the_thousands_said_first(text: str, sum_: int) -> None:
+    assert parse(text, NluContext()).intent.budget_kzt == sum_
+
+
+def test_a_cake_is_not_four_guests() -> None:
+    assert parse("бизге торт керек туган кунге", NluContext()).intent.people is None
+
+
+def test_a_childs_age_is_a_child_in_the_group() -> None:
+    intent = parse("ребенку 5 лет, что можно ему", NluContext()).intent
+    assert intent.children == 1 and intent.people is None and intent.action == "recommend"
+
+
+def test_a_delivery_price_question_is_answered_with_delivery_terms(say: Say) -> None:  # noqa: F811
+    text = say("сколько стоит доставка в Заречный").text
+    assert "15" in text and "Taksim" not in text, text
