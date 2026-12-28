@@ -574,3 +574,52 @@ def test_a_long_answer_about_allergies_is_read_quickly(text: str) -> None:
     start = time.perf_counter()
     rules.parse(text, NluContext(pending=["allergy"]))
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "у меня на рыбу нет, у сына есть",
+        "у меня нет аллергии на рыбу, у ребёнка есть",
+        "балыққа жоқ, баламда бар",
+        "нет аллергия на рыбу",
+        "нет аллергии на рыбу, есть сильная непереносимость",
+        "на рыбу аллергии нет, но не ем",
+        "на рыбу нет, хотя нет, есть",
+    ],
+)
+def test_only_a_whole_message_shortens_the_list_of_allergies(text: str) -> None:
+    chat = Chat()
+    chat.say("аллергия на рыбу и орехи, на молоко нет")
+    chat.say(text)
+    chat.say("филадельфия из вок поинт")
+    assert "рыба" in chat.state.slots.allergies and not chat.state.cart
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "да, не передавайте на кухню, позвоните",
+        "да, не сообщайте на кухню",
+        "да, не упаковывайте",
+        "да, скорее не",
+        "иә, аспазға айтпаңыз, қоңырау шалыңыз",
+        "иә, алдымен қоңырау шалыңыз",
+        "да, привезите через 40 минут горячим",
+        "да, привезите за 15 минут побыстрее",
+        "иә, 20 минутта тез жеткізіңіз",
+        "да, позвоните",
+    ],
+)
+def test_words_of_a_request_in_another_sense_do_not_place_the_order(text: str) -> None:
+    chat = ready()
+    chat.say(text)
+    assert not chat.orders
+
+
+def test_a_drink_next_to_a_wish_for_a_set_keeps_the_set() -> None:
+    assert Chat().say("нас 4, до 20000, и попить").kind == "proposal"
+    chat = Chat()
+    chat.say("шакшука")
+    assert not chat.say("попить не надо").options
+    assert Chat().say("что есть из напитков?").options

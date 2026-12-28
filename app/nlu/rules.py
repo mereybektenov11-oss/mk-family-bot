@@ -1111,36 +1111,33 @@ FREE = r"(?:нет|жок|можно|болады)"
 def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
     """The guest corrects the list: "только орехи", "на молоко нет", "сүтке жоқ".
 
-    Only a complete, certain statement about an allergy takes a food off the list. A question, a wish for a dish
-    without it or any other word keeps it: losing a real allergen is worse than keeping an extra one."""
-    if asks or find(UNSURE + r"|или|либо|ли|ма|ме|ба|бе|па|пе|может|мумкин|вроде|кажется|наверн\w*", s):
+    The whole message has to be one such correction. Any second thought ("у сына есть", "не помню", "но не ем"),
+    a question or a wish keeps the list: losing a real allergen is worse than keeping an extra one."""
+    said = re.sub(r"\s+", " ", s).strip(" .!")
+    said = re.sub(r"^(?:да|нет|жок|иа)(?:, | (?=на |только |тек ))", "", said)
+    if asks or "?" in said:
         return s
-    lead = r"(?:(?:да|нет|жок|иа|а|но|и|верно|правильно|бирак|только|все) )*"
-    al = rf"(?:{ALLERGY})"
-    for part in re.finditer(r"[^.!?,;]+", s):
-        said = " ".join(re.findall(r"\w+", part[0]))
-        m = re.fullmatch(
-            rf"{lead}(?:у меня )?(?:{al} )?на (?P<a>\w+(?: и(?: на)? \w+)*) (?:{al} )?нет"
-            rf"|{lead}(?:у меня )?нет {al} на (?P<b>\w+(?: и(?: на)? \w+)*)|нет на (?P<c>\w+)"
-            rf"|{lead}(?P<d>\w+(?:ке|ге|ка|га)) (?:{al} )?жок",
-            said,
-        )
-        if m:
-            foods = [w for w in re.findall(r"\w+", m["a"] or m["b"] or m["c"] or m["d"]) if w not in ("и", "на")]
-            if all(ingredient(w) for w in foods):
-                intent.not_allergic += [name for w in foods if (name := ingredient(w))]
-                s = mask(s, part)
-    # Only a message that says nothing else makes the list shorter: "нет, только орехи и мёд".
-    said = " ".join(re.findall(r"\w+", s))
-    some = r"\w+(?: \w+)*"  # one way to match only: the connecting words are dropped below
-    m = re.fullmatch(
-        rf"(?:(?:нет|жок) )?(?:у меня )?(?:{al} )?(?:только|тек) (?:{al} )?(?:на )?(?P<a>{some})"
-        rf"|(?:(?:нет|жок) )?(?P<b>{some}) гана(?: {al})?(?: бар)?",
+    foods = r"(?P<foods>\w+(?:(?:, | и на | и | на | мен | пен | жане )\w+){0,8})"
+    none = re.fullmatch(
+        rf"(?:у меня )?(?:аллергии )?на {foods}(?: аллергии)? нет|(?:у меня )?нет аллергии на {foods.replace('foods', 'more')}"
+        rf"|(?P<kk>\w+(?:ке|ге|ка|га)) (?:аллергиям? )?жок",
         said,
     )
-    words = re.findall(r"\w+", (m["a"] or m["b"]) if m else "")
-    foods = [w for w in words if w not in ("и", "на", "мен", "пен", "жане", "бар") and not re.fullmatch(ALLERGY, w)]
-    intent.allergy_only = bool(foods) and all(ingredient(w) for w in foods)
+    only = re.fullmatch(
+        rf"(?:у меня )?(?:аллергия )?(?:только|тек) (?:аллергия )?(?:на )?{foods}|(?P<kk>\w+(?:ке|ге|ка|га)) гана(?: аллергиям?)?(?: бар)?",
+        said,
+    )
+    match = none or only
+    if not match:
+        return s
+    listed = next(value for value in match.groupdict().values() if value)
+    names = [ingredient(w) for w in re.findall(r"\w+", listed) if w not in ("и", "на", "мен", "пен", "жане")]
+    if not all(names):
+        return s
+    if none:
+        intent.not_allergic = [name for name in names if name]
+        return " " * len(s)
+    intent.allergy_only = True
     return s
 
 
@@ -1249,6 +1246,12 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     if (m := find(rf"(?:{KITCHEN}) (?:про|о|об|насчет) (\w+)", s)) and ingredient(m[1]):
         record(m[1], intent.allergies)  # "предупредите кухню про орехи"
         s = mask(s, m)
+    if find(HEALTHY, s) and find(
+        r"непереносимост\w*|не перен[оа]\w+", s
+    ):  # "аллергии на рыбу нет, есть непереносимость"
+        for word in re.findall(r"\w+", s):
+            if ingredient(word):
+                record(word, intent.allergies)
     s = allergy(s, record, intent, open_question)
     for m in re.finditer(
         r"(?<!\w)не (?:клад\w*|класть|полож\w*|добавля\w*|сып\w*) (\w+)|(\w+) (?:салма|коспа|болма)\w*", s
@@ -1602,50 +1605,77 @@ SERVICE = (
     r"тез(?:ирек)?|кешик\w*|ыстык\w*"
 )
 STAFF = KITCHEN + "|" + SERVICE + r"|отдельно|болек\w*"
-# A request made of these words only changes neither the order nor the consent. Any other word may: "без лука",
-# "сначала", "соседей", "не уверен". So the list says what is harmless, not what is dangerous.
-HARMLESS = (
-    SERVICE
-    + r"|и|а|но|да|только|пожалуйста|плиз|спасибо|рахмет|отиниш|пусть|соус\w*|что|чтоб\w*|не|забуд\w*|полож\w*|клад\w*|на|в|у|за|до|мне|нам|"
-    r"его|все|мин\w*|скаж\w*|переда\w*|попрос\w*|сообщ\w*|предупред\w*|повар\w*|кухн\w*|курьер\w*|оператор\w*|домофон\w*|"
-    r"оставьте|оставит\w*|привез\w*|когда|как|можно|приед\w*|приех\w*|подъед\w*|будет|было|заранее|отдельно|"
-    r"бурын|аспаз\w*|асхана\w*|айт\w*|ескерт\w*|жеткиз\w*|шал\w*|еси\w*|алды\w*|калдыр\w*|сал\w*|болсын|маган|бизге|келгенде|болек\w*"
+MINUTES = r"(?:\d{1,2}|" + "|".join(lex.NUMBERS) + r") мин\w*"
+CUTLERY = r"(?:прибор\w*|салфет\w*|вилк\w*|ложк\w*|палочк\w*)"
+AT_DOOR = r"(?:у двери|под дверью|за дверью|возле двери|на пороге)"
+# The only requests that may stand next to a "yes" and leave the order as it is. Each one is a complete clause: a list
+# of harmless words let "не передавайте на кухню" and "привезите через 40 минут" through.
+REQUEST = "|".join(
+    (
+        rf"(?:по|пере)?звоните (?:мне )?за {MINUTES}(?: до (?:приезда|доставки))?",
+        r"(?:по|пере)?звоните(?: мне)?,? (?:когда|как) (?:приедете|подъедете|будете (?:рядом|на месте|у подъезда))",
+        rf"пусть (?:курьер )?(?:по|пере)?звон\w* за {MINUTES}",
+        r"не звоните(?: в (?:дверь|домофон))?",
+        rf"(?:положите |и |еще ){{0,2}}{CUTLERY}(?: и {CUTLERY})?(?: положите)?(?: не забудьте)?|не забудьте {CUTLERY}(?: и {CUTLERY})?",
+        rf"{CUTLERY} не (?:нужны|надо|кладите)|без {CUTLERY}|не кладите {CUTLERY}",
+        rf"(?:предупредите|скажите|передайте) (?:на )?(?:кухню|кухне|повару|повара),? что {CUTLERY} не нужны",
+        rf"оставьте(?: заказ)? {AT_DOOR}",
+        r"упакуйте (?:все )?отдельно|соус\w* отдельно|отдельно соус",
+        r"(?:можно )?(?:побыстрее|поскорее)|как можно (?:быстрее|скорее)|не (?:опаздывайте|опоздайте|задерживайте|задерживайтесь)",
+        r"конырау шалыныз(?:дар)?|конырау шалманыз(?:дар)?|кешикпениз(?:дер)?|кешиктирмениз(?:дер)?|тезирек(?: болсын)?",
+        r"(?:майлык|касык|шанышкы)(?: салыныз(?:дар)?)?|есик алдына калдырыныз(?:дар)?|болек салыныз(?:дар)?",
+    )
 )
+AGREED = (
+    r"да|да да|ага|угу|ок|окей|хорошо|отлично|верно|все верно|правильно|все правильно|подтверждаю|согласен|согласна|"
+    r"оформляйте|оформляй|оформите|заказываю|иа|дурыс|бари дурыс|растаймын|жарайды|макул|рахмет|спасибо|пожалуйста|отиниш"
+)
+
+
+def clean(parts: list[str]) -> str:
+    return re.sub(r"(?i)^(?:(?:и|а|но|только)\s+)+", "", ", ".join(parts))[:120]
 
 
 def remark(text: str) -> tuple[str, str, bool]:
     """The rest of the text, the request to the staff and whether the agreement next to it still stands."""
-    parts = [m for m in re.finditer(r"[^.!?,;\n]+[.!?,;\n]*", re.sub(r"(?<=\w) (?=(?:и|а|но|только) )", ", ", text))]
-    rest: list[str] = []
-    asked: list[str] = []
-    sure = True
-    number = r"(?:\d{1,2}|" + "|".join(lex.NUMBERS) + ")"
-    facts = "|".join((ADDRESS, STREET, HOUSE, PAYMENT, DELIVER, PICKUP, ZONE, r"адрес\w*|мекенжай\w*|врем\w*|час\w*"))
-    for part in parts:
-        s = fold(part[0])
-        plain = re.sub(rf"(?:за |через )?(?<!\w){number} мин\w*(?: бурын)?", " ", s)
-        words = re.findall(r"\w+", plain)
-        joins = asked and re.match(r"\W*(?:что|чтоб\w*)\b", s)
-        known = HARMLESS + (r"|без|нужн\w*|надо" if find(r"прибор\w*|салфет\w*|вилк\w*|ложк\w*|палочк\w*", s) else "")
-        harmless = all(re.fullmatch(known, w) for w in words) and "?" not in s
-        # "Отдельно" alone may be about a dish, a call to nobody about nothing is not a request.
-        if harmless and (find(SERVICE, s) or joins or find(KITCHEN + r"|соус\w* отдельно|отдельно соус\w*", s)):
-            asked.append(part[0].strip(" .!?,;\n"))
-            continue
-        rest.append(part[0].strip())  # everything else is read as a part of the order
-        if not find(STAFF, s):
-            continue
-        sure = False
-        dish = any(lex.dish_word(w) for w in words) and not find(KITCHEN, s)
-        other = (
-            find(ALLERGY + "|" + REACTION + "|" + BAN, s) or "?" in s or re.search(r"\d", plain) or find(facts, plain)
+    folded = [
+        (part.strip(" .!?,;\n"), re.sub(r"\s+", " ", fold(part)).strip(" .!,;\n"))
+        for part in re.findall(
+            r"[^.!?,;\n]+[.!?,;\n]*",
+            re.sub(r"(?i)^(\W*(?:да|иә|хорошо|ок|верно)) (?=\w)|(?<=\w) (?=(?:и|а|но|только) )", r"\1, ", text),
         )
+    ]
+    joined: list[tuple[str, str]] = []
+    for said, s in folded:  # "предупредите кухню, что приборы не нужны"
+        if (
+            joined
+            and re.match(r"(?:что|когда|как) ", s)
+            and re.search(r"(?:кухн\w*|повар\w*|звоните(?: мне)?)$", joined[-1][1])
+        ):
+            joined[-1] = (f"{joined[-1][0]}, {said}", f"{joined[-1][1]}, {s}")
+        else:
+            joined.append((said, s))
+    lead = r"(?:(?:и|а|но|только|пожалуйста) )*"
+    polite = r"(?: (?:пожалуйста|спасибо|рахмет))?"
+    asked = [said for said, s in joined if re.fullmatch(rf"{lead}(?:{REQUEST}){polite}", s)]
+    others = [(said, s) for said, s in joined if said not in asked]
+    if asked and all(re.fullmatch(rf"{lead}(?:{AGREED})", s) for _, s in others) and "?" not in text:
+        return ", ".join(said for said, _ in others), clean(asked), True
+    if not any(find(STAFF, s) for _, s in joined):
+        return text, "", True  # nothing is asked of the staff
+    # Everything else is read as a part of the order, and the guest confirms it once more.
+    rest = ", ".join(said for said, _ in joined if said not in asked)
+    facts = "|".join((ADDRESS, STREET, HOUSE, PAYMENT, DELIVER, PICKUP, ZONE, r"адрес\w*|мекенжай\w*|врем\w*|час\w*"))
+    number = r"(?:\d+|" + "|".join(lex.NUMBERS) + ")"
+    for said, s in joined:
+        if said in asked or not find(STAFF, s):
+            continue
+        dish = any(lex.dish_word(w) for w in re.findall(r"\w+", s)) and not find(KITCHEN, s)
         clock = Intent()
-        timing(plain, clock, NluContext())
-        if not (dish or other or clock.time or find(number, plain)):
-            asked.append(part[0].strip(" .!?,;\n"))
-    said = re.sub(r"^(?:и|а|но|только)\s+", "", ", ".join(asked), flags=re.I)
-    return " ".join(rest).strip(" ,"), said[:120], sure
+        timing(s, clock, NluContext())
+        if not (dish or clock.time or find("|".join((ALLERGY, REACTION, BAN, facts, number)), s)):
+            asked.append(said)
+    return rest + ("?" if "?" in text else ""), clean(asked), False
 
 
 def parse(text: str, ctx: NluContext) -> Parsed:
@@ -1662,15 +1692,10 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         # The language of the whole message, not of a bare "ок".
         intent.lang = read(whole, ctx).intent.lang
         return Parsed(intent=intent, confident=result.confident, rest=rest or whole)
-    thirsty = r"(?:(?:чего|что|чем)[- ]?(?:нибудь|то|либо)?\\s+)?(?<!не )(?<!\\w)(?:попить|запить)(?!\\w)|^хочу пить$|^напитки$"
-    stood = combos(
-        re.sub(
-            thirsty,
-            "напиток",
-            re.sub(r"^что есть из напитков\\W*$|^напитки\\W*$", "хочу напиток", whole, flags=re.I),
-            flags=re.I,
-        )
-    )
+    drink = r"(?:попить|запить|выпить)(?: (?:холодн|горяч|прохладн)\w+)?"
+    thirsty = rf"(?:(?:дайте|хочу|хотим|хочется|есть|можно|а) )*(?:что|чего|чем)[- ]?(?:нибудь|то|либо)? {drink}|хочу пить|(?:что есть из )?напитк\w+"
+    asks = re.sub(r"\s+", " ", re.sub(r"[.!?,]", " ", whole.lower())).strip()
+    stood = "хочу напиток" if re.fullmatch(thirsty, asks) else combos(whole)
     result = read(stood, ctx)
     if stood != whole:
         i = result.intent
