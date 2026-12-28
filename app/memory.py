@@ -33,6 +33,11 @@ _ASKS = {
 _PATTERNS = {name: re.compile("|".join(patterns)) for name, patterns in _ASKS.items()}
 
 
+def hidden(text: str) -> str:
+    """The code is a key to the guest's memory: the journal the owner reads keeps it masked."""
+    return SAID.sub("MK-••••••••", text)
+
+
 def new_code() -> str:
     return "MK-" + "".join(secrets.choice(ALPHABET) for _ in range(8))
 

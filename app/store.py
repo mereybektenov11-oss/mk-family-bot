@@ -194,7 +194,7 @@ class Store:
                         channel=channel,
                         direction="in",
                         kind="text",
-                        text=text,
+                        text=memory.hidden(text),
                         created_at=_utc(now),
                     )
                 )
@@ -269,7 +269,12 @@ class Store:
             conn.execute(upsert.on_conflict_do_update(index_elements=["session_id"], set_=values))
             conn.execute(
                 messages.insert().values(
-                    session_id=sid, channel=channel, direction="out", kind=reply.kind, text=reply.text, created_at=at
+                    session_id=sid,
+                    channel=channel,
+                    direction="out",
+                    kind=reply.kind,
+                    text=memory.hidden(reply.text),
+                    created_at=at,
                 )
             )
             for event in events:

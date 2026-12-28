@@ -186,3 +186,20 @@ def test_voice_calls_have_their_own_limit() -> None:
             for n in range(12)
         ]
     assert 429 in codes
+
+
+def test_other_wordings_of_a_question_about_the_order_do_not_start_a_new_one() -> None:
+    bot = Bot(menu(), Store("sqlite://"))
+    guest = Guest(bot, "web:q")
+    order_doner(guest)
+    for text in ("донер из какого ресторана?", "а донер откуда?", "напомни, что я брал", "скоро будет готово?"):
+        assert "Ваш заказ" in guest.say(text).text, text
+    assert guest.say("хочу еще донер откуда угодно").options
+
+
+def test_the_code_is_masked_in_the_journal() -> None:
+    bot, code = setup()
+    Guest(bot, "web:a").say(f"мой код {code}")
+    with bot.store.engine.connect() as conn:
+        rows = conn.exec_driver_sql("select text from messages").fetchall()
+    assert rows and code not in str(rows)

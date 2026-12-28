@@ -42,12 +42,24 @@ def _whole(patterns: tuple[str, ...]) -> re.Pattern[str]:
 
 WAIT, MINE = _whole(_WAIT), _whole(_MINE)
 
+# Other wordings of a question about an order that exists: asked words inside a short message without a new wish.
+ASKS_BACK = re.compile(
+    r"\bоткуда\b|\bкак(?:ого|ой) (?:заведения|ресторана|кафе)\b|\bчто (?:я|мы) (?:брал|взял|заказ)"
+    r"|\b(?:скоро|когда)\b.*(?:\bготов|\bпривез|\bдостав)|\bқай (?:мекеме|мейрамхана)|\bқашан (?:дайын|әкел)"
+)
+ORDERS = re.compile(r"\b(?:хочу|хотим|закажу|закажите|добавь|добавьте|давай|давайте|ещё|еще|можно|қосыңыз|алайын)\b")
+
 
 def talk(text: str, has_order: bool) -> Literal["wait", "my_order"] | None:
     said = " ".join(re.sub(r"[^\w\s-]", " ", text.lower()).split())
     if WAIT.fullmatch(said):
         return "wait"
-    return "my_order" if has_order and MINE.fullmatch(said) else None
+    if not has_order:
+        return None
+    if MINE.fullmatch(said):
+        return "my_order"
+    short = len(said.split()) <= 8 and not any(c.isdigit() for c in said)
+    return "my_order" if short and ASKS_BACK.search(said) and not ORDERS.search(said) else None
 
 
 # Words the rules read as a cuisine only, although the guest names a dish to add.
