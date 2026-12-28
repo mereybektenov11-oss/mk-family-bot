@@ -128,6 +128,9 @@ class DishWish(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=100)
 
 
+SPICE = "острота"  # in Intent.asks_about: the guest asks whether a dish is spicy
+
+
 class Intent(BaseModel):
     """A PATCH: None / empty / "unknown" mean "not mentioned" and never overwrite a stored slot."""
 
@@ -357,6 +360,7 @@ NoteCode = Literal[
     "spicy_dish",  # item: a dish is spicy
     "spicy_warning",  # item: not spicy, but the site text warns (pepper on the side, "пикантный")
     "allergy_operator",  # word: nothing is guaranteed, operator will answer
+    "spicy_unmarked",  # item: the guest asks, the menu does not call it spicy
     "contains",  # item, word: the menu text mentions it
     "not_mentioned",  # item, word: the menu text does not mention it, nothing is guaranteed
     "composition_unknown",  # word: not mentioned, full composition unknown

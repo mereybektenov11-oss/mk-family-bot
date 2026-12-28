@@ -44,7 +44,7 @@ def test_number_of_vegetarians_is_not_the_number_of_guests() -> None:
 
 def test_composition_is_quoted_from_the_menu() -> None:
     reply = Chat().say("что в составе шакшуки?")
-    item = reply.lines[0].item_id
+    item = reply.options[0].lines[0].item_id
     text = f"{raw()[item]['composition'] or raw()[item]['description']}"
     assert reply.kind == "info" and " ".join(text.split())[:40] in reply.text
 

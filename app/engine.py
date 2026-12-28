@@ -12,6 +12,7 @@ from typing import Literal, cast
 
 from app import planner, replies, rules
 from app.domain import (
+    SPICE,
     UNNAMED,
     Button,
     CartLine,
@@ -633,10 +634,19 @@ class _Turn:
         items = self.asked_items()
         for item in items:
             for word in self.i.asks_about:
+                if word == SPICE:
+                    warned: NoteCode = "spicy_warning" if item.spicy_warning else "spicy_unmarked"
+                    self.note("spicy_dish" if item.spicy else warned, item, item.spicy_warning)
+                    continue
                 self.note("contains" if self.menu.mentions(item, word) else "not_mentioned", item, word)
-        self.r.data["texts"] = [(item.name, _facts(item)) for item in items]
+        if SPICE not in self.i.asks_about:  # "is it spicy?" gets the short answer, not the whole description
+            self.r.data["texts"] = [(item.name, _facts(item)) for item in items]
         if not items:
             self.r.data["portion"] = True
+        s = self.s
+        if items and self.i.dish_query and not s.cart and s.stage in ("collecting", "proposed"):
+            self.r.lines = []  # the choices list them already, with numbers
+            return self.offer(_choices(items, self.menu, 1), "info", "dish_choice")  # "1" picks what was shown
         return self.finish("info")
 
     def portion(self) -> StepResult:
@@ -647,7 +657,9 @@ class _Turn:
                 self.note("serves_stated", item, amount=item.serves)
             else:
                 self.note("serves_estimated", item)
-        if not items:
+        if items:
+            self.r.data.pop("portion", None)  # the dish is known, do not ask for its name
+        else:
             self.r.data["portion"] = True
         return self.finish("info")
 
@@ -1236,7 +1248,8 @@ class _Turn:
             r.data["directory"] = True
             return self.finish("info")
         if a == "info" and not i.dish_query and not i.unknown_restaurant:
-            if not i.zone:  # a question about delivery to a district is not about opening hours
+            about_delivery = i.fulfilment == "delivery" and not i.restaurant
+            if not i.zone and not about_delivery:  # a question about delivery is not about every opening hour
                 r.data["hours"] = [
                     rest.model_dump() for rest in self.menu.restaurants if not i.restaurant or rest.name == i.restaurant
                 ]
