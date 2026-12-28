@@ -980,17 +980,18 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
-        if i.bad_people:
-            i.people = i.children = None  # whatever else was read from that number
-            self.note("bad_people")
-            # Nothing is offered before the number is known: the next message must be read as the answer.
-            s.pending, r.questions = ["people"], ["people"]
-            return self.finish("question")
         old = x.model_copy(deep=True)
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
         if i.remark:
             self.remark(i.remark)
+        if i.bad_people:
+            i.people = i.children = None  # whatever else was read from that number
+            self.note("bad_people")
+            self.merge()  # the sum and the cuisine said with it are not asked again
+            # Nothing is offered before the number is known: the next message must be read as the answer.
+            s.pending, r.questions = ["people"], ["people"]
+            return self.finish("question")
         resumed = s.pending == ["allergy"]
         if resumed:
             if i.yes_no == "no" and not (i.allergies or i.not_allergic or i.dish_query) and not s.choice_missed:

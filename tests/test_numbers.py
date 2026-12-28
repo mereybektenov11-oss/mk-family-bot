@@ -157,3 +157,22 @@ def test_a_hyphen_used_as_a_dash_is_not_a_minus(text: str, people: int) -> None:
 @pytest.mark.parametrize("text", ["-3 человека", "нас будет -3 человека", "мы -2 человека"])
 def test_a_negative_number_of_guests_is_still_asked_again(text: str) -> None:
     assert parse(text, NluContext()).intent.bad_people
+
+
+@pytest.mark.parametrize("text", ["бюджет -10000 на двоих", "нас двое, бюджет -10 000"])
+def test_a_dash_after_the_word_budget_keeps_the_sum(text: str) -> None:
+    intent = parse(text, NluContext()).intent
+    assert (intent.people, intent.budget_kzt) == (2, 10000), intent
+
+
+def test_a_long_number_with_a_dash_is_money_not_guests() -> None:
+    intent = parse("-5000", NluContext(pending=["people"])).intent
+    assert not intent.bad_people and intent.budget_kzt == 5000, intent
+
+
+@pytest.mark.parametrize("first", ["нас -3 человека, до 9000, азиатское", "азиатское до 9000, нас 0"])
+def test_what_came_with_a_bad_number_is_not_asked_again(first: str, say: Say) -> None:  # noqa: F811
+    session = "22222222-2222-4222-8222-222222222222"
+    say(first, session=session)
+    reply = say("4", session=session)
+    assert reply.kind == "proposal" and "9 000" in reply.text.replace("\xa0", " "), reply.text

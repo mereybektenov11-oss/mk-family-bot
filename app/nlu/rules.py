@@ -713,7 +713,7 @@ BAD_GUESTS = (
 
 
 # The whole answer is an impossible number: "-3", "0", "-3 острое", not "0 детей, 2 взрослых".
-BARE_BAD = rf"\W*?(?:[-−]\d+|0+)(?: ?{GUESTS})?(?:\W+(?:не )?остр\w*)?\W*"
+BARE_BAD = rf"\W*?(?:[-−]\d{{1,3}}|0+)(?: ?{GUESTS})?(?:\W+(?:не )?остр\w*)?\W*"
 
 
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
@@ -727,8 +727,6 @@ def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
         if int(crowd[1] or crowd[2]) > 500:
             intent.bad_people = True
             s = mask(s, crowd)
-    if m := find(r"бюджет\w* [-−]\d+", s):  # a negative sum is no sum
-        s = mask(s, m)
     per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
     if per and find(r"\d+|бюджет", s):
         s = mask(s, per)
