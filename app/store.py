@@ -295,11 +295,15 @@ class Store:
 
     def set_order_status(self, number: int, status: OrderStatus, before: Sequence[OrderStatus] = ()) -> bool:
         """With `before` the change happens only from one of these statuses: operators do not overwrite each other."""
+        key, now = number - OFFSET, _utc(datetime.now(TZ))
         with self._lock, self.engine.begin() as conn:
-            update = orders.update().where(orders.c.number == number - OFFSET)
+            update = orders.update().where(orders.c.number == key)
             if before:
                 update = update.where(orders.c.status.in_(before))
-            return conn.execute(update.values(status=status, updated_at=_utc(datetime.now(TZ)))).rowcount == 1
+            if conn.execute(update.values(status=status, updated_at=now)).rowcount != 1:
+                return False
+            conn.execute(history.insert().values(number=key, status=status, at=now))
+            return True
 
     def save_delivery_status(self, status: DeliveryStatus) -> None:
         with self._lock, self.engine.begin() as conn:

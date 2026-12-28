@@ -136,7 +136,7 @@ def test_replacement_for_two_is_one_dish() -> None:
 
 def test_discount_question_does_not_lose_the_order() -> None:
     reply = Chat().say("фирменный завтрак и бамбл кофе из Traveler's, а скидку сделаете?")
-    assert len(reply.lines) == 2 and "Скидку сделать не могу" in reply.text
+    assert len(reply.lines) == 2 and "скидок не даю" in reply.text
 
 
 @pytest.mark.parametrize("text", ["да", "да 👍", "да ❤️", "иә 😊", "да, всё верно 🔥", "иә, күтемін"])

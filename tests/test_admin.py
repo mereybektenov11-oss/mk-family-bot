@@ -138,6 +138,19 @@ def test_order_moves_through_its_statuses(client: TestClient) -> None:
     assert client.post(url, json={"status": "new"}).status_code == 422
 
 
+def test_both_panels_share_the_history(client: TestClient) -> None:
+    order(client)
+    sign_in(client)
+    store: Store = client.app.state.store  # type: ignore[attr-defined]
+    url = "/api/admin/orders/1001/status"
+    client.post(url, json={"status": "accepted"})
+    assert store.transition(1001, "accepted", "cooking", datetime.now(TZ))
+    assert client.post(url, json={"status": "accepted"}).status_code == 409
+    client.post(url, json={"status": "handed_over"})
+    _, log = store.details(store.orders()[0])
+    assert [step["status"] for step in log] == ["new", "accepted", "cooking", "handed_over"]
+
+
 def test_guest_data_is_hidden_with_the_demo_password(client: TestClient) -> None:
     order(client, "wa:" + PHONE, "whatsapp")
     sign_in(client)

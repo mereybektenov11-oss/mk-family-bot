@@ -10,7 +10,13 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/admin.css">
 <style>
-main{min-height:100dvh;display:grid;place-items:center;padding:20px}
+main{position:relative;min-height:100dvh;display:grid;place-items:center;padding:20px;overflow:clip}
+/* Two solid squares pass behind the pane: the blur needs an edge behind it to read as glass. */
+main::before,main::after{content:"";position:absolute;z-index:-1;width:200px;height:200px;left:calc(50% - 290px);top:calc(50% - 280px);background:linear-gradient(135deg,#FF8A4C,#FFC7A6);animation:float 9s ease-in-out infinite alternate}
+main::after{width:240px;height:240px;left:calc(50% + 70px);top:calc(50% + 60px);animation-duration:12s;animation-direction:alternate-reverse}
+@keyframes float{to{transform:translate(36px,28px)}}
+form.glass{background:linear-gradient(135deg,#FFFFFF99,#FFFFFF4D)}
+@media(prefers-reduced-transparency:reduce){form.glass{background:var(--page)}}
 form{width:min(420px,100%);min-height:420px;padding:32px;display:flex;flex-direction:column}
 h1{font-size:28px;line-height:1.15;letter-spacing:-.01em}
 .brand{display:flex;gap:14px;align-items:center;font-size:22px;font-weight:700;margin-bottom:auto;padding-bottom:20px}
