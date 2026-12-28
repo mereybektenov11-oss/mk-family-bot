@@ -409,6 +409,20 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
     # Two commands in one message are read by the rules: the model answers with one.
+    if base.then and provider is not None and not private(text, ctx, base):
+        # Two commands are read by the rules, the model answers with one: it only checks what is said about health.
+        try:
+            model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))
+            return base.model_copy(
+                update={
+                    "allergies": list(dict.fromkeys([*base.allergies, *model.allergies])),
+                    "exclude": list(dict.fromkeys([*base.exclude, *model.exclude])),
+                    "allergy_doubt": base.allergy_doubt or unlike(base, model),
+                }
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning("%s", type(exc).__name__)
+            return base
     if (
         provider is None
         or said

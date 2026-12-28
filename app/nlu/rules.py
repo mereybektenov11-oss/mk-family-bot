@@ -1815,12 +1815,23 @@ def thousands(text: str) -> str:
     return re.sub(rf"(?i)\b(тыщ\w*|тысяч\w*|касар\w*) (до|на) (\d{{1,3}}|{numbers})\b", put, text)
 
 
+def warned(first: Intent, second: Intent) -> None:
+    """What is said about health goes with the first command: the second may wait for an answer."""
+    first.allergies = list(dict.fromkeys([*first.allergies, *second.allergies]))
+    first.exclude = list(dict.fromkeys([*first.exclude, *second.exclude]))
+    first.not_allergic = list(dict.fromkeys([*first.not_allergic, *second.not_allergic]))
+    first.vegetarian = first.vegetarian or second.vegetarian
+    first.allergy_doubt = first.allergy_doubt or second.allergy_doubt
+    first.remark = first.remark or second.remark
+
+
 def parse(text: str, ctx: NluContext) -> Parsed:
     """One message read by the rules. A command in two parts is split once, never again inside a part."""
     whole = thousands(re.sub(r"\s+", " ", text.strip())[:MAX_CHARS])
     if ctx.has_cart and (two := BOTH.match(whole)):
         first, second = _parse(two[1], ctx), _parse(two[2], ctx)
         if first.intent.action == "remove" and second.intent.dish_query:
+            warned(first.intent, second.intent)
             first.intent.then = second.intent
             return Parsed(intent=first.intent, confident=first.confident and second.confident)
     return _parse(text, ctx)

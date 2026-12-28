@@ -121,3 +121,22 @@ def test_a_question_left_open_by_the_first_command_is_not_overrun() -> None:
         pytest.skip("two dishes were not put in")
     reply = chat.say("убери плов и добавь еще один плов чайханский")
     assert chat.state.pending == ["dish_choice"], reply.text
+
+
+def test_an_allergy_said_with_the_second_command_is_kept_at_an_open_question() -> None:
+    chat = Chat()
+    chat.say("плов чайханский и плов праздничный")
+    chat.say("убери плов и добавь компот, у меня аллергия на орехи")
+    assert chat.state.pending == ["dish_choice"]
+    assert any("орех" in note for note in chat.state.operator_notes), chat.state.operator_notes
+
+
+class HearsAllergy:
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        return Intent(action="remove", dish_query="колу", allergies=["кунжут"])
+
+
+def test_the_model_still_checks_allergies_of_a_two_part_command() -> None:
+    text = "убери колу и добавь еще одну пиццу, мне кунжутное нельзя"
+    intent = asyncio.run(understand(text, NluContext(has_cart=True), HearsAllergy()))
+    assert intent.then and "кунжут" in intent.allergies, intent
