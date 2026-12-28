@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
 import pytest
@@ -556,3 +557,20 @@ def test_an_illness_is_not_an_allergen_and_the_whole_order_can_be_cancelled() ->
 @pytest.mark.parametrize("text", ["дайте чего попить холодного", "что-нибудь попить", "напитки"])
 def test_something_to_drink(text: str) -> None:
     assert Chat().say(text).options
+
+
+@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize("text", ["не кладите орехи, у меня аллергия", "у меня аллергия, не добавляйте орехи"])
+def test_a_food_not_to_be_put_next_to_an_allergy_is_an_allergen(text: str, stored: bool) -> None:
+    chat = Chat()
+    if stored:
+        chat.say("аллергия на рыбу")
+    chat.say(text)
+    assert "орехи" in chat.state.slots.allergies
+
+
+@pytest.mark.parametrize("text", ["и " * 100, "на " * 100, "орехи и " * 60, "только " + "и " * 100])
+def test_a_long_answer_about_allergies_is_read_quickly(text: str) -> None:
+    start = time.perf_counter()
+    rules.parse(text, NluContext(pending=["allergy"]))
+    assert time.perf_counter() - start < 1

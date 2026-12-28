@@ -1128,7 +1128,7 @@ def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
                 s = mask(s, part)
     # Only a message that says nothing else makes the list shorter: "нет, только орехи и мёд".
     said = " ".join(re.findall(r"\w+", s))
-    some = r"\w+(?: (?:и на|и|на|мен|пен|жане) \w+| \w+)*"
+    some = r"\w+(?: \w+)*"  # one way to match only: the connecting words are dropped below
     m = re.fullmatch(
         rf"(?:(?:нет|жок) )?(?:у меня )?(?:{al} )?(?:только|тек) (?:{al} )?(?:на )?(?P<a>{some})"
         rf"|(?:(?:нет|жок) )?(?P<b>{some}) гана(?: {al})?(?: бар)?",
@@ -1245,13 +1245,13 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     if (m := find(rf"(?:{KITCHEN}) (?:про|о|об|насчет) (\w+)", s)) and ingredient(m[1]):
         record(m[1], intent.allergies)  # "предупредите кухню про орехи"
         s = mask(s, m)
+    s = allergy(s, record, intent, open_question)
     for m in re.finditer(
         r"(?<!\w)не (?:клад\w*|класть|полож\w*|добавля\w*|сып\w*) (\w+)|(\w+) (?:салма|коспа|болма)\w*", s
     ):
         if ingredient(m[1] or m[2]):
             record(m[1] or m[2], intent.exclude)
             s = mask(s, m)
-    s = allergy(s, record, intent, open_question)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):
             record(m[1], intent.exclude)
