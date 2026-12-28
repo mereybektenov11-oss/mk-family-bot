@@ -701,8 +701,25 @@ def partial(s: str) -> list[re.Match[str]]:
     return list(re.finditer(rf"(?<!\w)(?:{SOME})(?!\w)", s))
 
 
+GUESTS = r"(?:человек\w*|чел(?!\w)|гост\w*|персон\w*|адам\w*|киси\w*)"
+# A minus stuck to the digits. "нас - 3" is a dash and stays three.
+BAD_GUESTS = (
+    rf"(?<![\w-])(?:нас |на )?[-−]\d+(?= ?{GUESTS})|(?<!\w)(?:нас|на) [-−]\d+(?!\w)|"
+    rf"(?<!\w)(?:нас )?0+ {GUESTS}|(?<!\w)нас 0+(?![\w.,])"
+)
+
+
 def numbers(s: str, intent: Intent, ctx: NluContext) -> str:
     s = amounts(s)
+    if m := find(BAD_GUESTS, s):
+        intent.bad_people = True
+        s = mask(s, m)
+    for crowd in re.finditer(rf"(?<!\w)(?:нас (\d+)(?![\w.,])(?! ?(?:тг|тенге|₸))|(\d+) {GUESTS})", s):
+        if int(crowd[1] or crowd[2]) > 500:
+            intent.bad_people = True
+            s = mask(s, crowd)
+    if m := find(r"бюджет\w* [-−]\d+", s):  # a negative sum is no sum
+        s = mask(s, m)
     per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
     if per and find(r"\d+|бюджет", s):
         s = mask(s, per)

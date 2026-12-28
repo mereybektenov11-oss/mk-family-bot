@@ -251,6 +251,13 @@ class _Text:
         for n in r.notes:
             word = _quoted([n.word or ""])
             match n.code:
+                case "bad_people":
+                    self.block(
+                        tr(
+                            "Такого числа гостей быть не может. Напишите, сколько вас: от 1 до 500 🙂",
+                            "Қонақ саны мұндай бола алмайды. Неше адам екеніңізді жазыңыз: 1-ден 500-ге дейін 🙂",
+                        )
+                    )
                 case "no_discount":
                     self.block(
                         tr(

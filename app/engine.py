@@ -884,6 +884,11 @@ class _Turn:
         s, i, r, x = self.s, self.i, self.r, self.x
         a = i.action
         s.misses = s.misses + 1 if a == "unknown" else 0
+        if i.bad_people:
+            i.people = i.children = None  # whatever else was read from that number
+            self.note("bad_people")
+            if a == "unknown":
+                a = i.action = "recommend"
         old = x.model_copy(deep=True)
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
