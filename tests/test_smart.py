@@ -2,6 +2,10 @@
 
 import pytest
 
+from app import assistant
+from app.domain import SessionState
+from app.nlu import context
+from app.nlu.rules import parse
 from tests.helpers import NOW, Chat, cart_chat, menu
 
 ADDRESS = "ул. Тестовая, 1"
@@ -190,3 +194,11 @@ def test_a_cheerful_yes_still_confirms(text: str) -> None:
 def test_two_dishes_with_a_superlative_are_an_order() -> None:
     reply = Chat().say("самый дорогой плов и чай")
     assert "priciest" not in reply.data and reply.options, reply.text
+
+
+@pytest.mark.parametrize(
+    "text", ["что самое дорогое?", "самое дешевое блюдо в Wok Point", "что лучше, плов или лагман?"]
+)
+def test_ranking_and_comparing_stay_with_the_menu_when_a_model_is_on(text: str) -> None:
+    intent = parse(text, context(menu(), SessionState(session_id="test"))).intent
+    assert not assistant.talkable(text, intent, [])

@@ -132,13 +132,31 @@ def named(text: str) -> bool:
     return any(not before_number(fold(w)) and not re.search(rf"\b(?:{known})\b", fold(w)) for w in words)
 
 
+# Where the guest lives stays on the server.
+# After "доставка на" only a clock time is safe: "до 28 школы" and "на 8 марта" name a place.
+HOME = re.compile(
+    r"\bживу\b|проживаю|\b(?:я|мы) (?:на|в|у|около|возле|рядом)\b|\bдоставк\w* (?:к|ко) |\bв доме\b|тұрамын"
+    r"|\bдоставк\w* (?:до|на) (?!\d{1,2}[:.]\d\d\b|\d{1,2} ?(?:час\w*|утра|вечера|дня|ночи)\b)\w",
+    re.I,
+)
+
+
 def private(text: str, ctx: NluContext, base: Intent) -> bool:
     """True: the text may hold an address, a phone or a name, so it stays on the server."""
     from app.nlu.rules import ADDRESS, HOUSE, MAX_CHARS, NAMED, PLACE, STREET, before_number, find
     from app.text import fold
 
     text = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
-    if "address" in ctx.pending or base.address or sum(ch.isdigit() for ch in text) >= 7:
+    if (
+        "address" in ctx.pending
+        or base.address
+        or base.had_address
+        or base.parts
+        or (base.then and base.then.address)
+        or sum(ch.isdigit() for ch in text) >= 7
+    ):
+        return True
+    if HOME.search(text):
         return True
     text = unbranded(text)
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):
@@ -213,6 +231,12 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
     return not said and not objects(text) and model.action in ("answer", "checkout", "thanks", "unknown")
 
 
+# "As soon as possible" has to be said: a wish beside a yes ("тек лук коп салып бериндерши") is not a new time.
+SOON_SAID = (
+    r"\d|\b(?:щас|сейчас|час|минут|скор|скар|поскор|быстр|бистр|побыстр|срочн|сразу|немедл|торопи|поторопи|ранн|рано|раньше|"
+    r"пораньше|ближайш|опозд|опазд|по готовн|как (?:\w+ )?(?:при)?готов|"
+    r"казир|тез|дереу|жылдам|шапшан|ерте|жакын|дайын бол)"
+)
 # What the model may add to a message that the rules have understood.
 ADDS = ("people", "children", "time", "payment", "fulfilment", "zone", "budget_kzt", "budget_scope")
 CHANGES = {"quantity", "additive", "corrected", "replace", "dish_query", "time", "payment", "people", "change",
@@ -244,6 +268,10 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
         model = model.model_copy(update={"exclude": words})
         patch.pop("exclude", None)
         patch |= {"exclude": words} if words else {}
+    soon = model.time and model.time.asap and not model.time.at
+    if soon and ctx.has_cart and "time" not in ctx.pending and not base.time and not re.search(SOON_SAID, fold(text)):
+        patch.pop("time", None)
+        model = model.model_copy(update={"time": None})
     if model.yes_no and not may_answer(model, base, text, ctx):
         patch.pop("yes_no")
     if not ctx.has_cart:
@@ -271,7 +299,7 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
     asked(merged, base, model)
     if base.action == "cancel" and model.action in ("add", "remove", "answer", "checkout", "show_cart"):
         merged |= {key: patch[key] for key in ("action", "dish_query", "quantity", "also") if key in patch}
-    edits(merged, patch, base, model, ctx)
+    edits(merged, patch, base, model, text, ctx)
     details(merged, patch, base, model, ctx)
     for key in ("allergies", "exclude", "change"):
         words = list(dict.fromkeys(known.get(key, []) + patch.get(key, [])))[:10]
@@ -310,16 +338,28 @@ def in_cart(query: str, ctx: NluContext) -> bool:
     return bool(roots(fold(query)) & roots(fold(" ".join(ctx.cart))))
 
 
-def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: Intent, ctx: NluContext) -> None:
+def edits(
+    merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: Intent, text: str, ctx: NluContext
+) -> None:
     """The cart: the model reads what is done to the order, the rules know the names of the dishes."""
     from app.nlu.rules import real_dish
+    from app.text import fold
 
     if base.dish_query and model.dish_query and real_dish(base.dish_query):
-        if model.quantity and not base.also:
+        # The number said before the choice stays, unless the guest says "one" now.
+        one = re.search(r"\b(?:1|од(?:ин|на|ну|но|ного|ной)|бир|биреу\w*)\b", fold(text))
+        guessed = ctx.pending == ["dish_choice"] and model.quantity == 1 and not one
+        opposite = base.keep_only and model.action == "remove"  # it names what goes, the rules what stays
+        if model.quantity and not base.also and not guessed and not opposite:
             merged["quantity"] = model.quantity
-        if not base.replace and not model.replace:
+        if not base.replace and not model.replace and not opposite:
             merged |= {"or_dish": model.dish_query, "or_also": model.also}
-        if ctx.has_cart and model.action == "remove" and base.action in ("add", "answer", "recommend"):
+        if (
+            ctx.has_cart
+            and model.action == "remove"
+            and base.action in ("add", "answer", "recommend")
+            and not base.keep_only
+        ):
             merged["action"] = "remove"
         if ctx.has_cart and model.action == "add" and base.action == "remove" and not in_cart(base.dish_query, ctx):
             merged["action"] = "add"  # there is nothing like it to take out
@@ -327,7 +367,9 @@ def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: In
             merged |= {"action": "add", "replace": model.replace, "dish_query": model.dish_query}
             merged.pop("also", None)
         elif ctx.has_cart and (model.corrected or model.additive):
-            merged |= {"corrected": model.corrected, "additive": model.additive and not model.corrected}
+            # A dish named while choosing is the answer; it is one more only when the guest says so.
+            more = model.additive and (base.additive or ctx.pending != ["dish_choice"])
+            merged |= {"corrected": model.corrected, "additive": more and not model.corrected}
     elif ctx.has_cart and not base.dish_query and not model.dish_query and (model.additive or model.corrected):
         if model.corrected and not model.quantity:
             return
@@ -375,7 +417,7 @@ def unlike(base: Intent, model: Intent) -> bool:
 
 
 async def understand(text: str, ctx: NluContext, provider: IntentProvider | None) -> Intent:
-    from app.nlu.rules import parse
+    from app.nlu.rules import parse, reordered
     from app.nlu.talk import (
         address_only,
         at_address,
@@ -393,6 +435,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
     if text.startswith(PIN):  # a shared location is an address for certain: no word of it is read as a dish
         read = parse(text, ctx).intent
         return Intent(action="answer", address=text[len(PIN) :][:300], zone=read.zone, lang="ru")
+    original, text = text, reordered(text, ctx.pending)  # the same words for every reader below
     said_low = text.strip(" .!").lower()
     if ctx.pending == ["address"] and said_low not in ("конечно",) and SAME_PLACE.fullmatch(said_low):
         # address_unsure beside "yes": "туда же" is the last address, not the one just repeated.
@@ -431,7 +474,33 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         result.intent = base = base.model_copy(update=update)
     if result.rest:
         text = result.rest  # the remark is kept for the staff, only the rest is read further
-    if provider is None or said or private(text, ctx, base) or (result.confident and trivial(text, base, ctx)):
+    # Two commands in one message are read by the rules: the model answers with one.
+    hidden = private(original, ctx, base) or private(text, ctx, base)  # rewriting must not uncover anything
+    if (base.then or base.what_if) and provider is not None and not hidden:
+        # The rules alone read two commands or a price question: it only checks what is said about health.
+        try:
+            model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))
+            return base.model_copy(
+                update={
+                    "allergies": list(dict.fromkeys([*base.allergies, *model.allergies])),
+                    "exclude": list(dict.fromkeys([*base.exclude, *model.exclude])),
+                    "allergy_doubt": base.allergy_doubt or unlike(base, model),
+                }
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning("%s", type(exc).__name__)
+            return base
+    if (
+        provider is None
+        or said
+        or base.then
+        or base.what_if
+        or base.step
+        or base.house
+        or base.shift
+        or hidden
+        or (result.confident and trivial(text, base, ctx))
+    ):
         return base
     try:
         model = await provider.extract(text, ctx.model_copy(update={"sure": result.confident}))
@@ -440,7 +509,25 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
         merged = combine(base, model, text, ctx, result.confident)
         marks = {"or_dish": merged.pop("or_dish", None), "or_also": merged.pop("or_also", [])} | {
             key: getattr(base, key)
-            for key in ("places", "choice_words", "repaired_dish", "remark", "hold", "allergy_only", "not_allergic")
+            for key in (
+                "places",
+                "choice_words",
+                "repaired_dish",
+                "remark",
+                "hold",
+                "allergy_only",
+                "not_allergic",
+                "town",
+                "house",
+                "step",
+                "shift",
+                "wish_places",
+                "parts",
+                "swap",
+                "had_address",
+                "bare_without",
+                "cuisine_absent",
+            )
         }
         if base.hold:
             merged = {key: value for key, value in merged.items() if key not in ("yes_no", "consent")}

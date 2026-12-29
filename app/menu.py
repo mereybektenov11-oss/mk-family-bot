@@ -124,6 +124,8 @@ def _item(row: dict[str, Any], override: dict[str, Any]) -> MenuItem:
 _ALLERGENS = {
     stem(key): roots(key + " " + values)
     for key, values in {
+        "кукуруза": "кукурузный кукурузная кукурузное кукурузные кукурузным кукурузной кукурузой початок",
+        "грибы": "шампиньон шампиньоны шампиньонами шиитаке вешенки опята",
         "орехи": "орех ореховый грецкий грецкие орешки арахис арахисовый фисташек "
         "фисташки миндаль фундук кешью пекан фисташковый миндальный "
         "нутелла nutella песто пралине марципан гранола",
@@ -133,7 +135,10 @@ _ALLERGENS = {
         "каймак чиз дорблю гауда гальбани galbani нутелла nutella бешамель раф",
         "глютен": "мука пшеница пшеничная тесто хлеб лепешка лаваш "
         "багет чиабатта бриошь кляр сухарики круассан манты пельмени чебурек самса бургер донер дурум "
-        "булочка паста лапша панировка пицца круассан спагетти удон",
+        "булочка паста лапша панировка пицца круассан спагетти удон "
+        "пиде пиццета хачапури баурсак баурсаки пахлава пирожное торт чизкейк фетучини равиоли равиолли лагман "
+        "рамен блины панкейк вафли гренки симит сэндвич бургер гамбургер чизбургер chickenburger шницель наггетсы "
+        "булгур бидай кесадилья тост балиш гуштли",
         "рыба": "семга тунец тунца лосось форель осетр осетрина балык судак сазан угорь унаги анчоус "
         "анчоусы икра масаго тобико дорадо сибас скумбрия треска сельдь окунь филадельфия",
         "морепродукты": "краб краба крабовый креветки креветка мидии кальмар осьминог икра масаго",
@@ -198,6 +203,7 @@ _ALIASES = {
     stem(fold(key)): roots(values)
     for key, values in {
         "шай": "чай",
+        "су": "вода бонаква",
         "сусын": "напиток",
         "ет": "мясо",
         "тауық": "курица",
@@ -271,12 +277,21 @@ class Menu:
         """All meaningful terms must occur in this name, without fuzzy menu ranking."""
         name = roots(fold(item.name))
         terms = [w for w in tokens(fold(query)) if w not in _STOP]
-        return bool(terms) and all((_ALIASES.get(stem(w), roots(w)) | roots(w)) & name for w in terms)
+        # "уберите филадельфию": the accusative of a name ending in "-ия" is read as the name.
+        forms = [w[:-1] + "я" if w.endswith("ию") else w for w in terms]
+        return bool(terms) and all(
+            (_ALIASES.get(stem(w), roots(w)) | roots(w) | roots(f)) & name for w, f in zip(terms, forms, strict=True)
+        )
 
     def mentions(self, item: MenuItem, word: str) -> bool:
         words = roots(f"{item.name} {item.composition} {item.description}")
         terms = roots(word)
         if item.protein == "fish" and terms & roots("рыба морепродукты"):
+            return True
+        if item.protein == "meat" and terms & roots("мясо"):  # a chicken skewer need not say "мясо"
+            return True
+        # Dough is wheat even where the menu gives no composition.
+        if (item.group in ("pastry", "bread") or item.category == "Тесто") and terms & roots("глютен"):
             return True
         return bool(terms) and all(w in words or bool(words.intersection(_ALLERGENS.get(w, ()))) for w in terms)
 

@@ -37,7 +37,7 @@ def test_chat() -> None:
     bot = FakeBot()
     with TestClient(create_app(settings(), bot, Store("sqlite://"))) as client:
         health = client.get("/health").json()
-        assert health["status"] == "ok" and not (health["llm"] or health["whatsapp"] or health["twilio"])
+        assert health["status"] == "ok" and not (health["llm"] or health["whatsapp"])
         assert health["storage"] == "sqlite"
         assert client.get("/api/meta").json()["restaurants"] > 0
         page = client.get("/")

@@ -44,6 +44,13 @@ def _intervals(branch: Branch | None, today: datetime, delivery: bool, days: int
     return windows
 
 
+def open_now(restaurant: Restaurant, now: datetime) -> bool:
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return any(
+        start <= now < end for branch in restaurant.branches for start, end in _intervals(branch, today, False, 1)
+    )
+
+
 def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: datetime, wish: TimeWish | None) -> SlotInfo:
     """Choose the earliest feasible branch, preserving branch order on ties."""
     wish = wish or TimeWish()
@@ -61,8 +68,12 @@ def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: dateti
                 target += _DAY
             elif wish.vague and target < minimum:
                 target += timedelta(hours=12)  # "в 8" said in the afternoon
+            elif wish.day is None and target < now and target.hour < 12 <= now.hour:
+                target += _DAY  # "в пять утра" said in the afternoon
         elif wish.in_minutes is not None:
-            target = now + timedelta(minutes=wish.in_minutes)
+            # A whole minute, rounded up: the confirmation compares the promised time by the minute.
+            later = now + timedelta(minutes=wish.in_minutes, seconds=59, microseconds=999_999)
+            target = later.replace(second=0, microsecond=0)
         elif wish.day == "tomorrow":
             opening = True
             target = today + _DAY

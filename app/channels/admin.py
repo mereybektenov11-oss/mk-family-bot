@@ -1,6 +1,7 @@
 """The owner's panel: sign in, orders with their statuses, what guests look for."""
 
 import hmac
+import re
 import secrets
 from datetime import datetime
 from time import monotonic, time
@@ -11,11 +12,13 @@ from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.config import DEMO_PASSWORD, ROOT, Settings
-from app.demand import analytics, period_start
+from app.demand import CUISINES, analytics, period_start
 from app.domain import TZ, OrderStatus, RestaurantName
-from app.phones import mask_numbers, mask_phone
+from app.nlu import lexicon as lex
+from app.phones import mask_phone
 from app.replies import tidy_portion
 from app.store import OrderRow
+from app.text import fold
 
 router = APIRouter()
 COOKIE = "mk_admin"
@@ -42,6 +45,8 @@ LOGOS: dict[RestaurantName, str] = {
     "Traveler's Coffee": "travelerscoffee",
 }
 LOGINS = ("админ", "admin")
+# The published password only watches. Orders are moved by the owner's own password, if one is set.
+Role = Literal["observer", "operator"]
 # A cancelled or handed over order is final.
 BEFORE: dict[OrderStatus, tuple[OrderStatus, ...]] = {
     "accepted": ("new",),
@@ -62,14 +67,20 @@ class Sessions:
     def _sign(self, payload: str) -> str:
         return hmac.digest(self.key, payload.encode(), "sha256").hex()
 
-    def issue(self) -> str:
-        payload = f"{int(time()) + HOURS * 3600}-{secrets.token_hex(8)}"
+    def issue(self, role: Role = "observer") -> str:
+        payload = f"{int(time()) + HOURS * 3600}-{secrets.token_hex(8)}-{role}"
         return f"{payload}.{self._sign(payload)}"
 
     def valid(self, cookie: str) -> bool:
         payload, _, signature = cookie.partition(".")
         good = hmac.compare_digest(signature.encode(), self._sign(payload).encode())
         return good and cookie not in self.revoked and int(payload.partition("-")[0]) > time()
+
+    def role(self, cookie: str) -> Role | None:
+        """Signed with the rest of the cookie: a client cannot promote itself."""
+        if not self.valid(cookie):
+            return None
+        return "operator" if cookie.partition(".")[0].endswith("-operator") else "observer"
 
     def revoke(self, cookie: str) -> None:
         if self.valid(cookie):
@@ -97,10 +108,18 @@ def signed_in(request: Request) -> bool:
     return sessions.valid(request.cookies.get(COOKIE, ""))
 
 
-def require(request: Request, response: Response) -> None:
+def require(request: Request, response: Response) -> Role:
     response.headers["Cache-Control"] = "no-store"
-    if not signed_in(request):
+    sessions: Sessions = request.app.state.admin
+    role = sessions.role(request.cookies.get(COOKIE, ""))
+    if role is None:
         raise HTTPException(401, "Войдите в панель.")
+    return role
+
+
+def require_operator(role: Annotated[Role, Depends(require)]) -> None:
+    if role != "operator":
+        raise HTTPException(403, "Только просмотр: статусы меняет оператор.")
 
 
 class Login(BaseModel):
@@ -131,17 +150,18 @@ async def login(data: Login, request: Request, response: Response) -> dict[str, 
     config: Settings = request.app.state.settings
     sessions: Sessions = request.app.state.admin
     address = request.client.host if request.client else "unknown"
-    expected = config.panel_password.get_secret_value()
-    # The demo password is published: nothing to guess, and a shared limit would only let a stranger lock the owner out.
-    if sessions.blocked(address, together=expected != DEMO_PASSWORD):
+    owner = config.panel_password.get_secret_value()
+    # The demo password is published: nothing to guess, and a shared limit would only let a stranger lock the jury out.
+    if sessions.blocked(address, together=data.password != DEMO_PASSWORD):
         raise HTTPException(429, "Слишком много попыток. Подождите 5 минут.")
-    right_password = hmac.compare_digest(data.password.encode(), expected.encode())
+    operator = owner != DEMO_PASSWORD and hmac.compare_digest(data.password.encode(), owner.encode())
+    right_password = operator or hmac.compare_digest(data.password.encode(), DEMO_PASSWORD.encode())
     if data.login.strip().casefold() not in LOGINS or not right_password:
         sessions.failed(address)
         raise HTTPException(401, "Неверный логин или пароль.")
     response.set_cookie(
         COOKIE,
-        sessions.issue(),
+        sessions.issue("operator" if operator else "observer"),
         max_age=HOURS * 3600,
         httponly=True,
         samesite="strict",
@@ -161,21 +181,49 @@ def _photo(item_id: str) -> str | None:
     return f"/static/dishes/{item_id}.webp" if item_id in PHOTOS else None
 
 
+# Notes written by the bot itself, safe for anybody to read.
+OWN_NOTES = (
+    "Гость просит связаться с оператором",
+    "Аллергенов названо больше, чем помещается в заказ: уточнить у гостя",
+)
+
+
+def _known(text: str) -> bool:
+    """Every word is a dish, an ingredient or a joining word: no name or story can hide in it."""
+    words = re.findall(r"\w+", fold(text))
+    return bool(words) and all(
+        word in ("с", "со", "из", "по", "на", "и", "без")
+        or lex.dish_word(word)
+        or any(re.fullmatch(pattern, word) for pattern in lex.INGREDIENTS.values())
+        for word in words
+    )
+
+
 def _note(note: str, hide: bool) -> str:
-    if not hide:
+    """The published password reads only what the bot wrote or what is plainly food; the rest is hidden."""
+    if not hide or note in OWN_NOTES:
         return note
+    if note.startswith("Аллерг"):
+        allergen = note.partition(": ")[2]
+        return note if allergen and _known(allergen) else "Аллергия: уточнить у гостя"
     if note.startswith("Просьба гостя: "):
-        return "Просьба гостя скрыта"  # quoted words may hold a name, the demo password is public
-    return mask_numbers(note)
+        return "Просьба гостя скрыта"  # quoted words may hold a name
+    dish, mark, word = note.partition(": без ")
+    return note if mark and _known(dish) and _known(word) else "Примечание скрыто"
 
 
-def _order(row: OrderRow, hide: bool) -> dict[str, Any]:
+def _public(name: str) -> bool:
+    """A word the guest typed reaches the watcher only if all of it is food, a cuisine or another chain."""
+    return name in CUISINES.values() or _known(name) or bool(re.fullmatch(lex.OTHER_PLACES, name))
+
+
+def _order(row: OrderRow, hide: bool, moves: bool = True) -> dict[str, Any]:
     quote = row.quote
     phone = row.session_id.removeprefix("wa:")
     return {
         "number": row.number,
         "status": row.status,
-        "next": [status for status, before in BEFORE.items() if row.status in before],
+        "next": [status for status, before in BEFORE.items() if moves and row.status in before],
         "channel": row.channel,
         "guest": mask_phone(phone) if row.channel == "whatsapp" else None,
         "lang": row.lang,
@@ -206,8 +254,13 @@ def _order(row: OrderRow, hide: bool) -> dict[str, Any]:
     }
 
 
-@router.get("/api/admin/data", dependencies=[Depends(require)])
-def data(request: Request, days: Literal["1", "7", "30"] = "7", tests: bool = False) -> dict[str, Any]:
+@router.get("/api/admin/data")
+def data(
+    request: Request,
+    role: Annotated[Role, Depends(require)],
+    days: Literal["1", "7", "30"] = "7",
+    tests: bool = False,
+) -> dict[str, Any]:
     state = request.app.state
     now = datetime.now(TZ)
     since = period_start(now, int(days))
@@ -216,18 +269,25 @@ def data(request: Request, days: Literal["1", "7", "30"] = "7", tests: bool = Fa
     numbers = analytics(orders, events, state.menu)
     for row in [*numbers["sold"], *(numbers["unsold"] or [])]:
         row["photo"] = _photo(row.pop("id"))
-    hide = state.settings.panel_password.get_secret_value() == DEMO_PASSWORD
+    hide = role != "operator"
+    if hide:
+        for key in ("asked", "missing"):
+            rows = numbers[key]
+            numbers[key] = [row for row in rows if _public(row["name"])]
+            if unnamed := sum(row["count"] for row in rows if not _public(row["name"])):
+                numbers[key].append({"name": "другие запросы: названия видит оператор", "count": unnamed})
     return {
+        "role": role,
         "since": since,
         "now": now,
         "test_orders": state.store.count_test_orders(since),
-        "orders": [_order(order, hide) for order in orders[:SHOWN_ORDERS]],
+        "orders": [_order(order, hide, not hide) for order in orders[:SHOWN_ORDERS]],
         "more_orders": max(0, len(orders) - SHOWN_ORDERS),
         "analytics": numbers,
     }
 
 
-@router.post("/api/admin/orders/{number}/status", dependencies=[Depends(require)])
+@router.post("/api/admin/orders/{number}/status", dependencies=[Depends(require_operator)])
 def change(number: Annotated[int, Path(ge=1, le=2**31 - 1)], new: NewStatus, request: Request) -> dict[str, bool]:
     if not request.app.state.store.set_order_status(number, new.status, BEFORE[new.status]):
         raise HTTPException(409, "Статус уже изменился. Обновите список.")

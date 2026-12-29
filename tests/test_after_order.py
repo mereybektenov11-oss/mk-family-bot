@@ -296,11 +296,12 @@ def test_nonexistent_sushi_is_said_to_be_absent(text: str) -> None:
 def test_impossible_budget_is_said_and_nothing_is_added(text: str) -> None:
     chat = Chat()
     reply = chat.say(text)
-    assert reply.kind == "impossible_budget" and reply.options
-    assert not chat.state.cart
-    assert min(option.total for option in reply.options) == reply.options[0].total
-    chat.say("первый" if len(reply.options) > 1 else "да")
-    assert chat.state.cart  # choosing it anyway is the consent
+    assert not chat.state.cart and reply.kind in ("dish_choice", "over_budget"), reply.text
+    if reply.kind == "dish_choice":  # the shortfall is said before the choice, and choosing asks once more
+        assert "не хватит" in reply.text
+        assert chat.say("первый").kind == "over_budget" and not chat.state.cart
+    chat.say("да")
+    assert chat.state.cart
 
 
 def test_dishes_within_the_budget_come_first() -> None:

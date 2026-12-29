@@ -13,6 +13,7 @@ _LATIN += list(zip("abcdefghijklmnopqrstuvwxyz", "абсдефгхижклмно
 # Words the rules rely on. Dish names come from the menu itself.
 _SERVICE = [
     "человек",
+    "пиццу",
     "человека",
     "адамга",
     "адам",
@@ -740,6 +741,7 @@ def _repair(word: str, exact: bool, food: bool = True) -> str:
         or word in _vocabulary()
         or word in lex.STOP
         or lex.dish_word(word)
+        or re.fullmatch(lex.NEAREST_CUISINE, word)
         or any(re.fullmatch(pattern, word) for pattern in lex.INGREDIENTS.values())
     ):
         return word
