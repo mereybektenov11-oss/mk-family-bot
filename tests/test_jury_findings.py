@@ -1110,3 +1110,35 @@ def test_a_refusal_at_the_confirmation_is_not_thanks(said: str) -> None:
 def test_half_past_midnight_is_not_half_past_noon() -> None:
     chat, text = after(("донер микс", "нет"), "заберу в половине первого ночи")
     assert chat.state.slots.time and chat.state.slots.time.at == "00:30", text
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "айран не нужен спасибо",
+        "айран не добавляй пожалуйста",
+        "не добавляй мне айран",
+        "нет, айран не буду",
+        "айран керек емес",
+    ],
+)
+def test_the_offered_drink_refused_is_not_added(said: str) -> None:
+    chat, text = after(("донер микс",), said)
+    assert [n for n, _ in names(chat)] == ["Донер микс"], text
+
+
+def test_the_only_drink_is_removed_by_its_kind() -> None:
+    chat, text = after(("донер микс", "да"), "убери пожалуйста напиток из заказа")
+    assert [n for n, _ in names(chat)] == ["Донер микс"], text
+
+
+def test_without_the_only_dish_is_never_sent_to_the_kitchen() -> None:
+    chat, text = after(("донер микс", "нет", "самовывоз в 18:30 картой"), "да, только без донера")
+    assert "без донера" not in text and not chat.orders, text
+    chat.say("да")
+    assert not any("без донера" in str(order) for order in chat.orders)
+
+
+def test_one_guest_is_offered_only_what_the_budget_allows() -> None:
+    reply = Chat().say("хочу рамен до 4500 тенге")
+    assert reply.options and all(o.total <= 4500 for o in reply.options), reply.text

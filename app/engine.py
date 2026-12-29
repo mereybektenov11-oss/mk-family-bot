@@ -312,6 +312,12 @@ class _Turn:
                 )
                 options = [_choices([self.menu.get(line.item_id)], self.menu, line.qty)[0] for line in matches[:3]]
                 return self.offer(options, "dish_choice", "dish_choice")
+            if not matches and i.action == "remove" and wish.query.startswith("напит"):
+                matches = [line for line in s.cart if self.menu.get(line.item_id).group == "drink"]
+                if len(matches) > 1:
+                    options = [_choices([self.menu.get(k.item_id)], self.menu, k.qty)[0] for k in matches[:3]]
+                    s.cart_edit = Intent(action="remove", dish_query=wish.query)
+                    return self.offer(options, "dish_choice", "dish_choice")
             if not matches:
                 if i.action == "remove" or i.replace:
                     if s.cart != self.cart_before:
@@ -624,7 +630,7 @@ class _Turn:
             named = [
                 line for line in self.s.cart if roots(word) & roots(fold(self.menu.get(line.item_id).name.split()[0]))
             ]
-            if named and len(named) < len(self.s.cart):
+            if named and (len(named) < len(self.s.cart) or not ingredient(word)):
                 self.s.cart = [line for line in self.s.cart if line not in named]
                 self.s.quote = None
                 # A food that other dishes may hold stays refused; only the name of a dish is forgotten.
@@ -882,9 +888,11 @@ class _Turn:
             elif personal := [item for item in shown if item.group in PERSONAL]:
                 cheapest = min(personal, key=cost)
                 self.note("budget_short", cheapest, amount=cost(cheapest))
-        if limit and i.quantity and not missing:
+        alone = i.budget_kzt and not self.s.cart and (not people or people < 2)  # "рамен до 4500"
+        portions = i.quantity or (1 if alone else None)
+        if limit and portions and not missing:
             spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
-            if within := [item for item in allowed if spent + item.price_kzt * i.quantity <= limit]:
+            if within := [item for item in allowed if spent + item.price_kzt * portions <= limit]:
                 shown = within
         opts = _choices(shown, self.menu, i.quantity, people)
         if limit and i.quantity and opts and not missing:

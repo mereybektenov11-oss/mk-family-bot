@@ -1994,6 +1994,12 @@ ADDRESS_WORDS = re.compile(
 SWAP_COUNTED = re.compile(
     r"(?i)^(?P<swap>замени\w* .+? на) (?P<count>\d|два|две|три|четыре|пять) (?P<dish>[а-яё ]+?)[.!]?$"
 )
+# The offered dish named only to be refused.
+UPSELL_REFUSED = re.compile(
+    r"(?i)^(?:нет,? )?(?:спасибо,? )?(?:не (?:добавляй(?:те)?|надо|нужно|кладите)(?: мне)? [а-яё\- ]+?"
+    r"|[а-яё\- ]+? (?:не (?:нужен|нужна|нужно|нужны|надо|буду|будем|добавляй(?:те)?)|керек емес))"
+    r"(?:,? (?:спасибо|пожалуйста))?[.!]?$"
+)
 # "а если добавить три колы?": the price is asked, nothing is ordered.
 HYPOTHETICAL = re.compile(r"(?i)^а если (?:я )?(?:(?:еще|ещё) )?(?:добав|закаж|заказ|взят|возьм)")
 # "еще один такой же, но максимум 8000": the command and the limit are read apart.
@@ -2119,6 +2125,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     said = reordered(text, ctx.pending)[:MAX_CHARS]
     text = said_in_passing.plain(said, ctx.has_cart)
     kazakh = text != said and bool(re.search("[әғқңөұүіһ]", said.lower()) or find(KK_WORDS, fold(said)))
+    if ctx.has_cart and "upsell" in ctx.pending and UPSELL_REFUSED.match(said.strip()):
+        text = "нет"  # "айран не нужен" answers the offer: nothing is added
     paying = None
     if ctx.has_cart and PAYING.search(text):
         paying = text.strip()[:120]  # the operator takes it from the guest's own words
