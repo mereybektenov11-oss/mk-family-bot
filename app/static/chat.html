@@ -52,8 +52,7 @@ form button,.ghost{border-radius:22px}
 form button{background:var(--sun-1);color:var(--on-sun)}
 button.icon{width:44px;height:44px;padding:0;display:grid;place-items:center;flex:none;border-radius:50%}
 button.icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-#mic .stop,#mic[aria-pressed=true] .mic{display:none}
-#mic[aria-pressed=true] .stop{display:inline;fill:currentColor}
+#mic{font-size:20px}
 button:disabled{cursor:wait;filter:saturate(.3)}
 @media(min-width:800px){main{border-inline:1px solid var(--edge)}#log{padding:24px}}
 @media(max-width:420px){header{gap:8px;padding:8px 12px}h2{font-size:22px}form{padding-inline:12px}}
@@ -72,22 +71,22 @@ button:disabled{cursor:wait;filter:saturate(.3)}
 </header>
 <section id="log" role="log" aria-label="Переписка" aria-live="polite" tabindex="0">
   <div id="examples">
-    <h2>Чего вам хочется?</h2>
+    <h2>Здравствуйте! 👋 Чего вам хочется?</h2>
     <div>
-      <button class="ghost" data-text="Что посоветуете?">Что посоветуете?</button>
-      <button class="ghost" data-text="Нас двое, азиатское, до 7 000 ₸">На двоих до 7 000 ₸</button>
-      <button class="ghost" data-text="Маған екі адамға бірдеңе" lang="kk">Екі адамға бірдеңе</button>
+      <button class="ghost" data-text="Что посоветуете?">😋 Что посоветуете?</button>
+      <button class="ghost" data-text="Нас двое, азиатское, до 7 000 ₸">🍜 На двоих до 7 000 ₸</button>
+      <button class="ghost" data-text="Маған екі адамға бірдеңе" lang="kk">🥘 Екі адамға бірдеңе</button>
     </div>
     <p class="note" id="code" hidden></p>
     <details class="note">
-      <summary>Учебный прототип, оплата имитируется</summary>
+      <summary>🎓 Учебный прототип, оплата имитируется</summary>
       <p>Это проект для хакатона, не официальный аккаунт. Адрес пишите вымышленный: бот его запомнит и предложит в следующий раз, а геопозицию в адрес переводит OpenStreetMap.</p>
     </details>
   </div>
 </section>
 <form>
   <textarea rows="1" aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" required></textarea>
-  <button type="button" id="mic" class="ghost icon" aria-label="Голосовое сообщение" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="mic" d="M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3"/><path class="stop" d="M8 8h8v8H8z"/></svg></button>
+  <button type="button" id="mic" class="ghost icon" aria-label="Голосовое сообщение" aria-pressed="false">🎤</button>
   <button type="submit" class="icon" aria-label="Отправить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
 </form>
 </main>
@@ -333,10 +332,12 @@ mic.onclick = async () => {
     recorder.onstop = () => {
       clearTimeout(limit);
       stream.getTracks().forEach(track => track.stop());
+      mic.textContent = '🎤';
       mic.setAttribute('aria-pressed', 'false');
       recorded(chunks);
     };
     recorder.start();
+    mic.textContent = '⏹️';
     mic.setAttribute('aria-pressed', 'true');
   } catch {
     append('Нет доступа к микрофону. Разрешите его в браузере или напишите текстом.', 'note');
