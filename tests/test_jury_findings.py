@@ -1099,3 +1099,14 @@ def test_a_placed_order_is_not_cut() -> None:
 def test_every_food_after_the_pronoun_is_heard() -> None:
     chat, text = after(TWO, "есть яйца? у меня аллергия на них и на дуриан")
     assert {"яйца", "дуриан"} <= set(chat.state.slots.allergies), text
+
+
+@pytest.mark.parametrize("said", ["нет спасибо я передумал", "нет, не подтверждаю"])
+def test_a_refusal_at_the_confirmation_is_not_thanks(said: str) -> None:
+    chat, text = after(DONER, said)
+    assert not chat.orders and "Пожалуйста" not in text and "понять вас" not in text, text
+
+
+def test_half_past_midnight_is_not_half_past_noon() -> None:
+    chat, text = after(("донер микс", "нет"), "заберу в половине первого ночи")
+    assert chat.state.slots.time and chat.state.slots.time.at == "00:30", text
