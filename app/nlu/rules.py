@@ -1315,6 +1315,15 @@ def allergens(s: str) -> list[str]:
     return heard
 
 
+# A wish for fish beside "no meat": not a vegetarian.
+EATS_FISH = r"балык (?:ети )?(?:жей\w*|жеймиз|болады)|(?:ем|едим) рыбу|рыбу (?:ем|едим|можно)"
+# "сут косылмаган тамак", "тауык ети жок бирдене": a food without it. A bare "жок" may deny an allergy instead.
+ABSENT_FOOD = (
+    r"(?<!\w)(\w+)(?: ети)? (?:(?:косылмаган|салынбаган|косылмасын|салынбасын)|"
+    r"жок(?= (?:тагам\w*|тамак\w*|бирдене|бирнарсе|астар)(?!\w)))(?!\w)"
+)
+
+
 def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     if m := find(
         NOT_SPICY,
@@ -1337,6 +1346,11 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         s,
     ):
         intent.vegetarian = False
+
+    if find(EATS_FISH, s) and intent.vegetarian:
+        intent.vegetarian = None  # fish stays on the table, only meat is left out
+        if "мясо" not in intent.exclude:
+            intent.exclude.append("мясо")
 
     if find(r"веган\w*", s):
         intent.vegetarian = True
@@ -1392,6 +1406,10 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
     ):
         if ingredient(m[1] or m[2]):
             record(m[1] or m[2], intent.exclude)
+            s = mask(s, m)
+    for m in re.finditer(ABSENT_FOOD, s):
+        if ingredient(m[1]):
+            record(m[1], intent.exclude)
             s = mask(s, m)
     for m in re.finditer(r"\b(?:не (?:хочу|хотим|едим|едят|ест|будем|буду|любим|люблю|ем|надо)) (?:больше )?(\w+)", s):
         if ingredient(m[1]) or lex.dish_word(m[1]):

@@ -134,7 +134,10 @@ _ALLERGENS = {
         "каймак чиз дорблю гауда гальбани galbani нутелла nutella бешамель раф",
         "глютен": "мука пшеница пшеничная тесто хлеб лепешка лаваш "
         "багет чиабатта бриошь кляр сухарики круассан манты пельмени чебурек самса бургер донер дурум "
-        "булочка паста лапша панировка пицца круассан спагетти удон",
+        "булочка паста лапша панировка пицца круассан спагетти удон "
+        "пиде пиццета хачапури баурсак баурсаки пахлава пирожное торт чизкейк фетучини равиоли равиолли лагман "
+        "рамен блины панкейк вафли гренки симит сэндвич бургер гамбургер чизбургер chickenburger шницель наггетсы "
+        "булгур бидай кесадилья тост балиш гуштли",
         "рыба": "семга тунец тунца лосось форель осетр осетрина балык судак сазан угорь унаги анчоус "
         "анчоусы икра масаго тобико дорадо сибас скумбрия треска сельдь окунь филадельфия",
         "морепродукты": "краб краба крабовый креветки креветка мидии кальмар осьминог икра масаго",
@@ -279,6 +282,10 @@ class Menu:
         words = roots(f"{item.name} {item.composition} {item.description}")
         terms = roots(word)
         if item.protein == "fish" and terms & roots("рыба морепродукты"):
+            return True
+        # A skewer or a soup need not say "мясо". An unknown filling counts as meat: losing a dish is the safe side.
+        meat = item.protein == "meat" or (item.protein == "unknown" and item.group in ("main", "set", "soup"))
+        if meat and terms & roots("мясо"):
             return True
         return bool(terms) and all(w in words or bool(words.intersection(_ALLERGENS.get(w, ()))) for w in terms)
 

@@ -7,7 +7,7 @@ import pytest
 from app.domain import Intent
 from app.nlu import NluContext, private, understand
 from app.nlu.rules import parse, reordered
-from tests.helpers import Chat, at, raw
+from tests.helpers import Chat, at, menu, raw
 
 
 def cart(chat: Chat) -> list[tuple[str, int]]:
@@ -751,3 +751,33 @@ def test_leave_only_so_many(said: str, qty: int) -> None:
     chat.say("Маған лагман каурма")
     chat.say(said)
     assert [x.qty for x in chat.state.cart] == [qty] and chat.state.slots.people is None
+
+
+@pytest.mark.parametrize(
+    ("said", "without"),
+    [
+        ("сүт жоқ тағам", "молоко"),
+        ("сут косылмаган тамак", "молоко"),
+        ("тауық еті жоқ бірдеңе", "курица"),
+        ("жаңғақ қосылмаған десерт", "орехи"),
+    ],
+)
+def test_an_ingredient_that_must_not_be_there(said: str, without: str) -> None:
+    intent = parse(said, NluContext(lang="kk")).intent
+    assert without in intent.exclude, intent
+
+
+@pytest.mark.parametrize("said", ["Балық жеймін, ет жемеймін", "ет жемеймін, бірақ балық жеймін"])
+def test_fish_stays_for_a_guest_who_does_not_eat_meat(said: str) -> None:
+    intent = parse(said, NluContext(lang="kk")).intent
+    assert intent.vegetarian is not True and "мясо" in intent.exclude and "рыба" not in intent.exclude, intent
+    menu_ = menu()
+    meat = next(i for i in menu_.items if i.protein == "meat")
+    fish = next(i for i in menu_.items if i.protein == "fish" and "мяс" not in i.composition.lower())
+    assert menu_.mentions(meat, "мясо") and not menu_.mentions(fish, "мясо")
+
+
+@pytest.mark.parametrize("dish", ["Пиде", "Пиццета", "Самса", "Хачапури", "Баурсаки", "Лагман", "Фетучини", "Чизкейк"])
+def test_a_dish_on_dough_has_gluten(dish: str) -> None:
+    found = [i for i in menu().items if dish.lower() in i.name.lower() and i.group != "drink"]
+    assert found and all(menu().mentions(i, "глютен") for i in found), [i.name for i in found]
