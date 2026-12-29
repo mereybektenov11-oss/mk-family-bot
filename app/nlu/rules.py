@@ -116,7 +116,7 @@ COMMANDS: dict[Action, str] = {
     "off_topic": (
         r"(?:напиши|сочини|придумай)\w* (?:\w+ ){0,3}(?:пост|код|стих|стихотворени|сочинени|текст|песн|программ|эссе|реферат)\w*|"
         r"(?:реши|решить) (?:\w+ ){0,3}(?:задач|уравнени|пример)\w*|расскажи\w* (?:\w+ ){0,2}(?:анекдот|шутк|сказк|истори)\w*|"
-        r"переведи\w* (?:\w+ ){0,3}(?:на|текст)|(?:какая|кандай) (?:\w+ )?(?:погода|ауа райы)|курс (?:доллар|валют|рубл)\w*|такси|"
+        r"переведи\w* (?:\w+ ){0,3}(?:на|текст)|(?:какая|кандай) (?:\w+ )?(?:погода|ауа райы)|(?:ауа райы|погода) (?:\w+ )?(?:кандай|калай|какая)|курс (?:доллар|валют|рубл)\w*|такси|"
         r"(?:вызов\w*|вызвать|вызови\w*) (?!оператор)\w+"
     ),
     "cancel": r"отбой|отмена|тапсырыс\w* керек емес|заказ не нужен|отмени(?:те|ть)?(?: (?:мой|весь|этот|наш))?(?: заказ)?|токтат\w*|бас тарту\w*|отменя\w*",
@@ -170,6 +170,10 @@ YES_STRONG = set(
         "согласна",
         "иа",
         "ия",
+        "ia",
+        "iya",
+        "йа",
+        "арине",
         "жарайды",
         "болады",
         "растаймын",
@@ -252,7 +256,7 @@ NO_FILL = set(
         "болды",
     ]
 )
-YES = r"да|ага|ок|ok|давай(?:те)?|подтверждаю|все верно|иа|ия|жарайды|болады|болды"
+YES = r"да|ага|ок|ok|давай(?:те)?|подтверждаю|все верно|иа|ия|ia|iya|йа|арине|жарайды|болады|болды"
 # Words that are certainly Russian. Dish names, addresses and "Kaspi" say nothing about the language.
 RU_WORDS = (
     r"и|в|с|у|к|для|без|не|нет|да|мне|нас|нам|мы|я|есть|или|еще|что\w*|как\w*|сколько|где|когда|почему|можно|нужн\w*|"
@@ -262,7 +266,7 @@ RU_WORDS = (
 )
 GREETING = r"ты кто|кто ты|вы кто|что (?:ты |вы )?умее\w*|привет\w*|здравствуй\w*|добрый (?:день|вечер)|салем\w*"
 KK_WORDS = (
-    r"тегин|палау|кешк[еи]|маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|калай|канша|болады|емес|дейин|жеткиз\w*|"
+    r"тегин|палау|кешк[еи]|маган|керек|бирдене|адам\w*|тамак|жок|иа|ия|ia|iya|йа|арине|кате|калай|канша|болады|емес|дейин|жеткиз\w*|"
     r"алып кет\w*|озим\w*|ащы|казир|тезирек|ертен\w*|бола ма|болсын|бер(?:уге|ейин|есиз\w*)|кешки|сагат\w*|кейин|жарайды|кала\w*|"
     r"колма|себет|тапсырыс|улттык|балалар\w*|жангак\w*|пиязсыз|сутсиз|етсиз|биринши|екинши|"
     r"бар|тауык\w*|балык\w*|кос(?:ыныз|а салы\w*)|бер(?:иниз|ши)|кайда|кашан|калайсыз\w*|бизге|ушин|"
@@ -374,10 +378,12 @@ COMPANION = r"(?:муж|жен|друг|подруг|брат|сестр|мам|
 # At the confirmation step any clear "go ahead" counts, unless the message changes or asks something.
 AGREE = (
     r"готовь(?:те)?|цифр[аы] сход(?:ятся|ится)|делай(?:те)?|все совпад(?:ает|ают)|(?:точно|именно) так|(?:дал|тура) солай|макул|келисемин|келисемиз|дайындай бер(?:иниз(?:дер)?(?:ши)?)?|солай (?:жаса(?:ндар|ныз)?|расимде(?:низ)?)|тамаша|"
-    r"да|ага|угу|ок|верно|дурыс|иа|ия|болды|болады|жарайды|го|погнали|поехали|согласен|согласна|хорошо|"
+    r"да|ага|угу|ок|верно|дурыс|иа|ия|ia|iya|йа|арине|болды|болады|жарайды|го|погнали|поехали|согласен|согласна|хорошо|"
     r"(?:о?форм(?:и(?:те|м)?|ля(?:й(?:те)?|ем|ю))|подтвержд?а(?:ю|ем)|подтверд(?:и(?:те|ть|м)?|ю)|отправ(?:ь(?:те)?|ляй(?:те)?|ляем)|(?:пробива|заказыва|запуска)(?:ю|ем|й(?:те)?)|пробей(?:те)?|раста(?:ймын|ймыз|ныз\w*)?|расимде(?:й|низ\w*|ймин)?|жибер(?:е|иниз\w*)?|беремиз)|"
     r"берем|беру|тапсырыс бер(?:емин|емиз|иниз(?:дер)?(?:ши)?)?"
 )
+NOT_RIGHT = r"(?:(?:жок|нет),? )?(?:дурыс емес|кате(?: болды| кетти)?|неверно|неправильно)"
+KK_ASKS = re.compile(r"(?:халал|бар) (?:ма|ме|ба|бе)(?!\w)")
 DOUBT = r"ага конечно|да ну|да ладно|ну да конечно"  # said to doubt, not to agree
 GLAD = "🤗🥳😘😎☺♥👍👌✅✔☑🙂😊😀😃😄😁😉😋🤤🥰😍🤩🙏🤝👏🙌💪🎉🔥❤🧡💛💚💙💜🍽🍴🍕🍔🍲🍜🥘☕💯"
 OBJECT = (
@@ -2074,7 +2080,9 @@ def detailed(text: str, ctx: NluContext) -> Parsed | None:
 
 def parse(text: str, ctx: NluContext) -> Parsed:
     """One message read by the rules. Each step below runs once: a long message never reads itself again."""
-    text = said_in_passing.plain(reordered(text, ctx.pending)[:MAX_CHARS], ctx.has_cart)
+    said = reordered(text, ctx.pending)[:MAX_CHARS]
+    text = said_in_passing.plain(said, ctx.has_cart)
+    kazakh = text != said and bool(re.search("[әғқңөұүіһ]", said.lower()) or find(KK_WORDS, fold(said)))
     paying = None
     if ctx.has_cart and PAYING.search(text):
         paying = text.strip()[:120]  # the operator takes it from the guest's own words
@@ -2085,6 +2093,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         if result := detailed(text, ctx):
             return result
     result = commands(text, ctx)
+    if kazakh:
+        result.intent.lang = "kk"
     if paying:
         result.intent.remark = paying
         if result.intent.action == "unknown":
@@ -2224,7 +2234,12 @@ def read(text: str, ctx: NluContext) -> Parsed:
         for name in re.finditer(pattern, s):
             plain = mask(plain, name)
     russian = find(RU_WORDS, fold(plain))
-    if re.search("[әғқңөұүіһ]", re.sub(r"\bс[әа]лем\b", "", plain)) or find(KK_WORDS, fold(plain)) or short == "салем":
+    if (
+        re.search("[әғқңөұүіһ]", re.sub(r"\bс[әа]лем\b", "", plain))
+        or find(KK_WORDS, fold(plain))
+        or short == "салем"
+        or KK_ASKS.search(plain)
+    ):
         intent.lang = "kk"
     elif russian or (ctx.lang == "ru" and re.search("[а-я]", s)):
         intent.lang = "ru"
@@ -2241,6 +2256,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
             intent.yes_no = "yes"
     elif done or only(said, NO_STRONG, NO_FILL) or re.match(r"^(нет|жок)[,\s]+(?:лучше |без )", short):
         intent.yes_no = "no"
+    if "confirm" in ctx.pending and re.fullmatch(NOT_RIGHT, short):
+        intent.yes_no = "no"  # "дурыс емес": the order is not confirmed, the guest says what to change
     for i, ordinal in enumerate(
         ("перв\\w*|биринши\\w*", "втор\\w*|екинши\\w*", "трет\\w*|ушинши\\w*", "четвертый|тортинши", "пятый|бесинши"), 1
     ):

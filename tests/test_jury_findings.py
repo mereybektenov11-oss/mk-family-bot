@@ -781,3 +781,42 @@ def test_fish_stays_for_a_guest_who_does_not_eat_meat(said: str) -> None:
 def test_a_dish_on_dough_has_gluten(dish: str) -> None:
     found = [i for i in menu().items if dish.lower() in i.name.lower() and i.group != "drink"]
     assert found and all(menu().mentions(i, "глютен") for i in found), [i.name for i in found]
+
+
+@pytest.mark.parametrize("said", ["Ауа райы қандай?", "ауа райы калай бугин", "а погода какая сегодня?"])
+def test_the_weather_is_no_order(said: str) -> None:
+    chat = Chat()
+    chat.say(said)
+    assert not chat.state.cart
+
+
+def at_confirmation() -> Chat:
+    chat = asked_address()
+    for said in ("Абай 10", "19:00", "картамен"):
+        chat.say(said)
+    assert chat.state.pending == ["confirm"]
+    return chat
+
+
+@pytest.mark.parametrize("said", ["ia", "iya", "йә", "Әрине"])
+def test_more_ways_to_say_yes_in_kazakh(said: str) -> None:
+    chat = at_confirmation()
+    reply = chat.say(said)
+    assert chat.orders and reply.lang == "kk", reply.text
+
+
+@pytest.mark.parametrize("said", ["дұрыс емес", "қате"])
+def test_not_right_means_no_and_asks_what_to_change(said: str) -> None:
+    chat = at_confirmation()
+    reply = chat.say(said)
+    assert not chat.orders and reply.kind != "fallback" and reply.lang == "kk", reply.text
+
+
+@pytest.mark.parametrize(
+    "turns", [("Маған лагман каурма", "біреуін алып таста"), ("Халал ма?",), ("Доставка бар ма?",)]
+)
+def test_a_kazakh_message_gets_a_kazakh_reply(turns: tuple[str, ...]) -> None:
+    chat = Chat()
+    for said in turns:
+        reply = chat.say(said)
+    assert reply.lang == "kk", reply.text
