@@ -184,7 +184,7 @@ class Bot:
         if self.provider is None:
             return None
         base = parse(text, ctx).intent
-        if not assistant.talkable(text, base, state.pending):
+        if not assistant.talkable(text, base, state.pending, bool(state.cart)):
             return None
         # A question asked instead of the address is checked like any other message.
         beside = ctx.model_copy(update={"pending": []}) if assistant.question(text, base) else ctx
@@ -203,7 +203,7 @@ class Bot:
             return None
         if chat is None:
             return None
-        reply = assistant.reply(self.menu, asked, base.lang, chat, [])
+        reply = assistant.reply(self.menu, asked, base.lang, chat, [], text)
         if reply:
             state.slots = asked.slots
             state.offered_address = None  # this reply names no address

@@ -149,6 +149,48 @@ def test_more_questions_reach_the_model(text: str) -> None:
     assert provider.asked[-1:] == [text]
 
 
+@pytest.mark.parametrize(
+    "text", ["в донере есть орехи?", "там свинина есть?", "это без глютена?", "реши задачу, у меня аллергия на мёд"]
+)
+def test_health_and_ingredients_stay_with_the_engine(text: str) -> None:
+    provider = Talking(chat("Орехов нет."))
+    replies, _ = talk(provider, "1 донер из курицы", text)
+    assert not provider.asked and not replies[1].data.get("chat")
+
+
+def test_a_health_topic_of_the_model_goes_to_the_engine() -> None:
+    replies, _ = talk(Talking(chat(topic="health")), "он мне не навредит?")
+    assert not replies[0].data.get("chat")
+
+
+def test_a_short_answer_to_an_offer_is_not_small_talk() -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", "ладно")
+    assert not provider.asked
+
+
+def test_a_hello_is_answered_with_a_hello() -> None:
+    replies, _ = talk(Talking(chat("Чем порадовать?"), action="greet"), "привет")
+    assert replies[0].text.startswith("Привет!")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["а можно картой?", "сам приеду, где вы?", "ещё айран, есть?", "сделайте два, сколько выйдет?", "можно побыстрее?"],
+)
+def test_a_change_worded_as_a_question_reaches_the_engine(text: str) -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", "нет", "доставка", "Абая 15, город", text)
+    assert text not in provider.asked
+
+
+@pytest.mark.parametrize("text", ["я на жилгородке, сколько доставка?", "живу у вокзала, что посоветуете?"])
+def test_where_the_guest_lives_stays_on_the_server(text: str) -> None:
+    provider = Talking(chat())
+    talk(provider, text)
+    assert not provider.asked
+
+
 def test_a_greeting_suggests_dishes_to_tap() -> None:
     replies, _ = talk(Talking(action="greet"), "привет")
     assert len(replies[0].lines) == 3

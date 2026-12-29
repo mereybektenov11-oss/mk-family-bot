@@ -184,6 +184,7 @@ talk: a question, a doubt, a greeting, thanks, small talk, "who are you", anythi
 delivery, hours, payment or the order. Answer it in "reply" from "facts" and the menu.
 order: the guest tells to add, change, remove or confirm something, names a dish to buy, or gives a detail the bot
 asked for. Leave "reply" empty.
+health: allergy, intolerance, illness, pregnancy, or what a dish contains. Leave "reply" empty.
 off_topic: nothing to do with food, the restaurants or the order (school tasks, politics, poems, code).
 
 "dishes": up to 3 ids from the menu that you speak of or suggest. For a greeting or a choice suggest 2-3.
@@ -195,7 +196,7 @@ If "bot_asked" is not empty, do not ask any question; you may remind in one shor
 TALK_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "topic": {"type": "string", "enum": ["talk", "order", "off_topic"]},
+        "topic": {"type": "string", "enum": ["talk", "order", "off_topic", "health"]},
         "reply": {"type": "string"},
         "dishes": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
     },

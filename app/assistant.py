@@ -17,7 +17,7 @@ from app.menu import Menu
 
 
 class Chat(BaseModel):
-    topic: Literal["talk", "order", "off_topic"]
+    topic: Literal["talk", "order", "off_topic", "health"]
     reply: str = Field(default="", max_length=600)
     dishes: list[str] = Field(default_factory=list, max_length=3)
 
@@ -44,7 +44,8 @@ _RUDE = re.compile(
 _ASKS = re.compile(
     r"\?|\b(?:что\b|чего\b|почему|сколько|поч[её]м|цен[аыу]|стоит|стоимост|лучше|посовет"
     r"|порекоменд|подскажи|расскажи"
-    r"|есть\b|бар\b|как\b|как(?:ой|ая|ие|ое)\b|чем\b|вкусн|сытн|популярн|қанша|бағасы|ұсын|қандай|не бар)",
+    r"|есть\b|бар\b|как\b(?! можно)|как(?:ой|ая|ие|ое|ого|ую|ом)\b|откуда|чем\b|"
+    r"вкусн|сытн|популярн|қанша|бағасы|ұсын|қандай|не бар)",
     re.I,
 )
 # Commands about the order: the engine carries them out.
@@ -62,6 +63,24 @@ _ORDERS = re.compile(r"добав|давай|хочу|закаж|оформ|во
 _OPENS = re.compile(
     r"^(?:а |и |ну )?(?:что|сколько|поч[её]м|как|чем|почему|есть ли|когда|где|кто|қанша|не бар)\w*\b", re.I
 )
+# Health and ingredients are never the model's to judge: a missing word in a description proves nothing.
+_HEALTH = re.compile(
+    r"аллерг|астм|гастрит|давлени|диабет|беремен|болею|плохо от|задыха|сыпь|отравил|нельзя|непереносим|не перенош"
+    r"|рыб|морепродукт|кревет|соя\b|соев|горчиц|орех|арахис|кунжут|глютен|лактоз|молок|яйц|яиц|\bм[её]д\b"
+    r"|свинин|алкогол|состав|из чего|ингредиент|жаңғақ|шошқа|құрамы",
+    re.I,
+)
+# Where the guest lives stays on the server.
+_HOME = re.compile(r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|\bдоставк\w* (?:до|на) \w|тұрамын", re.I)
+# With a cart, a question that also names a detail or a dish is the engine's, unless it plainly asks to be told.
+_TELL = re.compile(
+    r"сколько (?:стоит|стоят|вышло|всего|грамм)|стоит доставка|поч[её]м|\bцена\b|\bчем\b"
+    r"|как(?:ой|ая|ие|ого|ую)\b|что (?:лучше|посовет|к |еще|ещё)"
+    r"|посовет|вкусн|сытн|большой|долго|платить|у вас (?:есть|бывает)|откуда|расскажи|қанша|қандай"
+    r"|как (?:дела|погода)",
+    re.I,
+)
+_GREETS = re.compile(r"^\s*(?:привет|здравств|добрый|салам|сәлем|сәлеметсіз|хай\b)", re.I)
 _HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
 
 
@@ -87,20 +106,23 @@ def question(text: str, intent: Intent) -> bool:
     )
 
 
-def talkable(text: str, intent: Intent, pending: list[Pending]) -> bool:
+def talkable(text: str, intent: Intent, pending: list[Pending], has_cart: bool = False) -> bool:
     """True: the guest asks or chats. The model may still say that it is an order."""
     if intent.numbered or intent.option or intent.yes_no or intent.action in _COMMANDS or "allergy" in pending:
         return False
-    if intent.action == "off_topic":
-        return True
     asked = question(text, intent)
     soft = ("children",) if asked else ()  # "что-нибудь для ребёнка подскажи?" is a question
-    if any(getattr(intent, name) for name in _ALWAYS if name not in soft):
+    if _HEALTH.search(text) or _HOME.search(text) or any(getattr(intent, name) for name in _ALWAYS if name not in soft):
         return False
+    if intent.action == "off_topic":
+        return True
     if {"zone", "address"} & set(pending) and not (asked and _OPENS.match(text.strip())):
         return False  # the answer to these questions may name where the guest lives
     if asked:
-        return True
+        change = any(getattr(intent, name) for name in (*_TOLD, "dish_query", "quantity"))
+        return not (has_cart and change and not _TELL.search(text))
+    if pending:
+        return intent.action in ("greet", "thanks", "identity")
     told = any(getattr(intent, name) for name in _TOLD) or intent.spicy != "unknown" or intent.exclude
     ordering = intent.dish_query or intent.cuisine or intent.restaurant or intent.unknown_restaurant
     return not (told or ordering or intent.vegetarian is not None or _ORDERS.search(text) or re.search(r"\d", text))
@@ -124,7 +146,8 @@ def _facts(menu: Menu, state: SessionState) -> list[str]:
         for line in lines:
             item = menu.get(line.item_id)
             facts.append(
-                f"В заказе: {line.name} x{line.qty}, {item.restaurant}. {item.description} {item.composition} "
+                f"В заказе: {line.name} x{line.qty}, {line.unit_price} тенге за штуку, {item.restaurant}. "
+                f"{item.description} {item.composition} "
                 f"{'Острое.' if item.spicy else 'Не острое.'} {item.spicy_warning or ''} {item.portion}"
             )
         facts.append(f"Сумма заказа без доставки: {sum(line.amount for line in lines)} тенге.")
@@ -169,13 +192,19 @@ def _buttons(lines: list[ReplyLine]) -> list[Button]:
     return [Button(id=line.name, title=line.name if len(line.name) <= 20 else line.name[:19] + "…") for line in lines]
 
 
-def reply(menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list[Button]) -> Reply | None:
+def reply(
+    menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list[Button], text: str = ""
+) -> Reply | None:
     """None: the message is an order after all, or the answer cannot be trusted."""
-    if chat.topic == "order":
+    if chat.topic in ("order", "health"):
         return None
     if chat.topic == "off_topic":
         return Reply(kind="info", lang=lang, text=ONLY_FOOD[lang], data={"chat": True}, buttons=buttons)
-    said = _HELLO.sub("", chat.reply.strip())  # the talk is already open
+    said = chat.reply.strip()
+    if not _GREETS.match(text):
+        said = _HELLO.sub("", said)  # the talk is already open
+    elif said and not _HELLO.match(said):
+        said = f"{'Сәлеметсіз бе' if lang == 'kk' else 'Привет'}! 👋 {said}"
     if state.pending:  # a "да" answers the bot's own question, never one of the model's
         said = re.sub(r"[^.!?\n]*\?", "", said).strip()
     spoken = _numbers(said) - _numbers("\n".join(_facts(menu, state)))
