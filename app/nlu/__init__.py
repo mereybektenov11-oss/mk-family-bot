@@ -133,7 +133,12 @@ def named(text: str) -> bool:
 
 
 # Where the guest lives stays on the server.
-HOME = re.compile(r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|\bдоставк\w* (?:до|на) [^\W\d]|тұрамын", re.I)
+# After "доставка на" only a clock time is safe: "до 28 школы" and "на 8 марта" name a place.
+HOME = re.compile(
+    r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|тұрамын"
+    r"|\bдоставк\w* (?:до|на) (?!\d{1,2}[:.]\d\d\b|\d{1,2} ?(?:час\w*|утра|вечера|дня|ночи)\b)\w",
+    re.I,
+)
 
 
 def private(text: str, ctx: NluContext, base: Intent) -> bool:

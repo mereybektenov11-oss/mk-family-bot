@@ -184,7 +184,15 @@ def test_a_change_worded_as_a_question_reaches_the_engine(text: str) -> None:
     assert text not in provider.asked
 
 
-@pytest.mark.parametrize("text", ["я на жилгородке, сколько доставка?", "живу у вокзала, что посоветуете?"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "я на жилгородке, сколько доставка?",
+        "живу у вокзала, что посоветуете?",
+        "сколько стоит доставка до 28 школы?",
+        "сколько стоит доставка на 8 марта?",
+    ],
+)
 def test_where_the_guest_lives_stays_on_the_server(text: str) -> None:
     class Recording(Talking):
         def __init__(self) -> None:
