@@ -108,8 +108,10 @@ _SAFE = frozenset(
 # Health and ingredients are never the model's to judge: a missing word in a description proves nothing.
 _HEALTH = re.compile(
     r"аллерг|астм|гастрит|давлени|диабет|беремен|болею|плохо от|задыха|сыпь|отравил|нельзя|непереносим|не перенош"
-    r"|рыб|морепродукт|кревет|соя\b|соев|горчиц|орех|арахис|кунжут|глютен|лактоз|молок|яйц|яиц|\bм[её]д\b"
-    r"|свинин|алкогол|состав|из чего|что внутри|что входит|с чем|что в н[её]м|ішінде не|ингредиент|жаңғақ|шошқа|құрамы",
+    r"|язв|панкреат|изжог|кормлю груд|стане(?:т|тся) плохо|рыб|морепродукт|кревет|соя\b|соев|горчиц|орех|арахис"
+    r"|кунжут|глютен|лактоз|молок|яйц|яиц|\bм[её]д\b|пшениц|\bсыр|сметан|сельдер|\bлук\b|\bмук[аиуе]\b|свинин"
+    r"|алкогол|состав|начинк|кладут|из чего|там есть|есть там|есть ли (?:там|в)\b|внутри|что входит|с чем"
+    r"|что в н[её]м|ішінде не|ингредиент|жаңғақ|шошқа|құрамы",
     re.I,
 )
 # With a cart, a question that also names a detail or a dish is the engine's, unless it plainly asks to be told.
@@ -162,6 +164,8 @@ def talkable(text: str, intent: Intent, pending: list[Pending], has_cart: bool =
         return False  # the answer to these questions may name where the guest lives
     if asked:
         change = any(getattr(intent, name) for name in (*_TOLD, "dish_query", "quantity"))
+        if "confirm" in pending:  # the next "да" places the order, so any change must be seen by the engine
+            return not change
         return not (has_cart and change and not _TELL.search(text))
     if pending:
         return intent.action in ("greet", "thanks", "identity")

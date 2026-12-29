@@ -191,6 +191,9 @@ def test_a_change_worded_as_a_question_reaches_the_engine(text: str) -> None:
         "живу у вокзала, что посоветуете?",
         "сколько стоит доставка до 28 школы?",
         "сколько стоит доставка на 8 марта?",
+        "мы на жилгородке, что посоветуете?",
+        "я рядом с цумом, долго ждать?",
+        "проживаю в авангарде, что вкусного?",
     ],
 )
 def test_where_the_guest_lives_stays_on_the_server(text: str) -> None:
@@ -244,3 +247,27 @@ def test_a_dish_price_written_by_the_model_never_reaches_the_guest() -> None:
     replies, _ = talk(provider, "1 донер из курицы", "а из какого ресторана")
     assert replies[-1].text.startswith("Отличный выбор.")
     assert f"{doner.price_kzt} тенге" not in replies[-1].text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "можно оплатить каспи?",
+        "самовывоз, сколько всего?",
+        "айран тоже, сколько стоит?",
+        "можно на семь вечера, долго?",
+    ],
+)
+def test_a_change_at_the_confirmation_is_read_by_the_engine(text: str) -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", "нет", "доставка", "в городе", "Абая 15", "через час", "наличными", text)
+    assert text not in provider.asked
+
+
+@pytest.mark.parametrize(
+    "text", ["у меня язва, что лучше?", "что туда кладут?", "там есть сыр?", "какая начинка?", "там есть пшеница?"]
+)
+def test_a_health_question_is_never_the_models(text: str) -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", text)
+    assert text not in provider.asked
