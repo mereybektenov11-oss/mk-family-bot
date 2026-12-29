@@ -1903,9 +1903,44 @@ FEWER = r"(?:убери\w*|убрать|удали\w*)"
 PORTIONS = r"(одну|одна|один|1|две|два|2|три|3)(?: порци\w*| штук\w*)?"
 ONE_OFF = re.compile(rf"(?:нет,? )?(?:{PORTIONS} {FEWER}|{FEWER} {PORTIONS})[.! ]*")
 ONE_MORE = re.compile(rf"еще {PORTIONS}(?!\w)")
+# A question about a dish or a service: it is answered, nothing in the order changes.
+QUESTION = re.compile(
+    r"^а\s[^.!]*\?$|(?<!\w)(?:сколько|калори\w*|халяль|вкусн\w*|остр\w*|дешевле|из чего|что (?:в|входит)|возите|где забир\w*)(?!\w)[^.!]*\?$"
+)
+ORDERS = re.compile(
+    r"(?<!\w)(?:можно|давай\w*|добав\w*|хочу|хотим|возьм\w*|беру|бер[её]м|дайте|принес\w*|положи\w*|закаж\w*|сделай\w*|"
+    r"поменя\w*|замени\w*|убери\w*|оформ\w*|аламын|аламыз|берейін|беріңіз|берши|қос\w*|кос(?:ып|ыңыз|ши)\w*)(?!\w)"
+)
+
+
+def asked_only(text: str, intent: Intent) -> None:
+    """Turns a question into a question: no dish is added and no detail of the order is taken from it."""
+    low = text.strip().lower()
+    if not QUESTION.search(low) or ORDERS.search(low) or intent.what_if or intent.quantity:
+        return
+    if not low.startswith("а ") and re.search(r"[,.;!]\s*\S", low):
+        return  # "два плова, пожалуйста. это острое?" is an order with a question
+    if intent.action not in ("add", "recommend", "answer", "another", "checkout", "unknown"):
+        return
+    if intent.zone == "suburb" and "вози" in low:
+        intent.inquiry = "area"
+    elif intent.fulfilment == "pickup" and "где" in low:
+        intent.inquiry = "branches"
+    intent.action = "info"
+    if "халяль" in low or "халал" in low:
+        intent.action = "halal"
+    elif not intent.dish_query and re.search(r"сколько (?:всего|получается|выходит)|всего получается", low):
+        intent.action = "show_cart"
+    elif m := re.search(r"(?:что в|калори\w* в) ([а-я]{4,})\??$", low):
+        intent.inquiry, intent.dish_query = "composition", m[1][:-1]
+    intent.fulfilment = intent.zone = intent.address = intent.time = intent.payment = None
+    intent.people = intent.quantity = intent.budget_kzt = None
+    intent.spicy, intent.also = "unknown", []
+
+
 # "No, not there, ..." before a new street.
 MOVED = re.compile(
-    r"(?i)^(?:(?:нет|ой|жок|жоқ),? )?(?:не туда|ошиб(?:ся|лась)|адрес (?:поменялся|другой|не тот)|мекенжай (?:баска|басқа))[,:.!]? +"
+    r"(?i)^(?:(?:(?:нет|ой|жок|жоқ),? )?(?:не туда|ошиб(?:ся|лась)|адрес (?:поменялся|другой|не тот)|мекенжай (?:баска|басқа))[,:.!]? +)+"
 )
 ASKS_PRICE = r"если.*(?:сколько|почем|дешевле)\b.*|(?:сколько|почем)\b.*если.*|.*если.*дешевле.*|.*дешевле (?:будет|выйдет).*|.*(?:будет|выйдет) дешевле.*"
 SHIFT = re.compile(r"на (полчаса|час|\d{1,3} минут\w*|\d час\w*) (?:по)?(позже|раньше)")
@@ -1971,7 +2006,7 @@ def detailed(text: str, ctx: NluContext) -> Parsed | None:
         street, kept = parts_of_address.split(said)
         if kept == parts and re.search(r"[а-яёәғқңөұүһі]{3,} \d", street, re.IGNORECASE):
             return None  # read whole: the street and every part are in it
-    result = parse(rest, ctx)
+    result = commands(rest, ctx)
     if not re.search(r"\d", result.intent.address or ""):
         return None
     result.intent.parts = parts
@@ -1979,13 +2014,18 @@ def detailed(text: str, ctx: NluContext) -> Parsed | None:
 
 
 def parse(text: str, ctx: NluContext) -> Parsed:
-    """One message read by the rules. A command in two parts is split once, never again inside a part."""
-    text = reordered(text, ctx.pending)
+    """One message read by the rules. Each step below runs once: a long message never reads itself again."""
+    text = reordered(text, ctx.pending)[:MAX_CHARS]
     if ctx.has_cart:
+        if (m := MOVED.match(text)) and re.match(r"(?!дом)[^\d]*\d", text[m.end() :], re.IGNORECASE):
+            text = text[m.end() :]
         if result := detailed(text, ctx):
             return result
-        if (m := MOVED.match(text)) and re.match(r"(?!дом)[^\d]*\d", text[m.end() :], re.IGNORECASE):
-            return parse(text[m.end() :], ctx)
+    return commands(text, ctx)
+
+
+def commands(text: str, ctx: NluContext) -> Parsed:
+    """A command in two parts is split once, never again inside a part."""
     whole = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if ctx.has_cart and (two := BOTH.match(whole)):
         first, second = _parse(two[1], ctx), _parse(two[2], ctx)
@@ -2743,6 +2783,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.wish_places = places_of(fold(text), queries)
     if intent.action == "info" and intent.budget_kzt and intent.people and not intent.inquiry:
         intent.action = "recommend"  # "is there food for two for 650?" asks for an offer, not for opening hours
+    if ctx.has_cart:
+        asked_only(text, intent)
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)

@@ -484,3 +484,31 @@ def test_an_address_keeps_every_part(said: str) -> None:
     saved = chat.state.slots.address or ""
     assert "Абая 10" in saved and "кв 16" in saved, saved
     assert [x.qty for x in chat.state.cart] == [2]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "а чикенбургер вкусный?",
+        "а том-ям острый?",
+        "а чиз рамен дешевле?",
+        "а в Нур-Сити вы возите?",
+        "а если самовывоз, то где забирать?",
+        "а курица там халяль?",
+        "сколько калорий в маргарите?",
+        "а сколько всего получается?",
+        "а что в айране?",
+    ],
+)
+def test_a_question_at_checkout_changes_nothing(question: str) -> None:
+    chat = ordered()
+    before = (chat.state.cart, chat.state.slots.model_dump())
+    reply = chat.say(question)
+    assert (chat.state.cart, chat.state.slots.model_dump()) == before, reply.text
+    assert reply.kind != "fallback", reply.text
+
+
+@pytest.mark.parametrize("word", ["не туда, ", "ошибся ", "квартира 1, "])
+def test_a_long_repeated_prefix_is_read_once(word: str) -> None:
+    chat = ordered()
+    chat.say(word * 400 + "Маресьева 21")
