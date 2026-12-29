@@ -953,3 +953,29 @@ def test_one_more_of_the_same_with_a_limit(said: str) -> None:
 def test_a_refused_payment_with_no_other_way_places_no_order(said: str) -> None:
     chat, text = after(TWO, said)
     assert not chat.orders, text
+
+
+def test_an_allergy_named_by_a_pronoun_takes_the_food_said_before() -> None:
+    chat, text = after(TWO, "а в сомяне есть яйца? у меня на них аллергия")
+    assert "яйца" in chat.state.slots.allergies, text
+
+
+def test_corn_is_an_allergen() -> None:
+    chat, text = after(TWO, "кукуруза и кунжут аллергия")
+    assert {"кукуруза", "кунжут"} <= set(chat.state.slots.allergies), text
+
+
+@pytest.mark.parametrize("said", ["а если добавить три колы?", "а если закажу ещё борщ, доставка будет бесплатная?"])
+def test_a_what_if_adds_nothing(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert [x.qty for x in chat.state.cart] == [2], text
+
+
+def test_half_an_hour_later_in_kazakh_keeps_the_payment() -> None:
+    chat, text = after(TWO, "жарты сагат кеш")
+    assert chat.state.slots.payment == "card", text
+
+
+def test_an_entrance_and_a_code_keep_the_street() -> None:
+    chat, _ = after(WOK, "подъезд 4 код 77")
+    assert "Молдагуловой 46" in (chat.state.slots.address or ""), chat.state.slots.address

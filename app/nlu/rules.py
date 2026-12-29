@@ -1198,6 +1198,8 @@ def allergy(s: str, record: Callable[[str, list[str]], None], intent: Intent, op
         if not found and dative:  # an unknown food: "кулпынайга аллергиям бар"
             found.append((dative[1], mention))
         s = mask(s, mention)
+        if not found and not intent.allergies and find(r"(?<!\w)на (?:них|него|нее|это)(?!\w)", s + " " + mention[0]):
+            found += [(m[0], m) for m in re.compile(r"\w+").finditer(s) if ingredient(m[0])]
         if not found and not intent.allergies:
             intent.allergies = [UNNAMED]
     elif not mention and (hurt := find(REACTION, s)):
@@ -1976,6 +1978,8 @@ INSIDE = re.compile(
 ADDRESS_WORDS = re.compile(
     r"(?i)(?<!\w)(?:дом|квартир\w*|кв|подъезд\w*|этаж\w*|домофон\w*|корпус\w*|перепутал\w*|опечатал\w*)(?!\w)"
 )
+# "а если добавить три колы?": the price is asked, nothing is ordered.
+HYPOTHETICAL = re.compile(r"(?i)^а если (?:я )?(?:(?:еще|ещё) )?(?:добав|закаж|заказ|взят|возьм)")
 # "еще один такой же, но максимум 8000": the command and the limit are read apart.
 SAME_WITHIN = re.compile(
     r"(?i)^(?P<same>(?:а )?(?:еще|ещё) (?:один|одну|одна) так\w* же),? (?:но )?(?:максимум|бюджет|не больше|не дороже|до) "
@@ -2117,6 +2121,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if ctx.has_cart and (m := SAME_WITHIN.match(text.strip())):
         text, limit = m["same"], int(m["limit"].replace(" ", ""))
     result = commands(text, ctx)
+    if ctx.has_cart and result.intent.action == "add" and HYPOTHETICAL.match(said.strip()):
+        result.intent.what_if, result.intent.additive = True, True
     if limit:
         result.intent.budget_kzt, result.intent.budget_scope = limit, "total"
     if ctx.has_cart and (ADDRESS_WORDS.search(text) or HOUR_CORRECTED.search(text)) and not result.intent.dish_query:
@@ -2508,6 +2514,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
     elif m := find(CITY, s):
         intent.zone = intent.zone or "city"
         s = mask(s, m)
+    if later := find(r"(?<!\w)сагат кеш(?!\w)", s):
+        s = mask(s, later)
     if negative := find(r"не (?:по )?(?:" + PAYMENT + r")|(?:" + PAYMENT + r") (?:не буд\w*|емес)", s):
         s = mask(s, negative)
     if m := find(PAYMENT, s):
