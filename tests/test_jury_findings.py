@@ -1256,3 +1256,13 @@ def test_kazakh_not_eating_spicy(said: str) -> None:
 def test_cancelling_one_dish_keeps_the_order() -> None:
     chat, text = after(("донер микс", "да"), "отмена айрана")
     assert [n for n, _ in names(chat)] == ["Донер микс"], text
+
+
+def test_the_refused_evening_hour_is_not_turned_into_morning() -> None:
+    chat, text = after(TWO, "не к восьми вечера, а к девяти")
+    assert chat.state.slots.time and chat.state.slots.time.at == "21:00", text
+
+
+def test_a_bare_number_with_a_mark_is_not_a_count_of_guests() -> None:
+    chat, text = after(TWO, "а на 8?")
+    assert chat.state.slots.people is None, text

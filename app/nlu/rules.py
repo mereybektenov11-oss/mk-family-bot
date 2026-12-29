@@ -2015,7 +2015,7 @@ REFUSAL_WORDS = frozenset(
 )
 # A message that is only a way of paying, of getting the food or an hour, with "а" and a mark.
 SLOT_ONLY = re.compile(
-    r"^а (?:тогда |лучше |если )?(?:наличны\w*|налом|картой|каспи|переводом|самовывоз\w*|доставк\w*|(?:на|к|в) [\d:.]+)\s*\?*$"
+    r"^а (?:тогда |лучше |если )?(?:наличны\w*|налом|картой|каспи|переводом|самовывоз\w*|доставк\w*|(?:к|в) [\d:.]+|на \d{1,2}[:.]\d\d)\s*\?*$"
 )
 # The offered dish named only to be refused.
 UPSELL_REFUSED = re.compile(

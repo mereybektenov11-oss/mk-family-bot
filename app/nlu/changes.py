@@ -26,6 +26,8 @@ def _after(m: re.Match[str]) -> int:
 
 
 _PLAIN = [
+    # "не к восьми вечера, а к девяти": the second hour is of the same evening.
+    (r"(?i)\bне (?:к|в) [\w:.]+ вечера,? а ((?:к|в) [а-яё]+)(?! вечера| утра)(?![а-яё])", r"\1 вечера"),
     *(
         (rf"(?i)\b{word} (?=тысяч)", f"{number} ")
         for word, number in (
