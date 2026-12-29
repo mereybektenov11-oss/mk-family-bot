@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from app import engine, memory, nlu, replies, voice
+from app import assistant, engine, memory, nlu, replies, voice
 from app.domain import CartLine, Channel, Intent, Reply, SessionState, StepResult
 from app.llm.errors import LLMTransientError
 from app.menu import Menu
@@ -78,6 +78,21 @@ class Meter:
             return intent
         self.counts["skipped"] += 1
         raise LLMTransientError("Out of free calls")
+
+    async def converse(self, text: str, context: str) -> assistant.Chat | None:
+        """A free answer. It leaves the reserve for messages that have to be understood."""
+        for n, (provider, _) in enumerate(self.models):
+            if not isinstance(provider, assistant.Talker) or not self._take(n, True):
+                continue
+            self.counts["calls"] += 1
+            try:
+                async with asyncio.timeout(10):
+                    return await provider.converse(text, context)
+            except LLMTransientError as exc:
+                if str(exc) == "429":
+                    self.closed[n] = self.clock() + (exc.retry_after or 30)
+                self.counts["failed"] += 1
+        return None
 
     def take_mood(self) -> bool:
         """A mood is a pleasantry: it may use half of the calls of the last model, never those of the first."""
@@ -161,6 +176,26 @@ class Bot:
         """Some replies start with something more important, a call for them would be wasted."""
         probe = reply.model_copy(update={"data": reply.data | {"lead": "\x00"}})
         return "\x00" in replies.render(probe)
+
+    async def _talk(
+        self, text: str, ctx: NluContext, intent: Intent, state: SessionState, result: StepResult
+    ) -> Reply | None:
+        """The model's own answer to a question. None: the engine's reply stands."""
+        if self.provider is None or not assistant.wanted(text, intent, state, result.state):
+            return None
+        # A question asked instead of the address holds no address, unless it looks like one by itself.
+        beside = ctx.model_copy(update={"pending": []}) if assistant.asks(text) else ctx
+        if nlu.private(text, beside, intent if beside is ctx else Intent()):
+            return None
+        try:
+            chat = await self.provider.converse(text, assistant.context(self.menu, state))
+        except Exception as exc:
+            logging.getLogger(__name__).warning("No talk: %s", type(exc).__name__)
+            return None
+        if chat is None:
+            return None
+        buttons = result.reply.buttons if result.state.pending == state.pending else []
+        return assistant.reply(self.menu, state, intent.lang, chat, buttons)
 
     async def _memory(
         self,
@@ -258,7 +293,11 @@ class Bot:
             ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
-                if unknown or (code and not rest) or ask in ("code", "recall", "forget"):
+                if rest and assistant.rude(rest):
+                    polite = Reply(kind="info", lang=state.lang, text=assistant.POLITE[state.lang])
+                    result = StepResult(state=state, reply=polite)
+                    intent = None
+                elif unknown or (code and not rest) or ask in ("code", "recall", "forget"):
                     result = await self._memory(state, profile, ask, unknown, channel, now)
                     profile = await asyncio.to_thread(self.store.load_guest, result.state.guest or "")
                     intent = None
@@ -269,10 +308,16 @@ class Bot:
                     intent = await nlu.understand(rest, ctx, self.provider)
                     lang, diet, named = intent.lang, intent.vegetarian, intent.allergies
                     result = engine.step(self.menu, state, intent, now)
+                    if answer := await self._talk(rest, ctx, intent, state, result):
+                        result = StepResult(state=state.model_copy(deep=True), reply=answer)
+                        diet, named = None, []
                 if intent and not nlu.private(rest, ctx, intent):
                     result.state.recent = [*result.state.recent, rest[:200]][-2:]
-                    if "address" not in state.pending and not intent.address:
+                    spoke = result.reply.data.get("chat")
+                    if not spoke and "address" not in state.pending and not intent.address:
                         await self._add_lead(result.reply, rest, result.state)
+                    if intent.action == "greet" and self.provider:
+                        assistant.greeting(self.menu, result.state, result.reply)
                     if (
                         intent
                         and intent.action == "greet"

@@ -1,0 +1,96 @@
+"""Free answers about food: the model talks, the menu gives names and prices, the order never changes."""
+
+import asyncio
+from datetime import datetime
+
+import pytest
+
+from app import assistant
+from app.domain import TZ, Intent, Reply
+from app.menu import load_menu
+from app.nlu import NluContext
+from app.service import Bot
+from app.store import Store
+
+NOW = datetime(2026, 12, 29, 15, 0, tzinfo=TZ)
+
+
+class Talking:
+    def __init__(self, answer: assistant.Chat | Exception | None = None, action: str = "answer") -> None:
+        self.answer = answer
+        self.action = action
+        self.asked: list[str] = []
+
+    async def extract(self, text: str, ctx: NluContext) -> Intent:
+        return Intent.model_validate({"action": self.action})
+
+    async def converse(self, text: str, context: str) -> assistant.Chat:
+        self.asked.append(text)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        assert self.answer is not None
+        return self.answer
+
+
+def talk(provider: Talking, *texts: str) -> tuple[list[Reply], Store]:
+    store = Store("sqlite://")
+    bot = Bot(load_menu(), store, provider)
+
+    async def run() -> list[Reply]:
+        replies = [await bot.handle_message("web", "web:a", text, NOW) for text in texts]
+        return [reply for reply in replies if reply]
+
+    return asyncio.run(run()), store
+
+
+def chat(reply: str = "Вот он.", *dishes: str, topic: str = "talk") -> assistant.Chat:
+    return assistant.Chat.model_validate({"topic": topic, "reply": reply, "dishes": list(dishes)})
+
+
+def test_a_price_question_is_answered_from_the_menu_and_orders_nothing() -> None:
+    item = load_menu().get("MK001")
+    replies, store = talk(Talking(chat("Конечно, вот цена.", item.id)), "а один такой почём?")
+    assert replies[0].text.startswith("Конечно, вот цена.")
+    assert item.name in replies[0].text
+    assert replies[0].lines[0].unit_price == item.price_kzt
+    state = store.load_state("web:a")
+    assert state and not state.cart
+
+
+@pytest.mark.parametrize("answer", [chat("Стоит 500 тенге."), RuntimeError("down"), chat(topic="order")])
+def test_a_written_price_a_failure_or_an_order_keeps_the_usual_reply(answer: assistant.Chat | Exception) -> None:
+    replies, _ = talk(Talking(answer), "что лучше?")
+    assert "500" not in replies[0].text
+    assert not replies[0].data.get("chat")
+
+
+@pytest.mark.parametrize("text", ["иди нахуй", "вы там охуели", "что за хуйня, бля", "котакбас"])
+def test_swearing_gets_a_polite_request_without_the_model(text: str) -> None:
+    provider = Talking()
+    replies, _ = talk(provider, text)
+    assert replies[0].text == assistant.POLITE["ru"]
+    assert not provider.asked
+
+
+@pytest.mark.parametrize("text", ["хлеба дайте", "что за блюдо?", "не употребляю", "оскорбляете", "застрахуйте"])
+def test_ordinary_words_are_not_swearing(text: str) -> None:
+    assert not assistant.rude(text)
+
+
+@pytest.mark.parametrize("text", ["а сколько стоит тонер?", "что к нему взять попить"])
+def test_questions_without_a_known_dish_reach_the_model(text: str) -> None:
+    provider = Talking(chat(), action="info" if "стоит" in text else "answer")
+    talk(provider, "1 донер из курицы", text)
+    assert provider.asked == [text]
+
+
+def test_an_address_never_reaches_the_talking_model() -> None:
+    provider = Talking(chat())
+    talk(provider, "сколько ехать на Абая 15?")
+    assert not provider.asked
+
+
+def test_a_greeting_suggests_dishes_to_tap() -> None:
+    replies, _ = talk(Talking(action="greet"), "привет")
+    assert len(replies[0].lines) == 3
+    assert [button.id for button in replies[0].buttons] == [line.name for line in replies[0].lines]
