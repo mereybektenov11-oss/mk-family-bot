@@ -1240,3 +1240,19 @@ def test_an_edit_that_changed_nothing_says_so() -> None:
     assert "Заказ не менял" in after(TWO, "дом 35, квартира та же")[1]
     assert "Заказ не менял" in after(TWO, "квартиру исправьте: 16")[1]
     assert "Заказ не менял" not in after(TWO, "да")[1]
+
+
+def test_a_budget_said_in_words_is_a_budget() -> None:
+    chat, text = after((), "нас четверо хотим азиатское до пяти тысяч")
+    assert chat.state.slots.budget_total == 5000, text
+
+
+@pytest.mark.parametrize("said", ["биз ушеумиз острое жемеймиз 12 мынга", "ащы жемейміз үшеуміз 12000 теңге"])
+def test_kazakh_not_eating_spicy(said: str) -> None:
+    chat, text = after((), said)
+    assert chat.state.slots.spicy == "no", text
+
+
+def test_cancelling_one_dish_keeps_the_order() -> None:
+    chat, text = after(("донер микс", "да"), "отмена айрана")
+    assert [n for n, _ in names(chat)] == ["Донер микс"], text

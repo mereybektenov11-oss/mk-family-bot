@@ -1333,10 +1333,7 @@ ABSENT_FOOD = (
 
 
 def diet(s: str, intent: Intent, open_question: bool = False) -> str:
-    if m := find(
-        NOT_SPICY,
-        s,
-    ):
+    if m := find(NOT_SPICY + r"|(?:остр\w*|ащы)\w* (?:\w+ )?жемей\w*", s):
         intent.spicy = "no"
         s = mask(s, m)
     elif m := find(r"остр\w*|ащы|спайси", s):
