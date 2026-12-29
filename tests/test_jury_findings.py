@@ -1052,7 +1052,7 @@ def test_two_portions_are_taken_off_in_kazakh() -> None:
     ],
 )
 def test_hours_and_minutes_add_up(said: str, at: str) -> None:
-    chat, text = after(("донер микс", "нет"), said)
+    _, text = after(("донер микс", "нет"), said)
     assert f"в {at}" in text, text
 
 
@@ -1073,3 +1073,12 @@ def test_corn_is_found_in_the_menu_by_any_form() -> None:
     for item in menu().items:
         if "кукурузн" in f"{item.name} {item.composition} {item.description}".lower():
             assert menu().mentions(item, "кукуруза"), item.name
+
+
+@pytest.mark.parametrize(
+    "said", ["мне только плов, без сыра", "только плов, без орехов", "не ем мясо, а рыбу", "не ем свинину, а курицу"]
+)
+def test_an_ingredient_is_never_read_as_a_dish_to_swap(said: str) -> None:
+    from app.nlu import changes
+
+    assert changes.plain(said, True) == said

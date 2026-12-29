@@ -1,6 +1,7 @@
 """Changes of an agreed order said in passing, rewritten into the plain commands the readers know."""
 
 import re
+from collections.abc import Callable
 
 from app.nlu import lexicon as lex
 
@@ -52,10 +53,25 @@ _PLAIN = [
     (r"(?i)^(?:один|одну|одно) (?:уберите|убери)(?: (?:пожалуйста|плиз))?[.!]?$", "убери один"),
     (r"(?i)^(?:уберите|убери) (?:пожалуйста|плиз) (один|одну|одно)[.!]?$", "убери один"),
 ]
-_CART = [
+
+
+def _if_dishes(command: str) -> Callable[[re.Match[str]], str]:
+    """Both things named are dishes. "без сыра" and "не ем мясо, а рыбу" stay as said: they are about food limits."""
+
+    def rewrite(m: re.Match[str]) -> str:
+        for thing in (m["a"], m["b"]):
+            first = thing.split()[0].lower()
+            if not lex.dish_word(first) or any(re.fullmatch(p, first) for p in lex.INGREDIENTS.values()):
+                return m[0]
+        return m.expand(command)
+
+    return rewrite
+
+
+_CART: list[tuple[str, str | Callable[[re.Match[str]], str]]] = [
     (rf"(?i)^(?:отмените|уберите|убери) ({_THING}), ({_THING}) оставь(?:те)?[.!]?$", r"убери \1"),
-    (rf"(?i)^(?:мне )?только ({_THING}), без ({_THING})[.!]?$", r"убери \2"),
-    (rf"(?i)^не (?!в |к |на )({_THING}), а ({_THING})[.!]?$", r"замени \1 на \2"),
+    (rf"(?i)^(?:мне )?только (?P<a>{_THING}), без (?P<b>{_THING})[.!]?$", _if_dishes(r"убери \g<b>")),
+    (rf"(?i)^не (?!в |к |на )(?P<a>{_THING}), а (?P<b>{_THING})[.!]?$", _if_dishes(r"замени \g<a> на \g<b>")),
     (rf"(?i)^(?:а )?(?:давай(?:те)? )?(?:лучше )?({_N}) вместо {_GEN}[.!]?$", r"сделайте \1"),
     (rf"(?i)^(?:а )?давай(?:те)? лучше ({_N})[.!]?$", r"сделайте \1"),
     (
@@ -97,8 +113,8 @@ def _rewritten(text: str, has_cart: bool) -> str:
         return f"сделайте {number}"
     if not has_cart:
         return text
-    for pattern, new in _CART:
-        changed = re.sub(pattern, new, text.strip())
+    for pattern, replacement in _CART:
+        changed: str = re.sub(pattern, replacement, text.strip())
         # Only a dish may be swapped or taken out: "доставку вместо самовывоза" is not about the cart.
         if changed != text.strip() and (changed.startswith("сделайте") or _dishes(changed)):
             return changed
