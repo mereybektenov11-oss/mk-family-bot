@@ -132,3 +132,78 @@ def test_one_more_dish_said_while_choosing_is_still_one_more() -> None:
     chat.say("кеспе керек")
     chat.say("и ещё манты с тыквой")
     assert chat.state.pending == ["dish_choice"]
+
+
+TAKSIM = ("3 дурума из говядины, 2 айрана и картофель фри в Taksim", "самовывоз, в 17:00", "нет аллергии", "наличными")
+DURUM, AYRAN, FRIES = "MK017", "MK044", "MK039"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("айран уберите, только дурум и фри", {DURUM: 3, FRIES: 1}),
+        ("оставьте только дурум и айран, фри уберите", {DURUM: 3, AYRAN: 2}),
+        ("дурум и айран оставьте, фри уберите", {DURUM: 3, AYRAN: 2}),
+        ("айран алып тастаңыз, тек дурум мен фри қалсын", {DURUM: 3, FRIES: 1}),
+        ("уберите всё, оставьте только дурум и фри", {DURUM: 3, FRIES: 1}),
+        ("уберите айран и фри, оставьте дурум", {DURUM: 3}),
+        ("айран и фри уберите", {DURUM: 3}),
+        ("уберите всё, оставьте только 2 дурума", {DURUM: 3, AYRAN: 2, FRIES: 1}),
+    ],
+)
+def test_two_dishes_that_stay_both_stay(text: str, expected: dict[str, int]) -> None:
+    """The last one is not plain (portions of what stays): nothing changes and the guest is asked again."""
+    chat = Chat()
+    for said in TAKSIM:
+        chat.say(said)
+    chat.say(text)
+    assert cart(chat) == expected
+    assert chat.state.pending == ["confirm"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "доставку отмените и заказ тоже",
+        "заказ на доставку отмените",
+        "доставку отмените, заказ не нужен",
+        "доставка отменяется, мы уже поели",
+        "доставка отмените всё",
+        "доставку отмените, сами поедим дома",
+    ],
+)
+def test_a_cancel_that_mentions_the_delivery_never_becomes_an_order(text: str) -> None:
+    chat = Chat()
+    for said in ("2 донера из курицы таксим", "самовывоз, в 17:00", "нет аллергии", "наличными"):
+        chat.say(said)
+    chat.say(text)
+    assert chat.say("да").kind != "confirmed"
+
+
+@pytest.mark.parametrize("text", ["доставка отменена?", "курьер отменил?", "если доставка отменится, деньги вернете?"])
+def test_a_question_about_the_delivery_changes_nothing(text: str) -> None:
+    chat = Chat()
+    for said in ("донер из курицы", "1", "доставка"):
+        chat.say(said)
+    chat.say(text)
+    assert chat.state.slots.fulfilment == "delivery"
+
+
+@pytest.mark.parametrize("text", ["позднее", "к полудню", "кейінірек", "после работы", "к чтырем"])
+def test_a_time_only_the_model_understands_is_taken(text: str) -> None:
+    chat = Chat()
+    for said in ("шашлык из курицы 5 штук", "нет", "самовывоз, в 17:00", "наличными"):
+        chat.say(said)
+    heard(chat, text, Says(action="answer", time={"at": "18:30"}))
+    assert chat.state.slots.time and chat.state.slots.time.at == "18:30"
+
+
+@pytest.mark.parametrize(
+    ("text", "portions"),
+    [("Шашлык из курицы только один", 1), ("из курицы, но один", 1), ("шашлык из курицы", 2)],
+)
+def test_one_said_at_the_choice_replaces_the_number_before(text: str, portions: int) -> None:
+    chat = Chat()
+    chat.say("2 шашлыка")
+    heard(chat, text, Says(action="add", dish_query="шашлык из курицы", quantity=1))
+    assert cart(chat) == {"MK319": portions}

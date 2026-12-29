@@ -1252,26 +1252,48 @@ NOT_NAMED = (
 FREE = r"(?:нет|жок|можно|болады)"
 
 
+GOES = r"(?:убер|убир|убра|вычерк)\w*|алып таста\w*|не (?:надо|нуж\w+)|керек емес"
+STAYS = r"не трог\w*|остав\w*|остан\w*|калсын|калдыр\w*"
+
+
 def left_in(said: str, intent: Intent) -> None:
-    """ "кебаб уберите, только роллы": what stays is not taken out together with what goes."""
+    """ "кебаб уберите, только роллы": what stays is not taken out together with what goes.
+
+    Every part of the message says of its dishes that they go or that they stay. When that is not plain for each dish,
+    or only some portions stay, the order is not changed and the guest is asked again."""
+    parts = re.split(r"[,.;:!]+| (?:а|но) | и (?=(?:только|тек|остав|убер|убир|убра))", said)
+    marks: list[str | None] = []
+    for part in parts:
+        goes, stays = re.search(rf"\b(?:{GOES})", part), re.search(rf"\b(?:{STAYS})", part)
+        only = re.search(r"\b(?:только|лишь|тек|гана)\b", part)
+        marks.append("unclear" if goes and stays else "goes" if goes else "stays" if stays or only else None)
+    for n, mark in enumerate(marks):  # "дурум, фри оставьте": a part without a verb belongs to its neighbour
+        if mark is None and parts[n].strip():
+            marks[n] = marks[n - 1] if n and marks[n - 1] else next((m for m in marks[n:] if m), None)
+    if "stays" not in marks and "unclear" not in marks:
+        return
     wishes = [DishWish(query=intent.dish_query or "", quantity=intent.quantity), *intent.also]
-    stays = [
-        re.search(
-            rf"(?:^|[,.;:!-] *|\b(?:а|и|но) )(?:(?:а|и|но|пусть) )*(?:только|лишь|остав(?:ь|ьте|ляем|им)(?: только)?"
-            rf"|останутся(?: только)?) (?:\d+ |\w+ )?{re.escape(fold(wish.query))}(?!\w)",
-            said,
-        )
-        or re.search(rf"(?<!\w){re.escape(fold(wish.query))} (?:остав(?:ь|ьте|ляем|им)|пусть останется|калсын)\b", said)
+    found = [
+        {marks[n] for n, part in enumerate(parts) if re.search(rf"(?<!\w){re.escape(fold(wish.query))}(?!\w)", part)}
         for wish in wishes
     ]
-    if any(stay and wish.quantity for wish, stay in zip(wishes, stays, strict=True)):
-        return  # "оставьте один ролл" is a number of portions
-    gone = [wish for wish, stay in zip(wishes, stays, strict=True) if not stay]
-    if not gone and intent.keep_only:
-        intent.action = "add"  # "уберите всё, оставьте только роллы": the dish named stays, the rest goes
-    if gone and len(gone) < len(wishes):
+    if found and all(where == {"goes"} for where in found) and "unclear" not in marks:
+        return
+    sure = all(where in ({"goes"}, {"stays"}) for where in found)
+    portions = any("stays" in where and wish.quantity for wish, where in zip(wishes, found, strict=True))
+    gone = [wish for wish, where in zip(wishes, found, strict=True) if where == {"goes"}]
+    everything = any(
+        mark == "goes" and re.search(r"\b(?:все|остальн\w*|барин|калган\w*)\b", part)
+        for part, mark in zip(parts, marks, strict=True)
+    )
+    if sure and not portions and gone and not everything:
         intent.dish_query, intent.quantity, intent.also = gone[0].query, gone[0].quantity, gone[1:]
         intent.keep_only = False  # what goes is named, nothing else is taken out
+    elif sure and not portions and not gone and everything:
+        intent.action, intent.keep_only = "add", True  # "уберите всё, оставьте роллы"
+    else:
+        intent.action, intent.dish_query, intent.quantity, intent.also = "unknown", None, None, []
+        intent.keep_only = False
 
 
 def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
@@ -2444,10 +2466,15 @@ def read(text: str, ctx: NluContext) -> Parsed:
         commands.add("recommend")
     if (
         ctx.has_cart
-        and find(
-            r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*"
-            r"|(?:курьер|доставк)\w* (?:(?:тогда|пожалуйста|лучше|можно|надо|нужно|хочу) )?отмен\w*",
-            s,
+        and (
+            find(r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*", s)
+            or (
+                # "доставку отмените, мы сами заберём": only beside plain words about a pickup.
+                find(r"(?:курьер|доставк)\w* (?:(?:тогда|пожалуйста|лучше) )?отмен\w*", s)
+                and find(r"(?:забер[уеё]|подъед|подойд|приед|прид[уеё]|заед[уе]|зайд)\w*|самовывоз\w*", s)
+                and not find(r"заказ\w*|тапсырыс\w*|вс[её]|ничего|передумал\w*|поели|если|не отмен\w*", s)
+                and "?" not in text
+            )
         )
         and not find(r"отмен\w* (?:весь )?заказ", s)
     ):
