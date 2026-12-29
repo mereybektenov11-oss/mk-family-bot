@@ -17,6 +17,7 @@ from app.domain import CartLine, Channel, Intent, Reply, SessionState, StepResul
 from app.llm.errors import LLMTransientError
 from app.menu import Menu
 from app.nlu import IntentProvider, NluContext
+from app.nlu.rules import parse
 from app.store import Store
 
 LEAD_TIMEOUT = 2.0  # seconds; a guest should not wait long for a pleasantry
@@ -181,11 +182,9 @@ class Bot:
         self, text: str, ctx: NluContext, intent: Intent, state: SessionState, result: StepResult
     ) -> Reply | None:
         """The model's own answer to a question. None: the engine's reply stands."""
-        if self.provider is None or not assistant.wanted(text, intent, state, result.state):
+        if self.provider is None or result.order or not assistant.wanted(text, intent, state, result.state):
             return None
-        # A question asked instead of the address holds no address, unless it looks like one by itself.
-        beside = ctx.model_copy(update={"pending": []}) if assistant.asks(text) else ctx
-        if nlu.private(text, beside, intent if beside is ctx else Intent()):
+        if nlu.private(text, ctx, intent):
             return None
         try:
             chat = await self.provider.converse(text, assistant.context(self.menu, state))
@@ -293,7 +292,8 @@ class Bot:
             ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
-                if rest and assistant.rude(rest):
+                if rest and assistant.rude(rest) and assistant.only_rude(rest, parse(rest, ctx).intent):
+                    state.offered_address = None
                     polite = Reply(kind="info", lang=state.lang, text=assistant.POLITE[state.lang])
                     result = StepResult(state=state, reply=polite)
                     intent = None
@@ -309,7 +309,9 @@ class Bot:
                     lang, diet, named = intent.lang, intent.vegetarian, intent.allergies
                     result = engine.step(self.menu, state, intent, now)
                     if answer := await self._talk(rest, ctx, intent, state, result):
-                        result = StepResult(state=state.model_copy(deep=True), reply=answer)
+                        kept = state.model_copy(deep=True)
+                        kept.offered_address = None  # this reply names no address
+                        result = StepResult(state=kept, reply=answer)
                         diet, named = None, []
                 if intent and not nlu.private(rest, ctx, intent):
                     result.state.recent = [*result.state.recent, rest[:200]][-2:]

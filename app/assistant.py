@@ -51,6 +51,9 @@ _ASKS = re.compile(
 _OWN_ACTIONS = (
     "manipulation", "operator", "cancel", "remove", "restaurants", "halal", "identity", "thanks", "greet", "off_topic",
 )  # fmt: skip
+# "сколько стоит донер?" orders nothing, "добавьте колу, сколько будет?" does.
+_PRICE = re.compile(r"сколько стоит|сколько стоят|поч[её]м|\bцена\b|какая цена|қанша тұрады|бағасы", re.I)
+_ORDERS = re.compile(r"добав|можно|давай|хочу|закаж|оформ|возьм|беру|қос|алайын|берің", re.I)
 # Hours, addresses and delivery terms are facts of the engine.
 _FACTS = re.compile(r"доставк|жеткізу|работа|открыт|закрыт|адрес|\bгде\b|до скольки|во сколько|қайда|қашан", re.I)
 _HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
@@ -65,16 +68,42 @@ def asks(text: str) -> bool:
     return bool(_ASKS.search(text))
 
 
+# What a message says about the order besides its words: such a message is the engine's.
+_DETAILS = {
+    "allergies", "allergy_doubt", "not_allergic", "exclude", "vegetarian", "spicy", "remark", "address",
+    "had_address", "parts", "house", "then", "payment", "time", "fulfilment", "zone", "people", "children",
+    "budget_kzt", "change", "consent",
+}  # fmt: skip
+
+
+def detailed(intent: Intent) -> bool:
+    return bool(_DETAILS & intent.model_dump(exclude_defaults=True, exclude=set()).keys()) or any(
+        getattr(intent, name) for name in ("remark", "had_address", "parts", "house", "then", "not_allergic")
+    )
+
+
+def only_rude(text: str, intent: Intent) -> bool:
+    """Swearing with nothing to do in it: "отмените, бля" or "у меня аллергия, сука" are still obeyed."""
+    return (
+        rude(text)
+        and intent.action in ("unknown", "off_topic", "answer", "greet")
+        and not (detailed(intent) or intent.dish_query or intent.yes_no)
+    )
+
+
 def wanted(text: str, intent: Intent, before: SessionState, after: SessionState) -> bool:
     """A question, or a message the engine could do nothing with."""
     if intent.action in _OWN_ACTIONS or intent.inquiry in _OWN_INQUIRIES or intent.numbered:
         return False
-    if (
-        intent.allergies
-        or "allergy" in before.pending
-        or (intent.action == "info" and not intent.dish_query and _FACTS.search(text))
-    ):
+    if detailed(intent) or "allergy" in before.pending or {"zone", "address"} & set(before.pending):
         return False
+    if intent.action == "info" and not intent.dish_query and _FACTS.search(text):
+        return False
+    if intent.action == "checkout":
+        return False
+    only_price = bool(_PRICE.search(text)) and not _ORDERS.search(text)
+    if (before.cart, before.later) != (after.cart, after.later) and not only_price:
+        return False  # the engine has done what was asked: its change is not undone by a free answer
     if asks(text):
         return True
     same = (before.cart, before.later, before.slots, before.options, before.stage) == (
@@ -120,6 +149,8 @@ def reply(menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list
     if chat.topic == "off_topic":
         return Reply(kind="info", lang=lang, text=ONLY_FOOD[lang], data={"chat": True}, buttons=buttons)
     said = _HELLO.sub("", chat.reply.strip())  # the talk is already open
+    if state.pending:  # a "да" answers the bot's own question, never one of the model's
+        said = re.sub(r"[^.!?\n]*\?", "", said).strip()
     if not said or re.search(r"\d{3}|\d\s\d{3}|₸|тенге|теңге", said):  # prices come from the menu only
         return None
     known = {item.id for item in menu.items if planner.allowed(menu, item, state.slots)}

@@ -90,6 +90,42 @@ def test_an_address_never_reaches_the_talking_model() -> None:
     assert not provider.asked
 
 
+@pytest.mark.parametrize("text", ["отмените заказ, бля", "у меня аллергия на орехи, сука"])
+def test_swearing_with_a_request_is_still_obeyed(text: str) -> None:
+    replies, _ = talk(Talking(chat()), "1 донер из курицы", text)
+    assert replies[1].text != assistant.POLITE["ru"]
+
+
+def test_a_question_of_the_model_cannot_take_a_yes() -> None:
+    replies, store = talk(Talking(chat("Он сытный. Добавить айран?")), "1 донер из курицы", "он сытный?")
+    assert replies[1].data.get("chat")
+    assert "Добавить айран" not in replies[1].text
+    state = store.load_state("web:a")
+    assert state and state.pending
+
+
+def test_a_diet_said_in_a_question_is_kept() -> None:
+    provider = Talking(chat())
+    _, store = talk(provider, "что есть без лука?")
+    state = store.load_state("web:a")
+    assert state and state.slots.exclude and not provider.asked
+
+
+@pytest.mark.parametrize("text", ["можно ещё колу?", "добавьте 2 колы, сколько будет?", "лучше 2 донера"])
+def test_an_order_worded_as_a_question_is_not_lost(text: str) -> None:
+    provider = Talking(chat())
+    _, store = talk(provider, "1 донер из курицы", text)
+    state = store.load_state("web:a")
+    assert state and sum(line.qty for line in [*state.cart, *state.later]) > 1
+    assert not provider.asked
+
+
+def test_nothing_goes_to_the_talking_model_while_the_address_is_asked() -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", "нет", "доставка", "у мамы на жилгородке, что еще надо?")
+    assert not any("жилгородке" in text for text in provider.asked)
+
+
 def test_a_greeting_suggests_dishes_to_tap() -> None:
     replies, _ = talk(Talking(action="greet"), "привет")
     assert len(replies[0].lines) == 3
