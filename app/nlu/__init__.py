@@ -202,7 +202,7 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
 
     asked = ctx.pending[0] if ctx.pending else ""
     if model.yes_no == "no":
-        return asked in ("upsell", "proposal", "dish_choice", "switch_restaurant", "confirm")
+        return asked in ("upsell", "proposal", "dish_choice", "switch_restaurant", "confirm", "cancel_order")
     if asked not in ("upsell", "confirm"):
         return False
     said = (model.model_dump(exclude_defaults=True).keys() | base.model_dump(exclude_defaults=True).keys()) - {

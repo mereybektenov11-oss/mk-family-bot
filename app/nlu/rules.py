@@ -1868,6 +1868,14 @@ def read(text: str, ctx: NluContext) -> Parsed:
     if cancelling and not (ctx.pending == ["upsell"] and find(r"алмай\w*", s) and not find(r"заказ\w*|тапсырыс\w*", s)):
         commands.add("cancel")
         intent.yes_no = None
+    # The whole message refuses the order: "отказываюсь от колы" is about a dish and stays out.
+    if re.fullmatch(
+        r"(?:нет[, ]{1,3})?(?:(?:я|мы) )?(?:отказыва(?:юсь|емся)(?: от (?:этого |своего )?заказа)?"
+        r"|(?:(?:мне|нам) )?не (?:нужно|нужен|надо) (?:этот |этого )?заказ(?:а|ывать)?)(?:,? спасибо)?",
+        short,
+    ):
+        commands.add("cancel")
+        intent.yes_no = None
     if find(r"бас тарт(?:а\w*|ты\w*|у\w*)|отбой|отменя\w*|заказыва\w* не буд\w*", s):
         commands.add("cancel")
         intent.yes_no = None
@@ -1876,6 +1884,21 @@ def read(text: str, ctx: NluContext) -> Parsed:
         s,
     ):
         commands.discard("cancel")
+    if ctx.pending == ["cancel_order"]:
+        reply_text = fold(text).strip(" .!?")  # the raw reply: "не отменяйте" is masked in `s`
+        if re.fullmatch(r"(?:(?:да|ага|иа)[, ]{1,3})?(?:да|ага|иа|конечно|отменяй(?:те)?|болдырманыз)", reply_text):
+            commands.add("cancel")
+            intent.yes_no = None
+        elif re.fullmatch(
+            r"(?:нет[, ]{1,3})?(?:не (?:(?:надо|нужно) )?отмен\w*|оставь(?:те)?(?: заказ)?|калдыр\w*)", reply_text
+        ):
+            commands.discard("cancel")
+            intent.yes_no = "no"
+        elif re.fullmatch(r"ок|окей|хорошо|ладно|давай(?:те)?|угу", reply_text):
+            intent.yes_no = None  # neither yes nor no to "cancel the order?": ask again
+    # "Больше ничего" closes the choice of dishes, it does not refuse the order.
+    if ctx.pending == ["fulfilment"] and find(r"больше ничего|это все|хватит|достаточно|болды|^(?:нет[, ]+)?все$", short):
+        intent.yes_no = None
     if find(r"выбира\w*|подберите|соберите", s) and find(r"сам[иа]?|не хочу", s):
         commands.add("recommend")
     if (

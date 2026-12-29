@@ -38,6 +38,7 @@ CHOICES: dict[Pending, tuple[Choice, ...]] = {
     ),
     "upsell": (("да", "Да", "Иә"), ("нет", "Нет", "Жоқ")),
     "switch_restaurant": (("да", "Да", "Иә"), ("нет", "Нет", "Жоқ")),
+    "cancel_order": (("да", "Да", "Иә"), ("нет", "Нет", "Жоқ")),
 }
 # The last step is a word on purpose: a second tap on the previous number must not place the order.
 # Asked in this order while the order is still empty.

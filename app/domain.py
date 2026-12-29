@@ -36,7 +36,7 @@ Protein = Literal["meat", "fish", "none", "unknown"]
 Slot = Literal["people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment"]
 Pending = Literal[
     "people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment",
-    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy",
+    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy", "cancel_order",
 ]  # fmt: skip
 """What the bot asked last. NLU uses it to read short answers such as "2", "жок", "первый"."""
 Stage = Literal["collecting", "proposed", "upsell", "details", "quote", "confirmed", "handed_off", "cancelled"]

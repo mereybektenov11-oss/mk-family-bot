@@ -504,7 +504,7 @@ class _Turn:
                 r.data["consent"] = True
             elif not (r.options and pending in ("proposal", "dish_choice")):
                 r.data["steps"] = [kk if s.lang == "kk" else ru for _, ru, kk in CHOICES.get(s.pending[0], ())]
-        if pending in ("confirm", "switch_restaurant", "upsell", "proposal", "dish_choice"):
+        if pending in ("confirm", "switch_restaurant", "upsell", "proposal", "dish_choice", "cancel_order"):
             if pending in ("proposal", "dish_choice") and len(s.options) > 1:
                 choices = [(str(k), str(k), str(k)) for k in range(1, len(s.options) + 1)]
             else:
@@ -1186,6 +1186,19 @@ class _Turn:
                 if not s.pending and not s.cart and s.stage == "collecting":
                     s.pending = list(r.questions)
             return self.finish("info")
+        # Only the rules turn a direct "да" into a cancellation: "оформляй" is a yes too and keeps the cart.
+        if s.pending == ["cancel_order"] and a != "cancel" and i.yes_no:
+            s.pending = []
+            return self.details()
+        # A bare "no" to "delivery or pickup?" may mean the whole order: ask before the cart is lost.
+        elif (
+            s.pending == ["fulfilment"]
+            and i.yes_no == "no"
+            and a != "cancel"
+            and i.model_dump(exclude_defaults=True).keys() <= {"action", "lang", "yes_no", "choice_words"}
+        ):
+            s.pending = ["cancel_order"]
+            return self.finish("details")
         if a == "cancel":
             s.deferred_choices = []
             if s.stage == "handed_off":
