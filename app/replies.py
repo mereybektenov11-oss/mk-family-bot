@@ -326,6 +326,8 @@ class _Text:
                     )
                 case "dish_removed":
                     self.block(tr(f"Убрал из заказа: {n.word}.", f"Тапсырыстан алып тастадым: {n.word}."))
+                case "not_changed":
+                    self.block(tr("Заказ не менял.", "Тапсырысты өзгерткен жоқпын."))
                 case "no_cuisine":
                     self.block(
                         tr(

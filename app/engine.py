@@ -1812,7 +1812,21 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             operator_notes=notes,
         )
     before = s.model_copy(deep=True)
-    return _within_budget(menu, before, _Turn(menu, s, intent, now).run(), intent, now)
+    result = _within_budget(menu, before, _Turn(menu, s, intent, now).run(), intent, now)
+    return _told_if_unchanged(before, result, intent)
+
+
+def _told_if_unchanged(before: SessionState, result: StepResult, intent: Intent) -> StepResult:
+    """An edit at the confirmation that changed nothing is said aloud, so a "да" is not given to it by mistake."""
+    old, new = before.quote, result.state.quote
+    edits = intent.yes_no is None and intent.action not in ("info", "show_cart", "greet", "checkout")
+    if not (edits and before.pending == ["confirm"] and result.reply.kind == "quote" and old and new):
+        return result
+    if old.id != new.id or result.reply.notes:
+        return result
+    result.reply.notes.append(Note(code="not_changed"))
+    result.reply.text = replies.render(result.reply)
+    return result
 
 
 def _sum(menu: Menu, lines: list[CartLine]) -> int:

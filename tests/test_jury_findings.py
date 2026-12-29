@@ -1234,3 +1234,9 @@ def test_a_new_flat_said_with_other_things_is_kept(said: str) -> None:
 def test_a_bare_house_number_keeps_the_street() -> None:
     chat, _ = after(FLAT, "дом 12")
     assert "Молдагуловой 12" in (chat.state.slots.address or ""), chat.state.slots.address
+
+
+def test_an_edit_that_changed_nothing_says_so() -> None:
+    assert "Заказ не менял" in after(TWO, "дом 35, квартира та же")[1]
+    assert "Заказ не менял" in after(TWO, "квартиру исправьте: 16")[1]
+    assert "Заказ не менял" not in after(TWO, "да")[1]

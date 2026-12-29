@@ -413,6 +413,7 @@ NoteCode = Literal[
     "budget_short",
     "nothing_fits",
     "no_cuisine",
+    "not_changed",
     "dish_removed",  # item, amount: even this much for the group is over the limit
     "over_limit",  # amount: the held change would exceed the limit by this much
     "cart_now",  # amount: what the order costs while the change waits
