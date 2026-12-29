@@ -1266,3 +1266,20 @@ def test_the_refused_evening_hour_is_not_turned_into_morning() -> None:
 def test_a_bare_number_with_a_mark_is_not_a_count_of_guests() -> None:
     chat, text = after(TWO, "а на 8?")
     assert chat.state.slots.people is None, text
+
+
+@pytest.mark.parametrize("said", ["минуту пожалуйста, да", "секунду, да хорошо"])
+def test_a_longer_request_to_wait_is_not_consent(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert not chat.orders, text
+
+
+@pytest.mark.parametrize("said", ["не ем мясо, рыбу не ем", "я вегетарианец, не ем рыбу"])
+def test_refusing_fish_too_keeps_the_vegetarian_rule(said: str) -> None:
+    chat, text = after((), said)
+    assert chat.state.slots.vegetarian, text
+
+
+def test_an_unknown_word_after_a_pronoun_still_asks_what_the_allergy_is() -> None:
+    chat, _ = after(TWO, "у меня аллергия на них и очень сильно")
+    assert "аллерген не назван" in chat.state.slots.allergies, chat.state.slots.allergies

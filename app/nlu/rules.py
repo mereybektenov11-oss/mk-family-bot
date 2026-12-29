@@ -1324,7 +1324,7 @@ def allergens(s: str) -> list[str]:
 
 
 # A wish for fish beside "no meat": not a vegetarian.
-EATS_FISH = r"балык (?:ети )?(?:жей\w*|жеймиз|болады)|(?:ем|едим) рыбу|рыбу (?:ем|едим|можно)"
+EATS_FISH = r"балык (?:ети )?(?:жей\w*|жеймиз|болады)|(?<!не )(?:ем|едим) рыбу|(?<!не )рыбу (?:ем|едим|можно)"
 # "сут косылмаган тамак", "тауык ети жок бирдене": a food without it. A bare "жок" may deny an allergy instead.
 ABSENT_FOOD = (
     r"(?<!\w)(\w+)(?: ети)? (?:(?:косылмаган|салынбаган|косылмасын|салынбасын)|"
@@ -1395,7 +1395,7 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             more = re.findall(r"(?:,| и)(?: на)? (\w+)", s[m.end() :])  # "на них и на дуриан"
             s = mask(s, m)  # "есть яйца? у меня аллергия на них": the food was named before
             foods = [w for w in re.findall(r"\w+", s) if ingredient(w)]
-            foods += [w for w in more if w not in lex.STOP]
+            foods += [w for w in more if w not in lex.STOP and (lex.dish_word(w) or near_ingredient(w))]
             for word in foods:
                 record(word, intent.allergies)
             if not foods and not intent.allergies:
