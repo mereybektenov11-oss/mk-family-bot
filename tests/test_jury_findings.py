@@ -979,3 +979,37 @@ def test_half_an_hour_later_in_kazakh_keeps_the_payment() -> None:
 def test_an_entrance_and_a_code_keep_the_street() -> None:
     chat, _ = after(WOK, "подъезд 4 код 77")
     assert "Молдагуловой 46" in (chat.state.slots.address or ""), chat.state.slots.address
+
+
+LAGMAN = ("лагман и самса из Afsona", "1", "1", "нет", "самовывоз к 19 картой")
+
+
+@pytest.mark.parametrize("said", ["отмените лагман, самсу оставьте", "мне только самсу, без лагмана"])
+def test_one_dish_kept_and_the_other_removed(said: str) -> None:
+    chat, text = after(LAGMAN, said)
+    assert [n for n, _ in names(chat) if "Самса" in n or "самса" in n] == [n for n, _ in names(chat)], text
+    assert chat.state.cart, text
+
+
+def test_not_this_dish_but_that_one() -> None:
+    chat, text = after(TWO, "не плов, а манты с тыквой")
+    assert "Плов" not in [n for n, _ in names(chat)], text
+
+
+@pytest.mark.parametrize("said", ["не 5-я квартира, а 51-я", "живу в 51 квартире, не в 8"])
+def test_a_corrected_flat_number(said: str) -> None:
+    chat, text = after(WOK, said)
+    assert "кв 51" in (chat.state.slots.address or ""), chat.state.slots.address
+    assert chat.state.slots.time and chat.state.slots.time.at == "19:00", text
+
+
+@pytest.mark.parametrize(
+    ("said", "at"), [("часа на полтора позже", "20:30"), ("не надо к семи, давайте в 21:30", "21:30")]
+)
+def test_a_new_time_said_around_the_old_one(said: str, at: str) -> None:
+    chat, text = after(TWO, said)
+    assert chat.state.slots.time and chat.state.slots.time.at == at, text
+
+
+def test_a_message_not_understood_at_the_confirmation_says_nothing_changed() -> None:
+    assert "Заказ не менял" in after(TWO, "а можно не наличкой?")[1]

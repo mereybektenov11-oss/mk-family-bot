@@ -547,6 +547,8 @@ class _Text:
                         ),
                         example,
                     )
+                    if pending == ["confirm"]:
+                        self.block(tr("Заказ не менял.", "Тапсырысты өзгерткен жоқпын."))
                 if not pending:
                     self.block(
                         tr(
