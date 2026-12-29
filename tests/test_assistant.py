@@ -186,9 +186,18 @@ def test_a_change_worded_as_a_question_reaches_the_engine(text: str) -> None:
 
 @pytest.mark.parametrize("text", ["я на жилгородке, сколько доставка?", "живу у вокзала, что посоветуете?"])
 def test_where_the_guest_lives_stays_on_the_server(text: str) -> None:
-    provider = Talking(chat())
+    class Recording(Talking):
+        def __init__(self) -> None:
+            super().__init__(chat())
+            self.read: list[str] = []
+
+        async def extract(self, said: str, ctx: NluContext) -> Intent:
+            self.read.append(said)
+            return await super().extract(said, ctx)
+
+    provider = Recording()
     talk(provider, text)
-    assert not provider.asked
+    assert not provider.asked and not provider.read
 
 
 def test_a_greeting_suggests_dishes_to_tap() -> None:

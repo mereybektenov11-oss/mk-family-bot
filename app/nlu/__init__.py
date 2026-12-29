@@ -132,6 +132,10 @@ def named(text: str) -> bool:
     return any(not before_number(fold(w)) and not re.search(rf"\b(?:{known})\b", fold(w)) for w in words)
 
 
+# Where the guest lives stays on the server.
+HOME = re.compile(r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|\bдоставк\w* (?:до|на) \w|тұрамын", re.I)
+
+
 def private(text: str, ctx: NluContext, base: Intent) -> bool:
     """True: the text may hold an address, a phone or a name, so it stays on the server."""
     from app.nlu.rules import ADDRESS, HOUSE, MAX_CHARS, NAMED, PLACE, STREET, before_number, find
@@ -146,6 +150,8 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
         or (base.then and base.then.address)
         or sum(ch.isdigit() for ch in text) >= 7
     ):
+        return True
+    if HOME.search(text):
         return True
     text = unbranded(text)
     if "@" in text or re.search(r"\+\s*\d", text) or named(text):

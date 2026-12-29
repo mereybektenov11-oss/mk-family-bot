@@ -44,7 +44,7 @@ _RUDE = re.compile(
 _ASKS = re.compile(
     r"\?|\b(?:что\b|чего\b|почему|сколько|поч[её]м|цен[аыу]|стоит|стоимост|лучше|посовет"
     r"|порекоменд|подскажи|расскажи"
-    r"|есть\b|бар\b|как\b(?! можно)|как(?:ой|ая|ие|ое|ого|ую|ом)\b|откуда|чем\b|"
+    r"|есть\b|бар\b|как\b(?! можно)|как(?:ой|ая|ие|ое|ого|ую|ом)\b|откуда|где\b|когда\b|до скольки|долго|чем\b|"
     r"вкусн|сытн|популярн|қанша|бағасы|ұсын|қандай|не бар)",
     re.I,
 )
@@ -70,8 +70,6 @@ _HEALTH = re.compile(
     r"|свинин|алкогол|состав|из чего|ингредиент|жаңғақ|шошқа|құрамы",
     re.I,
 )
-# Where the guest lives stays on the server.
-_HOME = re.compile(r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|\bдоставк\w* (?:до|на) \w|тұрамын", re.I)
 # With a cart, a question that also names a detail or a dish is the engine's, unless it plainly asks to be told.
 _TELL = re.compile(
     r"сколько (?:стоит|стоят|вышло|всего|грамм)|стоит доставка|поч[её]м|\bцена\b|\bчем\b"
@@ -112,7 +110,7 @@ def talkable(text: str, intent: Intent, pending: list[Pending], has_cart: bool =
         return False
     asked = question(text, intent)
     soft = ("children",) if asked else ()  # "что-нибудь для ребёнка подскажи?" is a question
-    if _HEALTH.search(text) or _HOME.search(text) or any(getattr(intent, name) for name in _ALWAYS if name not in soft):
+    if _HEALTH.search(text) or any(getattr(intent, name) for name in _ALWAYS if name not in soft):
         return False
     if intent.action == "off_topic":
         return True
