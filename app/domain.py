@@ -493,7 +493,7 @@ EventKind = Literal[
 
 
 class Event(BaseModel):
-    """A fact for the owner's analytics (formulas: docs/frontend-spec.html). No phone, address or raw text."""
+    """A fact for the owner's analytics (formulas: archive/frontend-spec.html). No phone, address or raw text."""
 
     kind: EventKind
     restaurant: RestaurantName | None = None

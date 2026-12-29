@@ -1,4 +1,4 @@
-/* Light theme of the web chat. Component sizes and motion come from docs/frontend-spec.html, colours do not. */
+/* Light theme of the web chat. Component sizes and motion come from archive/frontend-spec.html, colours do not. */
 :root{color-scheme:light;
 --bg-1:#F5F1F7;--bg-2:#F5F1F7;--bg-3:#FFFFFF;
 --sun-1:#FFC52E;--sun-2:#FFAB54;--sun-3:#FFA266;
