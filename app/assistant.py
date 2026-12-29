@@ -59,15 +59,57 @@ _ALWAYS = (
 _TOLD = ("payment", "time", "fulfilment", "zone")
 # "сколько стоит донер?" orders nothing, "добавьте колу, сколько будет?" does.
 _ORDERS = re.compile(r"добав|давай|хочу|закаж|оформ|возьм|беру|убер|замен|\bқос|алайын|берің", re.I)
-# At the address step only a message that opens as a question goes to the model: "у мамы, что ещё?" stays here.
-_OPENS = re.compile(
-    r"^(?:а |и |ну )?(?:что|сколько|поч[её]м|как|чем|почему|есть ли|когда|где|кто|қанша|не бар)\w*\b", re.I
+# At the address step any unknown word may be a street or a landmark: only a question made of these goes out.
+_SAFE = frozenset(
+    [
+        "а",
+        "и",
+        "ну",
+        "что",
+        "ещё",
+        "еще",
+        "посоветуете",
+        "посоветуешь",
+        "посоветуйте",
+        "лучше",
+        "вкусного",
+        "есть",
+        "попить",
+        "к",
+        "сколько",
+        "стоит",
+        "стоят",
+        "доставка",
+        "доставки",
+        "чем",
+        "как",
+        "платить",
+        "оплатить",
+        "можно",
+        "картой",
+        "наличными",
+        "каспи",
+        "долго",
+        "ждать",
+        "какие",
+        "какой",
+        "у",
+        "вас",
+        "донер",
+        "напиток",
+        "напитки",
+        "десерт",
+        "десерты",
+        "цена",
+        "почем",
+        "почём",
+    ]
 )
 # Health and ingredients are never the model's to judge: a missing word in a description proves nothing.
 _HEALTH = re.compile(
     r"аллерг|астм|гастрит|давлени|диабет|беремен|болею|плохо от|задыха|сыпь|отравил|нельзя|непереносим|не перенош"
     r"|рыб|морепродукт|кревет|соя\b|соев|горчиц|орех|арахис|кунжут|глютен|лактоз|молок|яйц|яиц|\bм[её]д\b"
-    r"|свинин|алкогол|состав|из чего|ингредиент|жаңғақ|шошқа|құрамы",
+    r"|свинин|алкогол|состав|из чего|что внутри|что входит|с чем|что в н[её]м|ішінде не|ингредиент|жаңғақ|шошқа|құрамы",
     re.I,
 )
 # With a cart, a question that also names a detail or a dish is the engine's, unless it plainly asks to be told.
@@ -78,8 +120,6 @@ _TELL = re.compile(
     r"|как (?:дела|погода)",
     re.I,
 )
-# At the address step a preposition of place may name where the guest lives.
-_NEAR = re.compile(r"\b(?:на|у|во?|возле|около|до|напротив|рядом|за|по) [а-яё]{3,}", re.I)
 _GREETS = re.compile(r"^\s*(?:привет|здравств|добрый|салам|сәлем|сәлеметсіз|хай\b)", re.I)
 _HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
 
@@ -116,9 +156,8 @@ def talkable(text: str, intent: Intent, pending: list[Pending], has_cart: bool =
         return False
     if intent.action == "off_topic":
         return True
-    if {"zone", "address"} & set(pending) and not (
-        asked and "?" in text and _OPENS.match(text.strip()) and not _NEAR.search(text)
-    ):
+    known = set(re.findall(r"\w+", text.lower())) <= _SAFE
+    if {"zone", "address"} & set(pending) and not (asked and known):
         return False  # the answer to these questions may name where the guest lives
     if asked:
         change = any(getattr(intent, name) for name in (*_TOLD, "dish_query", "quantity"))

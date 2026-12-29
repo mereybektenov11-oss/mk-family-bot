@@ -200,6 +200,15 @@ def test_where_the_guest_lives_stays_on_the_server(text: str) -> None:
     assert not provider.asked and not provider.read
 
 
+@pytest.mark.parametrize(
+    "text", ["когда приедете на жилгородок возле вокзала", "где рынок, там и мы", "что у вокзала, туда везти?"]
+)
+def test_a_landmark_at_the_address_step_stays_on_the_server(text: str) -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", "нет", "доставка", "в город", text)
+    assert text not in provider.asked
+
+
 def test_a_greeting_suggests_dishes_to_tap() -> None:
     replies, _ = talk(Talking(action="greet"), "привет")
     assert len(replies[0].lines) == 3

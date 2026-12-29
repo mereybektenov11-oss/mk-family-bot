@@ -187,7 +187,7 @@ class Bot:
         if not assistant.talkable(text, base, state.pending, bool(state.cart)):
             return None
         # A question asked instead of the address is checked like any other message.
-        beside = ctx.model_copy(update={"pending": []}) if assistant.question(text, base) else ctx
+        beside = ctx.model_copy(update={"pending": []}) if "?" in text and assistant.question(text, base) else ctx
         if nlu.private(text, beside, base):
             return None
         asked = state.model_copy(deep=True)
