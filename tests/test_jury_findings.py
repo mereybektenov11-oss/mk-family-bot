@@ -1299,3 +1299,9 @@ def test_an_unknown_food_introduced_after_a_pronoun_is_kept(said: str) -> None:
 def test_another_word_for_wait_keeps_the_delivery_time(said: str) -> None:
     chat, text = after(TWO, said)
     assert not chat.orders and chat.state.slots.time and chat.state.slots.time.at == "19:00", text
+
+
+@pytest.mark.parametrize("said", ["аллергия на них, на работу", "аллергия на них, на двоих"])
+def test_an_unrecognised_word_after_a_pronoun_still_asks_what_the_allergy_is(said: str) -> None:
+    chat, _ = after(TWO, said)
+    assert "аллерген не назван" in chat.state.slots.allergies, chat.state.slots.allergies

@@ -1246,7 +1246,9 @@ NO_FOOD = (
 
 
 UNSURE = r"(?:не (?:знаю|знаем|уверен\w*|помню)|билме\w+|белгисиз)"  # a possible allergen is recorded as a real one
-NOT_NAMED = r"разницы|острого|скидки|скидок|кажется|вроде|наверн\w*|возможно|может|все|всё|ли"
+NOT_NAMED = (
+    r"разницы|острого|скидки|скидок|кажется|вроде|наверн\w*|возможно|может|все|всё|ли|двоих|троих|четверых|пятерых"
+)
 FREE = r"(?:нет|жок|можно|болады)"
 
 
@@ -1396,11 +1398,15 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             s = mask(s, m)  # "есть яйца? у меня аллергия на них": the food was named before
             foods = [w for w in re.findall(r"\w+", s) if ingredient(w)]
             # "и на дуриан" names a food even if we do not know it; "и очень" does not.
-            foods += [w for on, w in more if w not in lex.STOP and (on or lex.dish_word(w) or near_ingredient(w))]
-            for word in foods:
+            more = [(on, w) for on, w in more if not re.fullmatch(NOT_NAMED, w)]
+            named = [w for _, w in more if w not in lex.STOP and (lex.dish_word(w) or near_ingredient(w))]
+            guessed = [w for on, w in more if on and w not in named and w not in lex.STOP and w not in lex.NUMBERS]
+            foods += named
+            for word in [*foods, *guessed]:
                 record(word, intent.allergies)
-            if not foods and not intent.allergies:
-                intent.allergies = [UNNAMED]
+            # A word we do not know may not be a food at all: keep it and still ask.
+            if (guessed or not intent.allergies) and not foods and UNNAMED not in intent.allergies:
+                intent.allergies.append(UNNAMED)
         for m in re.finditer(rf"(?:{ALLERGY}) на (\w+) (\w+)", s):  # "на морскую рыбу", "на кокосовое молоко"
             adjective = re.fullmatch(r"\w{2,}(?:ую|юю|ое|ее|ый|ий|ые|ие)", m[1]) and len(m[2]) > 3
             if ingredient(m[2]) or (adjective and m[2] not in lex.STOP and m[2] not in lex.NUMBERS):
