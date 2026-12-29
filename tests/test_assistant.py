@@ -1,7 +1,7 @@
 """Free answers about food: the model talks, the menu gives names and prices, the order never changes."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -213,3 +213,17 @@ def test_a_greeting_suggests_dishes_to_tap() -> None:
     replies, _ = talk(Talking(action="greet"), "привет")
     assert len(replies[0].lines) == 3
     assert [button.id for button in replies[0].buttons] == [line.name for line in replies[0].lines]
+
+
+def test_an_order_for_in_an_hour_is_confirmed_by_yes() -> None:
+    bot = Bot(load_menu(), Store("sqlite://"), [])
+    now = datetime(2026, 12, 29, 15, 0, 7, tzinfo=TZ)
+
+    async def run() -> str:
+        reply = None
+        for i, text in enumerate(["1 донер из курицы", "нет", "самовывоз", "через час, картой", "да"]):
+            reply = await bot.handle_message("web", "web:test:hour", text, now + timedelta(seconds=8 * i))
+        assert reply
+        return reply.text
+
+    assert "принят" in asyncio.run(run())

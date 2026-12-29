@@ -64,7 +64,9 @@ def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: dateti
             elif wish.day is None and target < now and target.hour < 12 <= now.hour:
                 target += _DAY  # "в пять утра" said in the afternoon
         elif wish.in_minutes is not None:
-            target = now + timedelta(minutes=wish.in_minutes)
+            # A whole minute, rounded up: the confirmation compares the promised time by the minute.
+            later = now + timedelta(minutes=wish.in_minutes, seconds=59, microseconds=999_999)
+            target = later.replace(second=0, microsecond=0)
         elif wish.day == "tomorrow":
             opening = True
             target = today + _DAY
