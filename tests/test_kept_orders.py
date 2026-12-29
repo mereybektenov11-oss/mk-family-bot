@@ -176,6 +176,8 @@ def test_two_dishes_that_stay_both_stay(text: str, expected: dict[str, int]) -> 
         "доставку отмените, заедем в другое место",
         "доставку отмените, заберём в соседнем кафе",
         "доставку отмените, сам приеду к маме",
+        "доставку отмените, самовывоз отмените",
+        "доставку отмените, заберу сына из школы",
     ],
 )
 def test_a_cancel_that_mentions_the_delivery_never_becomes_an_order(text: str) -> None:
@@ -263,3 +265,28 @@ def test_a_dish_to_keep_that_is_not_in_the_order_changes_nothing(text: str, mode
         chat.say(text)
     assert cart(chat) == {DURUM: 3, AYRAN: 2, FRIES: 1}
     assert chat.say("да").kind != "confirmed"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Пицца «Маргарита» и ещё 2 пиццы",
+        "пицца маргарита и ещё одну пиццу другую",
+        "одну Пицца «Маргарита» и ещё две пиццы",
+    ],
+)
+def test_one_more_dish_of_the_kind_is_still_asked_about(text: str) -> None:
+    chat = Chat()
+    for said in ("донер из курицы таксим", "пицца", text):
+        chat.say(said)
+    assert chat.state.pending == ["dish_choice"], cart(chat)
+
+
+def test_an_accepted_order_is_not_started_again() -> None:
+    chat = Chat()
+    for said in (*ROLLS_AND_KEBAB, "да"):
+        chat.say(said)
+    chat.say("уберите всё, оставьте кебаб с фри")
+    for said in ("самовывоз, в 17:00", "наличными", "да"):
+        chat.say(said)
+    assert len(chat.state.placed) == 1

@@ -705,12 +705,14 @@ class _Turn:
         if s.pending != ["dish_choice"] or i.action != "add" or not i.also or i.additive or i.replace:
             return
         wishes = [DishWish(query=i.dish_query or "", quantity=i.quantity), *i.also]
+        if any(wish.quantity or wish.additive for wish in wishes):
+            return  # "маргарита и ещё 2 пиццы" are different portions
+        name = wishes[-1].query  # the food first, then its full name
         for option in s.options:
             item = self.menu.get(option.lines[0].item_id)
-            exact = next((w for w in wishes if roots(item.name) == roots(w.query)), None)
-            if exact and all(item.id in {found.id for found in _search(self.menu, w.query, None)} for w in wishes):
-                i.dish_query, i.also = exact.query, []
-                i.quantity = next((w.quantity for w in wishes if w.quantity), None)
+            same = all(item.id in {found.id for found in _search(self.menu, w.query, None)} for w in wishes)
+            if roots(item.name) == roots(name) and same:
+                i.dish_query, i.also = name, []
                 return
 
     def recount(self) -> None:

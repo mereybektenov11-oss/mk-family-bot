@@ -1253,6 +1253,11 @@ FREE = r"(?:нет|жок|можно|болады)"
 
 
 COME = r"(?:забер|подъед|подойд|приед|заед|прид|зайд)(?:у|ем)"
+# "заберу сына из школы" is about something else: after the verb the phrase ends or tells the time.
+COLLECT = (
+    rf"(?:(?:сам|сама|сами) (?:\w+ )?{COME}|{COME} (?:сам|сама|сами)|забер(?:у|ем))"
+    r"(?=\s*(?:$|[,.;!])| (?:через|в \d|к \d))|самовывоз(?=\s*(?:$|[,.;!])| (?:в|к) \d)"
+)
 GOES = r"(?:убер|убир|убра|вычерк)\w*|алып таста\w*|не (?:надо|нуж\w+)|керек емес"
 STAYS = r"не трог\w*|остав\w*|остан\w*|калсын|калдыр\w*"
 
@@ -2466,6 +2471,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         commands.discard("cancel")
     if find(r"выбира\w*|подберите|соберите", s) and find(r"сам[иа]?|не хочу", s):
         commands.add("recommend")
+    accepted = ctx.ordered and not ctx.pending  # nothing is being put together: the order is with the restaurant
     if (
         ctx.has_cart
         and (
@@ -2473,12 +2479,10 @@ def read(text: str, ctx: NluContext) -> Parsed:
             or (
                 # "доставку отмените, мы сами заберём": only beside plain words about a pickup.
                 find(r"(?:курьер|доставк)\w* (?:(?:тогда|пожалуйста|лучше) )?отмен\w*", s)
-                and find(
-                    rf"(?:сам|сама|сами) (?:\w+ )?{COME}|{COME} (?:\w+ )?(?:сам|сама|сами)|забер(?:у|ем)|самовывоз\w*",
-                    s,
-                )
+                and find(COLLECT, s)
+                and not accepted
                 and not find(
-                    r"заказ\w*|тапсырыс\w*|вс[её]|ничего|передумал\w*|поели|если|не|нет|тоже|также|друг\w*|дом\w*|завтра|потом|деньг\w*|сосед\w*|к|в(?= \D)",
+                    r"заказ\w*|тапсырыс\w*|вс[её]|ничего|передумал\w*|поели|если|не|нет|тоже|также|друг\w*|дом\w*|завтра|потом|деньг\w*|хватит|сосед\w*|к|в(?= \D)",
                     s,
                 )
                 and "?" not in text
@@ -3052,7 +3056,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.action = "recommend"  # "is there food for two for 650?" asks for an offer, not for opening hours
     if ctx.has_cart:
         asked_only(text, intent)
-    if ctx.has_cart and intent.action == "remove" and intent.dish_query:
+    if ctx.has_cart and not accepted and intent.action == "remove" and intent.dish_query:
         left_in(fold(text), intent)
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
