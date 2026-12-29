@@ -315,9 +315,10 @@ def edits(
         # The number said before the choice stays, unless the guest says "one" now.
         one = re.search(r"\b(?:1|од(?:ин|на|ну|но|ного|ной)|бир|биреу\w*)\b", fold(text))
         guessed = ctx.pending == ["dish_choice"] and model.quantity == 1 and not one
-        if model.quantity and not base.also and not guessed:
+        opposite = base.keep_only and model.action == "remove"  # it names what goes, the rules what stays
+        if model.quantity and not base.also and not guessed and not opposite:
             merged["quantity"] = model.quantity
-        if not base.replace and not model.replace:
+        if not base.replace and not model.replace and not opposite:
             merged |= {"or_dish": model.dish_query, "or_also": model.also}
         if (
             ctx.has_cart

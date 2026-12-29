@@ -174,6 +174,8 @@ def test_two_dishes_that_stay_both_stay(text: str, expected: dict[str, int]) -> 
         "доставку отмените, гости не приедут",
         "доставку отмените, друзья приедут с едой",
         "доставку отмените, заедем в другое место",
+        "доставку отмените, заберём в соседнем кафе",
+        "доставку отмените, сам приеду к маме",
     ],
 )
 def test_a_cancel_that_mentions_the_delivery_never_becomes_an_order(text: str) -> None:
@@ -228,9 +230,22 @@ def test_a_plain_removal_is_done(text: str, expected: dict[str, int]) -> None:
     assert cart(chat) == expected
 
 
-def test_the_model_does_not_turn_what_stays_into_what_goes() -> None:
+@pytest.mark.parametrize(
+    ("text", "goes", "expected"),
+    [
+        ("уберите всё, оставьте только дурум и фри", ["айран"], {DURUM: 3, FRIES: 1}),
+        ("уберите всё, оставьте только дурум", ["Айран", "Картофель фри"], {DURUM: 3}),
+        ("оставьте только дурум", ["Айран", "Картофель фри"], {DURUM: 3}),
+        ("остальное уберите, оставьте только фри", ["дурум", "айран"], {FRIES: 1}),
+        ("бәрін алып тастаңыз, тек дурум қалсын", ["Айран", "Картофель фри"], {DURUM: 3}),
+    ],
+)
+def test_the_model_does_not_turn_what_stays_into_what_goes(
+    text: str, goes: list[str], expected: dict[str, int]
+) -> None:
     chat = Chat()
     for said in TAKSIM:
         chat.say(said)
-    heard(chat, "уберите всё, оставьте только дурум и фри", Says(action="remove", dish_query="айран"))
-    assert cart(chat) == {DURUM: 3, FRIES: 1}
+    model = Says(action="remove", dish_query=goes[0], quantity=2, also=[{"query": dish} for dish in goes[1:]])
+    heard(chat, text, model)
+    assert cart(chat) == expected
