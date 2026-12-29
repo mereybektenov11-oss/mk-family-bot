@@ -618,6 +618,16 @@ class _Turn:
 
     def tell_the_kitchen(self) -> None:
         """An ingredient refused after the dishes are chosen: each dish that has it gets a note for the operator."""
+        # "без айрана" when the order holds an "Айран": the dish itself is refused.
+        for word in list(self.i.exclude):
+            named = [
+                line for line in self.s.cart if roots(word) & roots(fold(self.menu.get(line.item_id).name.split()[0]))
+            ]
+            if named and len(named) < len(self.s.cart):
+                self.s.cart = [line for line in self.s.cart if line not in named]
+                self.s.quote = None
+                self.x.exclude = [w for w in self.x.exclude if w != word]
+                self.i.exclude = [w for w in self.i.exclude if w != word]
         for line in self.s.cart:
             item = self.menu.get(line.item_id)
             for word in self.i.exclude:

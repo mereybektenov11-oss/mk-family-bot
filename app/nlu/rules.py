@@ -1391,6 +1391,16 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
         for m in re.finditer(rf"(?:{ALLERGY}) на (?:все|всю|любые|любую|любой) (\w+)|(?<!\w)морск\w*(?!\w| рыб)", s):
             record("морепродукты" if "морск" in m[0] else m[1], intent.allergies)
             s = mask(s, m)
+        if m := re.search(
+            rf"(?:{ALLERGY}) на (?:них|него|нее|это|эти)(?!\w)|(?<!\w)на (?:них|него|нее|это) (?:у \w+ )?(?:{ALLERGY})",
+            s,
+        ):
+            s = mask(s, m)  # "есть яйца? у меня аллергия на них": the food was named before
+            foods = [w for w in re.findall(r"\w+", s) if ingredient(w)]
+            for word in foods:
+                record(word, intent.allergies)
+            if not foods and not intent.allergies:
+                intent.allergies = [UNNAMED]
         for m in re.finditer(rf"(?:{ALLERGY}) на (\w+) (\w+)", s):  # "на морскую рыбу", "на кокосовое молоко"
             adjective = re.fullmatch(r"\w{2,}(?:ую|юю|ое|ее|ый|ий|ые|ие)", m[1]) and len(m[2]) > 3
             if ingredient(m[2]) or (adjective and m[2] not in lex.STOP and m[2] not in lex.NUMBERS):
@@ -1978,6 +1988,10 @@ INSIDE = re.compile(
 ADDRESS_WORDS = re.compile(
     r"(?i)(?<!\w)(?:дом|квартир\w*|кв|подъезд\w*|этаж\w*|домофон\w*|корпус\w*|перепутал\w*|опечатал\w*)(?!\w)"
 )
+# "замени айран на два чая": the number counts the new dish, never the guests.
+SWAP_COUNTED = re.compile(
+    r"(?i)^(?P<swap>замени\w* .+? на) (?P<count>\d|два|две|три|четыре|пять) (?P<dish>[а-яё ]+?)[.!]?$"
+)
 # "а если добавить три колы?": the price is asked, nothing is ordered.
 HYPOTHETICAL = re.compile(r"(?i)^а если (?:я )?(?:(?:еще|ещё) )?(?:добав|закаж|заказ|взят|возьм)")
 # "еще один такой же, но максимум 8000": the command and the limit are read apart.
@@ -2120,7 +2134,12 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     limit = None
     if ctx.has_cart and (m := SAME_WITHIN.match(text.strip())):
         text, limit = m["same"], int(m["limit"].replace(" ", ""))
+    count = 0
+    if ctx.has_cart and (m := SWAP_COUNTED.match(text.strip())):
+        text, count = f"{m['swap']} {m['dish']}", lex.NUMBERS.get(m["count"].lower(), 0) or int(m["count"])
     result = commands(text, ctx)
+    if count and result.intent.replace:
+        result.intent.quantity, result.intent.people = count, None
     if ctx.has_cart and result.intent.action == "add" and HYPOTHETICAL.match(said.strip()):
         result.intent.what_if, result.intent.additive = True, True
     if limit:

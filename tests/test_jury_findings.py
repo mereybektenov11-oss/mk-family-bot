@@ -1013,3 +1013,63 @@ def test_a_new_time_said_around_the_old_one(said: str, at: str) -> None:
 
 def test_a_message_not_understood_at_the_confirmation_says_nothing_changed() -> None:
     assert "Заказ не менял" in after(TWO, "а можно не наличкой?")[1]
+
+
+DONER = ("донер микс и айран", "нет", "самовывоз в 18:00 наличными")
+TWO_DONERS = ("два донера микс",)
+
+
+@pytest.mark.parametrize("said", ["да, только без айрана", "без айрана"])
+def test_without_a_whole_dish_takes_it_off(said: str) -> None:
+    chat, text = after(DONER, said)
+    assert [n for n, _ in names(chat)] == ["Донер микс"] and not chat.orders, text
+
+
+@pytest.mark.parametrize(
+    ("base", "said"),
+    [
+        (TWO_DONERS, "один уберите пожалуйста"),
+        (TWO_DONERS, "уберите плиз один"),
+        (("маган еки донер микс керек",), "биреуин алып тасташы"),
+    ],
+)
+def test_one_portion_is_taken_off_in_any_word_order(base: tuple[str, ...], said: str) -> None:
+    chat, text = after(base, said)
+    assert [x.qty for x in chat.state.cart] == [1] and chat.state.slots.people is None, text
+
+
+def test_two_portions_are_taken_off_in_kazakh() -> None:
+    chat, text = after(("маган уш донер микс берши",), "екеуин алып таста")
+    assert [x.qty for x in chat.state.cart] == [1], text
+
+
+@pytest.mark.parametrize(
+    ("said", "at"),
+    [
+        ("самовывоз через 1 час 35 минут картой", "16:35"),
+        ("самовывоз через час двадцать минут", "16:20"),
+        ("самовывоз через час сорок пять", "16:45"),
+    ],
+)
+def test_hours_and_minutes_add_up(said: str, at: str) -> None:
+    chat, text = after(("донер микс", "нет"), said)
+    assert f"в {at}" in text, text
+
+
+def test_a_swap_for_an_absent_dish_keeps_the_count_of_guests() -> None:
+    chat, text = after(("донер микс и айран",), "вместо айрана два чая")
+    assert chat.state.slots.people is None and len(chat.state.cart) == 2, text
+
+
+@pytest.mark.parametrize("said", ["есть яйца? у меня аллергия на них", "в сомяне яйца есть? на них у меня аллергия"])
+def test_the_pronoun_may_follow_the_allergy(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert chat.state.slots.allergies == ["яйца"], text
+
+
+def test_corn_is_found_in_the_menu_by_any_form() -> None:
+    from tests.helpers import menu
+
+    for item in menu().items:
+        if "кукурузн" in f"{item.name} {item.composition} {item.description}".lower():
+            assert menu().mentions(item, "кукуруза"), item.name
