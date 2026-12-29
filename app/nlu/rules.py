@@ -1995,6 +1995,31 @@ SWAP_COUNTED = re.compile(
     r"(?i)^(?P<swap>замени\w* .+? на) (?P<count>\d|два|две|три|четыре|пять) (?P<dish>[а-яё\- ]+?)[.!]?$"
 )
 BARE_WITHOUT = re.compile(r"(?i)^(?:да,? )?(?:только )?без [а-яё\-]+(?: пожалуйста)?[.!]?$")
+REFUSAL_WORDS = frozenset(
+    [
+        "нет",
+        "спасибо",
+        "не",
+        "добавляй",
+        "добавляйте",
+        "надо",
+        "нужно",
+        "нужен",
+        "нужна",
+        "нужны",
+        "кладите",
+        "мне",
+        "буду",
+        "будем",
+        "пожалуйста",
+        "керек",
+        "емес",
+    ]
+)
+# A message that is only a way of paying, of getting the food or an hour, with "а" and a mark.
+SLOT_ONLY = re.compile(
+    r"^а (?:тогда |лучше |если )?(?:наличны\w*|налом|картой|каспи|переводом|самовывоз\w*|доставк\w*|(?:на|к|в) [\d:.]+)\s*\?*$"
+)
 # The offered dish named only to be refused.
 UPSELL_REFUSED = re.compile(
     r"(?i)^(?![^.]*(?:аллерг|алерг))(?:нет,? )?(?:спасибо,? )?"
@@ -2026,8 +2051,7 @@ def asked_only(text: str, intent: Intent) -> None:
     low = text.strip().lower()
     if not QUESTION.search(low) or ORDERS.search(low) or intent.what_if or intent.quantity:
         return
-    changed = intent.payment or intent.time or intent.fulfilment
-    if changed and not intent.dish_query and len(low.split()) <= 4:
+    if SLOT_ONLY.match(low):
         return  # "а наличными?" is a change said with a mark
     if not low.startswith("а ") and re.search(r"[,.;!]\s*\S", low):
         return  # "два плова, пожалуйста. это острое?" is an order with a question
@@ -2105,6 +2129,14 @@ def warned(first: Intent, second: Intent) -> None:
     first.remark = first.remark or second.remark
 
 
+def refuses_offer(said: str) -> bool:
+    """A dish named only to be refused. A food limit, a taste or a service is not an offered dish."""
+    if not UPSELL_REFUSED.match(said.strip()):
+        return False
+    words = [w for w in re.findall(r"[а-яёәғқңөұүһі]+", said.lower()) if w not in REFUSAL_WORDS]
+    return bool(words) and all(lex.dish_word(w) and not ingredient(w) for w in words)
+
+
 def detailed(text: str, ctx: NluContext) -> Parsed | None:
     """A flat or a floor said alone, or an address the reading would cut to them. Their numbers count nothing."""
     rest, parts = parts_of_address.split(text)
@@ -2120,7 +2152,9 @@ def detailed(text: str, ctx: NluContext) -> Parsed | None:
             return None  # read whole: the street and every part are in it
     result = commands(rest, ctx)
     if not re.search(r"\d", result.intent.address or ""):
-        return None
+        other = result.intent.payment or result.intent.time or result.intent.dish_query
+        if result.intent.address or not other:  # "кв 8 к 20:00": the flat goes with the known address
+            return None
     result.intent.parts = parts
     return result
 
@@ -2130,7 +2164,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     said = reordered(text, ctx.pending)[:MAX_CHARS]
     text = said_in_passing.plain(said, ctx.has_cart)
     kazakh = text != said and bool(re.search("[әғқңөұүіһ]", said.lower()) or find(KK_WORDS, fold(said)))
-    if ctx.has_cart and "upsell" in ctx.pending and UPSELL_REFUSED.match(said.strip()):
+    if ctx.has_cart and "upsell" in ctx.pending and refuses_offer(said):
         text = "нет"  # "айран не нужен" answers the offer: nothing is added
     paying = None
     if ctx.has_cart and PAYING.search(text):
@@ -2153,6 +2187,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if ctx.has_cart and (m := SWAP_COUNTED.match(text.strip())):
         text, count = f"{m['swap']} {m['dish']}", lex.NUMBERS.get(m["count"].lower(), 0) or int(m["count"])
     result = commands(text, ctx)
+    if ctx.has_cart and (m := re.fullmatch(r"(?i)дом (\d{1,4}[а-я]?)[.!]?", said.strip())):
+        result.intent.house = m[1]  # the street already known stays
     if BARE_WITHOUT.match(said.strip()):
         result.intent.bare_without = True
     if count and result.intent.replace:

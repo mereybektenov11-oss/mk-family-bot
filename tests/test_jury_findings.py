@@ -1195,3 +1195,42 @@ def test_a_short_change_with_a_mark_is_still_a_change(said: str, field: str) -> 
     chat, text = after(TWO, said)
     value = getattr(chat.state.slots, field)
     assert value == "cash" or getattr(value, "at", None) == "20:00", text
+
+
+@pytest.mark.parametrize(
+    ("said", "field", "value"),
+    [
+        ("не кладите лук", "exclude", ["лук"]),
+        ("острое не надо", "spicy", "no"),
+    ],
+)
+def test_only_the_offered_dish_is_refused(said: str, field: str, value: object) -> None:
+    chat, text = after(("донер микс",), said)
+    assert getattr(chat.state.slots, field) == value, text
+
+
+@pytest.mark.parametrize("said", ["а доставка платная?", "а картой принимаете?", "а к восьми успеете?"])
+def test_a_question_about_a_detail_changes_nothing(said: str) -> None:
+    chat, text = after(("донер микс", "нет", "самовывоз в 19 наличными"), said)
+    s = chat.state.slots
+    assert (s.fulfilment, s.payment, s.time and s.time.at) == ("pickup", "cash", "19:00"), text
+
+
+def test_without_the_only_dish_places_no_order_afterwards() -> None:
+    chat, _ = after(("донер микс", "нет", "самовывоз в 19 наличными"), "да, только без донера")
+    chat.say("да")
+    assert not chat.orders
+
+
+FLAT = ("филадельфия из Wok Point", "нет", "город, Молдагуловой 46, кв 5", "19:00", "картой")
+
+
+@pytest.mark.parametrize("said", ["кв 8 к 20:00 наличными", "кв 8, добавьте айран турецкий"])
+def test_a_new_flat_said_with_other_things_is_kept(said: str) -> None:
+    chat, _ = after(FLAT, said)
+    assert "кв 8" in (chat.state.slots.address or ""), chat.state.slots.address
+
+
+def test_a_bare_house_number_keeps_the_street() -> None:
+    chat, _ = after(FLAT, "дом 12")
+    assert "Молдагуловой 12" in (chat.state.slots.address or ""), chat.state.slots.address
