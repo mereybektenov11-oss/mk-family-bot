@@ -180,6 +180,7 @@ class Intent(BaseModel):
     house: str | None = Field(default=None, exclude=True, description="A new house number for the address.")
     step: int | None = Field(default=None, exclude=True, description="Portions more or fewer of the last dish.")
     shift: int | None = Field(default=None, exclude=True, description="Minutes later or earlier than agreed.")
+    parts: list[str] = Field(default_factory=list, exclude=True, description="Flat, entrance, floor.")
     wish_places: list[RestaurantName | None] = Field(default_factory=list, exclude=True, description="Per dish.")
     what_if: bool = Field(default=False, exclude=True, description="Asks what it would cost: nothing changes.")
     kids_unclear: bool = Field(default=False, exclude=True, description="Who of them eats from the children's menu.")

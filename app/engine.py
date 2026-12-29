@@ -37,6 +37,7 @@ from app.domain import (
     TimeWish,
 )
 from app.menu import Menu
+from app.nlu import address as address_parts
 from app.steps import CHOICES, FIRST
 from app.text import fold, roots, tokens
 
@@ -1696,6 +1697,9 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
     if intent.house and state.slots.address:
         address = re.sub(r"(?<![\w-])\d+\w?(?![\w-])", intent.house, state.slots.address, count=1)
         intent = intent.model_copy(update={"address": address, "action": "answer"})
+    # Into the address said now, else into the one already known.
+    if intent.parts and (base := intent.address or state.slots.address):
+        intent = intent.model_copy(update={"address": address_parts.merge(base, intent.parts)})
     if intent.shift and state.slots.time and state.slots.time.at:
         hour, minute = map(int, state.slots.time.at.split(":"))
         total = min(max(hour * 60 + minute + intent.shift, 0), 23 * 60 + 59)

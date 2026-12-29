@@ -462,6 +462,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
                 "step",
                 "shift",
                 "wish_places",
+                "parts",
             )
         }
         if base.hold:

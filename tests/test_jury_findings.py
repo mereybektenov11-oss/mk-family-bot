@@ -436,3 +436,51 @@ def test_a_budget_no_option_fits_is_said_before_the_choice() -> None:
     reply = Chat().say("хочу 3 маргариты уложись в 4200")
     assert reply.options and all(o.total > 4200 for o in reply.options)
     assert "4 200" in reply.text.replace("\u00a0", " ") and "не поместить" in reply.text
+
+
+BASE_ORDER = ("2 маргариты из вок поинт", "нет", "доставка в город, Маресьева 12, кв 5", "к 19:00", "наличкой")
+
+
+def ordered(*more: str) -> Chat:
+    chat = Chat()
+    for text in (*BASE_ORDER, *more):
+        chat.say(text)
+    return chat
+
+
+@pytest.mark.parametrize(
+    ("said", "address"),
+    [
+        ("квартира не 5, а 15", "Маресьева 12, кв 15"),
+        ("кв 13, не 5", "Маресьева 12, кв 13"),
+        ("квартиру поменяйте на 17", "Маресьева 12, кв 17"),
+        ("патер 5 емес 21", "Маресьева 12, кв 21"),
+        ("этаж 3, подъезд 2", "Маресьева 12, кв 5, этаж 3, подъезд 2"),
+        ("домофон 45", "Маресьева 12, кв 5, домофон 45"),
+        ("ой, еще 3 подъезд", "Маресьева 12, кв 5, подъезд 3"),
+        ("нет, не туда, Маресьева 21", "Маресьева 21"),
+        ("ошибся, дом 14", "Маресьева 14, кв 5"),
+    ],
+)
+def test_a_part_of_the_address_changes_only_the_address(said: str, address: str) -> None:
+    chat = ordered(said, "да")
+    assert [(x.item_id, x.qty) for x in chat.state.cart] == [("MK075", 2)]
+    assert chat.orders and chat.orders[-1].address == address, chat.orders
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "доставка в город, Абая 10, этаж 4, квартира 16",
+        "город, доставка, Абая 10, 4 этаж, кв 16",
+        "доставка по городу, Абая 10, подъезд 2, кв 16",
+    ],
+)
+def test_an_address_keeps_every_part(said: str) -> None:
+    chat = Chat()
+    chat.say("2 маргариты из вок поинт")
+    chat.say("нет")
+    chat.say(said)
+    saved = chat.state.slots.address or ""
+    assert "Абая 10" in saved and "кв 16" in saved, saved
+    assert [x.qty for x in chat.state.cart] == [2]

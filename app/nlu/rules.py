@@ -8,6 +8,7 @@ from typing import Literal
 
 from app.domain import SPICE, UNNAMED, Action, DishWish, Intent, Lang, RestaurantName, TimeWish
 from app.nlu import NluContext, Parsed, spelling
+from app.nlu import address as parts_of_address
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
 from app.text import fold, roots
@@ -1895,13 +1896,17 @@ def reordered(text: str, pending: Sequence[str]) -> str:
 
 
 HOUSE_CHANGE = re.compile(
-    r"(?:(?:поменя|измени|исправ)\w* (?:номер )?дома? на|(?:номер )?дома? не \d+\w?,? а|номер дома(?: на)?|"
+    r"(?:(?:ошиб\w+|не туда),? дом\w*|(?:поменя|измени|исправ)\w* (?:номер )?дома? на|(?:номер )?дома? не \d+\w?,? а|номер дома(?: на)?|"
     r"не \d+\w? дом\w*,? а) (\d{1,4}[а-я]?)(?!\w)"
 )
 FEWER = r"(?:убери\w*|убрать|удали\w*)"
 PORTIONS = r"(одну|одна|один|1|две|два|2|три|3)(?: порци\w*| штук\w*)?"
 ONE_OFF = re.compile(rf"(?:нет,? )?(?:{PORTIONS} {FEWER}|{FEWER} {PORTIONS})[.! ]*")
 ONE_MORE = re.compile(rf"еще {PORTIONS}(?!\w)")
+# "No, not there, ..." before a new street.
+MOVED = re.compile(
+    r"(?i)^(?:(?:нет|ой|жок|жоқ),? )?(?:не туда|ошиб(?:ся|лась)|адрес (?:поменялся|другой|не тот)|мекенжай (?:баска|басқа))[,:.!]? +"
+)
 ASKS_PRICE = r"если.*(?:сколько|почем|дешевле)\b.*|(?:сколько|почем)\b.*если.*|.*если.*дешевле.*|.*дешевле (?:будет|выйдет).*|.*(?:будет|выйдет) дешевле.*"
 SHIFT = re.compile(r"на (полчаса|час|\d{1,3} минут\w*|\d час\w*) (?:по)?(позже|раньше)")
 
@@ -1953,9 +1958,34 @@ def warned(first: Intent, second: Intent) -> None:
     first.remark = first.remark or second.remark
 
 
+def detailed(text: str, ctx: NluContext) -> Parsed | None:
+    """A flat or a floor said alone, or an address the reading would cut to them. Their numbers count nothing."""
+    rest, parts = parts_of_address.split(text)
+    if not parts:
+        return None
+    if not rest:
+        found = Intent(action="answer", lang=ctx.lang, parts=parts)
+        return Parsed(intent=found, confident=True)
+    said = _parse(text, ctx).intent.address
+    if said:
+        street, kept = parts_of_address.split(said)
+        if kept == parts and re.search(r"[а-яёәғқңөұүһі]{3,} \d", street, re.IGNORECASE):
+            return None  # read whole: the street and every part are in it
+    result = parse(rest, ctx)
+    if not re.search(r"\d", result.intent.address or ""):
+        return None
+    result.intent.parts = parts
+    return result
+
+
 def parse(text: str, ctx: NluContext) -> Parsed:
     """One message read by the rules. A command in two parts is split once, never again inside a part."""
     text = reordered(text, ctx.pending)
+    if ctx.has_cart:
+        if result := detailed(text, ctx):
+            return result
+        if (m := MOVED.match(text)) and re.match(r"(?!дом)[^\d]*\d", text[m.end() :], re.IGNORECASE):
+            return parse(text[m.end() :], ctx)
     whole = re.sub(r"\s+", " ", text.strip())[:MAX_CHARS]
     if ctx.has_cart and (two := BOTH.match(whole)):
         first, second = _parse(two[1], ctx), _parse(two[2], ctx)
