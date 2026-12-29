@@ -323,3 +323,13 @@ def test_a_demand_row_is_public_only_when_every_word_is_known(name: str, public:
     from app.channels.admin import _public
 
     assert _public(name) is public
+
+
+def test_the_watcher_is_told_how_many_requests_are_hidden(client: TestClient) -> None:
+    import asyncio
+
+    for number, text in enumerate(("донер с осьминогом из таксима", "суп из акулы у саркыт")):
+        asyncio.run(client.app.state.bot.handle_message("web", f"web:{number}", text, datetime.now(TZ)))  # type: ignore[attr-defined]
+    sign_in(client, password="111")
+    rows = data(client)["analytics"]["missing"]
+    assert rows == [{"name": "другие запросы: названия видит оператор", "count": 2}]

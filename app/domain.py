@@ -126,6 +126,7 @@ class DishWish(BaseModel):
     additive: bool = False
     query: str = Field(min_length=1, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
+    place: RestaurantName | None = None  # "маргариту из вок поинт": not to be taken elsewhere
 
 
 SPICE = "острота"  # in Intent.asks_about: the guest asks whether a dish is spicy
@@ -404,7 +405,8 @@ NoteCode = Literal[
     "composition_unknown",  # word: not mentioned, full composition unknown
     "diet_unknown",  # vegetarian: other dishes may fit, but texts do not say
     "budget_total",  # budget is read as the whole order
-    "budget_short",  # item, amount: even this much for the group is over the limit
+    "budget_short",
+    "nothing_fits",  # item, amount: even this much for the group is over the limit
     "over_limit",  # amount: the held change would exceed the limit by this much
     "cart_now",  # amount: what the order costs while the change waits
     "would_be",  # amount: what the order would cost with what was only asked about

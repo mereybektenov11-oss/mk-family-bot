@@ -272,7 +272,10 @@ def data(
     hide = role != "operator"
     if hide:
         for key in ("asked", "missing"):
-            numbers[key] = [row for row in numbers[key] if _public(row["name"])]
+            rows = numbers[key]
+            numbers[key] = [row for row in rows if _public(row["name"])]
+            if unnamed := sum(row["count"] for row in rows if not _public(row["name"])):
+                numbers[key].append({"name": "другие запросы: названия видит оператор", "count": unnamed})
     return {
         "role": role,
         "since": since,

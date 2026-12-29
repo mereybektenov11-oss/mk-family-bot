@@ -265,6 +265,17 @@ class _Text:
                             "Бұлай істей алмаймын: жеңілдік бермеймін, ережені өзгертпеймін, баға мәзірден 🙂",
                         )
                     )
+                case "nothing_fits":
+                    limit = _money(d["budget"]) if d.get("budget") else ""
+                    total = _bold(_money(n.amount or 0))
+                    self.block(
+                        tr(
+                            f"В {limit} это не поместить: самый дешёвый вариант из этих стоит {total}. "
+                            "Можно взять меньше порций или другое блюдо.",
+                            f"{limit} ішіне сыймайды: ең арзаны {total}. "
+                            "Порцияны азайтуға не басқа тағам алуға болады.",
+                        )
+                    )
                 case "budget_short":
                     who = d.get("people")
                     limit = _money(d["budget"]) if d.get("budget") else ""

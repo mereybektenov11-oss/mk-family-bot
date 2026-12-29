@@ -420,3 +420,19 @@ def test_a_short_change_never_reopens_a_confirmed_order(text: str) -> None:
     reply = chat.say(text)
     assert chat.state.stage == "handed_off" and reply.kind != "quote", (chat.state.stage, reply.text)
     assert (chat.state.cart, chat.state.slots) == before
+
+
+@pytest.mark.parametrize("first", ["первый", "1", "плов"])
+def test_a_queued_dish_stays_at_the_restaurant_named_for_it(first: str) -> None:
+    chat = Chat()
+    chat.say("плов из афсоны и маргариту из вок поинт")
+    reply = chat.say(first)
+    dishes = [*reply.lines, *reply.later]
+    assert {raw()[x.item_id]["restaurant"] for x in dishes} == {"AFSONA", "Wok Point"}
+    assert sum(x.amount for x in dishes) == 3390 + 2690
+
+
+def test_a_budget_no_option_fits_is_said_before_the_choice() -> None:
+    reply = Chat().say("хочу 3 маргариты уложись в 4200")
+    assert reply.options and all(o.total > 4200 for o in reply.options)
+    assert "4 200" in reply.text.replace("\u00a0", " ") and "не поместить" in reply.text

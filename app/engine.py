@@ -614,9 +614,10 @@ class _Turn:
         while s.dish_queue:
             wish = s.dish_queue.pop(0)
             taken = {line.item_id for line in [*s.cart, *s.later]}
-            if taken & {item.id for item in _search(self.menu, wish.query)}:
+            if taken & {item.id for item in _search(self.menu, wish.query, wish.place)}:
                 continue
-            found = _search(self.menu, wish.query, x.restaurant) or _search(self.menu, wish.query)
+            there = _search(self.menu, wish.query, wish.place) if wish.place else []
+            found = there or _search(self.menu, wish.query, x.restaurant) or _search(self.menu, wish.query)
             fits = [item for item in found if planner.allowed(self.menu, item, x)]
             if not found:
                 self.missing(wish.query, x.restaurant)
@@ -723,9 +724,9 @@ class _Turn:
             return None
         asked = [_shown(query) for query in (i.dish_query, *(wish.query for wish in i.also))]
         found = [_search(self.menu, query) for query in asked]
+        own = i.wish_places if len(i.wish_places) == len(asked) else [None] * len(asked)
         if i.places:
             # A dish a named place sells by that name is meant there; a kind ("торт") goes to the place left over.
-            own = i.wish_places if len(i.wish_places) == len(asked) else [None] * len(asked)
             named = [
                 [x for p in ([mine] if mine else i.places) for x in _search(self.menu, q, p) if self.menu.search(q, p)]
                 for q, mine in zip(asked, own, strict=True)
@@ -754,7 +755,9 @@ class _Turn:
         if not other:
             return None
         # Every wish stays in the queue: the one the guest picks now is skipped later, the rest follow it.
-        self.s.dish_queue = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
+        own = i.wish_places if len(i.wish_places) == len(asked) else [None] * len(asked)
+        wishes = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
+        self.s.dish_queue = [w.model_copy(update={"place": p}) for w, p in zip(wishes, own, strict=True)]
         self.note("one_restaurant")
         self.r.data["which_first"] = True
         options = [_choices(items, self.menu, 1)[0] for items in (first, other)]
@@ -837,6 +840,11 @@ class _Turn:
                 cheapest = min(personal, key=cost)
                 self.note("budget_short", cheapest, amount=cost(cheapest))
         opts = _choices(shown, self.menu, i.quantity, people)
+        if limit and i.quantity and opts and not missing:
+            spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
+            cheapest_set = min(opts, key=lambda o: o.total)
+            if spent + cheapest_set.total > limit:  # said before the choice, not after it
+                self.note("nothing_fits", self.menu.get(cheapest_set.lines[0].item_id), amount=cheapest_set.total)
         if i.action == "info" and any(note.code == "budget_short" for note in self.r.notes):
             # "Does it fit?" is answered with the sum, nothing is put up for choice.
             note = next(note for note in self.r.notes if note.code == "budget_short" and note.item_id)
