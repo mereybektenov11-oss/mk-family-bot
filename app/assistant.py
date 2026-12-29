@@ -53,6 +53,7 @@ _OWN_ACTIONS = (
 )  # fmt: skip
 # Hours, addresses and delivery terms are facts of the engine.
 _FACTS = re.compile(r"доставк|жеткізу|работа|открыт|закрыт|адрес|\bгде\b|до скольки|во сколько|қайда|қашан", re.I)
+_HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
 _OWN_INQUIRIES = ("wait", "my_order", "more", "privacy", "documents", "area", "branches", "portion", "composition")
 
 
@@ -118,7 +119,7 @@ def reply(menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list
         return None
     if chat.topic == "off_topic":
         return Reply(kind="info", lang=lang, text=ONLY_FOOD[lang], data={"chat": True}, buttons=buttons)
-    said = chat.reply.strip()
+    said = _HELLO.sub("", chat.reply.strip())  # the talk is already open
     if not said or re.search(r"\d{3}|\d\s\d{3}|₸|тенге|теңге", said):  # prices come from the menu only
         return None
     known = {item.id for item in menu.items if planner.allowed(menu, item, state.slots)}
