@@ -832,3 +832,109 @@ def test_a_set_for_a_guest_who_eats_fish_has_no_meat(said: str) -> None:
     options = propose_after(chat, said, "төрт адамбыз", "20000")
     proteins = {(menu().get(x.item_id).protein, menu().get(x.item_id).group) for o in options for x in o.lines}
     assert all(p in ("none", "fish") or g == "drink" for p, g in proteins), proteins
+
+
+PLOV = ("плов чайханский в афсоне", "нет", "самовывоз в 19 картой")
+TWO = ("два плова", "1", "нет", "самовывоз к 19 картой")
+WOK = ("филадельфия, воккер и две кока-колы из Wok Point", "спасибо, нет",
+       "привезите: город, Молдагуловой 46, кв 92", "часов в семь вечера", "переводом на каспи")  # fmt: skip
+
+
+def after(base: tuple[str, ...], said: str) -> tuple[Chat, str]:
+    chat = Chat()
+    for text in base:
+        chat.say(text)
+    return chat, chat.say(said).text
+
+
+@pytest.mark.parametrize("said", ["а рис там какой", "а лук там есть", "а морковь там есть?", "а мясо там есть"])
+def test_a_question_about_the_dish_in_the_cart_adds_nothing(said: str) -> None:
+    chat, text = after(PLOV, said)
+    assert [x.qty for x in chat.state.cart] == [1], text
+    assert "Плов чайханский" in text and "10:00" not in text and "понять вас" not in text
+
+
+def test_not_today_but_tomorrow() -> None:
+    chat, text = after(TWO, "да но заберу не сегодня а завтра")
+    assert chat.state.slots.time and chat.state.slots.time.day == "tomorrow" and not chat.orders, text
+
+
+@pytest.mark.parametrize("said", ["да, но не надо второй плов", "второй плов не нужен"])
+def test_the_second_portion_is_taken_off(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert [x.qty for x in chat.state.cart] == [1], text
+
+
+@pytest.mark.parametrize("said", ["да только не в семь а в восемь", "не в 19, а в 20"])
+def test_a_corrected_hour_is_not_a_count_of_guests(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert "в 20:00" in text, text
+    assert chat.state.slots.people is None
+
+
+def test_options_over_the_budget_are_not_offered_when_one_fits() -> None:
+    reply = Chat().say("мне 2 донера до 3200 тг")
+    assert reply.options and all(o.total <= 3200 for o in reply.options), reply.text
+
+
+def test_instead_said_after_a_change_of_mind() -> None:
+    chat, text = after(PLOV, "передумал давай вместо плова манты с тыквой")
+    assert [n for n, _ in names(chat)] == ["Манты с тыквой"], text
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "квартира 29, а не 92",
+        "кв 29, цифры перепутал",
+        "в квартиру 29 везите",
+        "дом 48, перепутал",
+        "квартира 80, опечатался",
+        "код домофона 1234",
+    ],
+)
+def test_a_number_of_a_flat_or_house_never_becomes_a_count(said: str) -> None:
+    chat, text = after(WOK, said)
+    assert [x.qty for x in chat.state.cart] == [1, 1, 2], text
+    number = next(word for word in said.replace(",", " ").split() if word.isdecimal())
+    assert number in (chat.state.slots.address or ""), chat.state.slots.address
+
+
+@pytest.mark.parametrize("said", ["уберите филадельфию", "воккер вычеркните"])
+def test_a_dish_is_taken_out(said: str) -> None:
+    chat, text = after(WOK, said)
+    assert len(chat.state.cart) == 2, text
+
+
+@pytest.mark.parametrize(
+    ("said", "at"),
+    [("на пятнадцать минут раньше", "18:45"), ("на десять минут позже", "19:10"), ("минуту, спрошу у жены", "19:00")],
+)
+def test_minutes_said_in_words(said: str, at: str) -> None:
+    chat, text = after(WOK, said)
+    assert chat.state.slots.time and chat.state.slots.time.at == at, text
+    assert chat.state.slots.people is None
+
+
+@pytest.mark.parametrize("said", ["карта не работает, дам наличкой", "карту забыл, будет наличка"])
+def test_the_refused_way_of_paying_is_not_chosen(said: str) -> None:
+    chat, text = after(WOK, said)
+    assert chat.state.slots.payment == "cash", text
+
+
+@pytest.mark.parametrize("said", ["хочу фондю", "нам бы дёнер с олениной"])
+def test_an_absent_dish_is_named_as_absent(said: str) -> None:
+    assert Chat().say(said).kind == "not_found"
+
+
+def test_a_cuisine_nobody_cooks_is_said_to_be_absent() -> None:
+    assert "кухни нет" in Chat().say("нас двое, хотим индийскую кухню до 8000").text
+
+
+def test_an_allergy_to_meat_also_covers_unknown_fillings() -> None:
+    from app.domain import Slots
+    from app.planner import allowed
+    from tests.helpers import menu
+
+    unknown = [i for i in menu().items if i.protein == "unknown" and i.group != "drink"]
+    assert unknown and not any(allowed(menu(), item, Slots(allergies=["мясо"])) for item in unknown)

@@ -1913,6 +1913,7 @@ def reordered(text: str, pending: Sequence[str]) -> str:
     """The same wish in the order the readers know: no number is left to be taken for a count of something else."""
     text = thousands(text)
     text = re.sub(r"(?i)\bна ?вынос\b", "самовывоз", text)
+    text = re.sub(r"(?i)\bд[её]нер", "донер", text)
     text = UNWANTED.sub(lambda m: "без " + GENITIVE_FOOD[(m["a"] or m["b"] or m["c"]).lower()], text)
     text = re.sub(r"(?i)(?<!сэндвич-)\b(?:курин\w+ донер\w*|донер\w* курин\w+)", "донер из курицы", text)
     values = lex.AMOUNTS | lex.NUMBERS
@@ -1959,7 +1960,7 @@ def reordered(text: str, pending: Sequence[str]) -> str:
 
 HOUSE_CHANGE = re.compile(
     r"(?:(?:ошиб\w+|не туда),? дом\w*|(?:поменя|измени|исправ)\w* (?:номер )?дома? на|(?:номер )?дома? не \d+\w?,? а|номер дома(?: на)?|"
-    r"не \d+\w? дом\w*,? а) (\d{1,4}[а-я]?)(?!\w)"
+    r"не \d+\w? дом\w*,? а) (\d{1,4}[а-я]?)(?!\w)|^дом (\d{1,4}[а-я]?)(?=,? (?:а не \d|перепутал|опечатал|ошиб))"
 )
 FEWER = r"(?:убери\w*|убрать|удали\w*)"
 PORTIONS = r"(одну|одна|один|1|две|два|2|три|3)(?: порци\w*| штук\w*)?"
@@ -1967,6 +1968,16 @@ ONE_OFF = re.compile(rf"(?:нет,? )?(?:{PORTIONS} {FEWER}|{FEWER} {PORTIONS})[
 ONE_MORE = re.compile(rf"еще {PORTIONS}(?!\w)")
 CHANGE_FROM = re.compile(r"(?i)(?:,? ?и )?(?:нужна )?сдач[ауи]\w* с \d[\d ]*\d")
 PAYING = re.compile(rf"{CHANGE_FROM.pattern}|(?i:половин[уа] \w+,? (?:а )?половин[уа] \w+)")
+# "а лук там есть": a question about what is in the dishes already chosen, with or without a mark.
+INSIDE = re.compile(
+    r"(?i)^(?:а |и )?(?:(?P<a>[а-яё]{3,}) там|там (?:есть )?(?P<b>[а-яё]{3,}))(?: (?:есть|какой|какая|какое|какие|имеется))?[ ?.!]*$"
+)
+# The numbers of such a message belong to the address.
+ADDRESS_WORDS = re.compile(
+    r"(?i)(?<!\w)(?:дом|квартир\w*|кв|подъезд\w*|этаж\w*|домофон\w*|корпус\w*|перепутал\w*|опечатал\w*)(?!\w)"
+)
+# "не в семь а в восемь": both numbers are hours.
+HOUR_CORRECTED = re.compile(r"(?i)(?<!\w)не (?:в|к|на) [\w:.]+,? а (?:в|к|на) ")
 # A question about a dish or a service: it is answered, nothing in the order changes.
 QUESTION = re.compile(
     r"^а\s[^.!]*\?$|(?<!\w)(?:сколько|калори\w*|халяль|вкусн\w*|остр\w*|дешевле|из чего|что (?:в|входит)|возите|где забир\w*)(?!\w)[^.!]*\?$"
@@ -2014,7 +2025,7 @@ SHIFT = re.compile(r"на (полчаса|час|\d{1,3} минут\w*|\d час
 def corrections(s: str, intent: Intent, ctx: NluContext) -> str:
     """Short changes of what is already agreed: a house number, portions, the time. Their numbers count nothing else."""
     if m := HOUSE_CHANGE.search(s):
-        intent.house = m[1]
+        intent.house = m[1] or m[2]
         s = mask(s, m)
     if m := SHIFT.search(s):
         said = m[1].split()
@@ -2090,9 +2101,16 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if ctx.has_cart:
         if (m := MOVED.match(text)) and re.match(r"(?!дом)[^\d]*\d", text[m.end() :], re.IGNORECASE):
             text = text[m.end() :]
+        if m := INSIDE.match(text.strip()):
+            word = (m["a"] or m["b"]).lower()
+            if word not in ("что", "чего", "еще", "ещё"):
+                asked = Intent(action="info", lang=ctx.lang, inquiry="composition", asks_about=[word])
+                return Parsed(intent=asked, confident=True)
         if result := detailed(text, ctx):
             return result
     result = commands(text, ctx)
+    if ctx.has_cart and (ADDRESS_WORDS.search(text) or HOUR_CORRECTED.search(text)) and not result.intent.dish_query:
+        result.intent.people = result.intent.quantity = None
     if kazakh:
         result.intent.lang = "kk"
     if paying:
@@ -2451,6 +2469,9 @@ def read(text: str, ctx: NluContext) -> Parsed:
         # "корейская морковь" names a dish; "не китайское" and "кытай тамагы емес" refuse the cuisine.
         if not (find(r"(?:не|кроме|без) $", s[: m.start()]) or word == "емес" or (word and lex.dish_word(word))):
             intent.cuisine, intent.cuisine_asked = "asian", text[m.start() : m.end()]
+        s = mask(s, m)
+    if not intent.cuisine and (m := find(lex.OTHER_CUISINE, s)):
+        intent.cuisine_absent = m[0].split()[0]
         s = mask(s, m)
     if intent.fulfilment == "pickup":
         s = re.sub(r"\b(?:курьер|доставк)\w*", lambda m: " " * len(m[0]), s)

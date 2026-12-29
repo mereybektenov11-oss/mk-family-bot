@@ -276,7 +276,11 @@ class Menu:
         """All meaningful terms must occur in this name, without fuzzy menu ranking."""
         name = roots(fold(item.name))
         terms = [w for w in tokens(fold(query)) if w not in _STOP]
-        return bool(terms) and all((_ALIASES.get(stem(w), roots(w)) | roots(w)) & name for w in terms)
+        # "уберите филадельфию": the accusative of a name ending in "-ия" is read as the name.
+        forms = [w[:-1] + "я" if w.endswith("ию") else w for w in terms]
+        return bool(terms) and all(
+            (_ALIASES.get(stem(w), roots(w)) | roots(w) | roots(f)) & name for w, f in zip(terms, forms, strict=True)
+        )
 
     def mentions(self, item: MenuItem, word: str) -> bool:
         words = roots(f"{item.name} {item.composition} {item.description}")

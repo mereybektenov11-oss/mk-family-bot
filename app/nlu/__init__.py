@@ -467,6 +467,7 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
                 "parts",
                 "swap",
                 "had_address",
+                "cuisine_absent",
             )
         }
         if base.hold:

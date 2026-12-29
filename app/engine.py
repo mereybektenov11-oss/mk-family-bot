@@ -868,6 +868,10 @@ class _Turn:
             elif personal := [item for item in shown if item.group in PERSONAL]:
                 cheapest = min(personal, key=cost)
                 self.note("budget_short", cheapest, amount=cost(cheapest))
+        if limit and i.quantity and not missing:
+            spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
+            if within := [item for item in allowed if spent + item.price_kzt * i.quantity <= limit]:
+                shown = within
         opts = _choices(shown, self.menu, i.quantity, people)
         if limit and i.quantity and opts and not missing:
             spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
@@ -939,7 +943,8 @@ class _Turn:
         s.pending = []
         for line in s.cart:
             item = self.menu.get(line.item_id)
-            if any(self.menu.mentions(item, w) for w in x.allergies):
+            unknown = item.protein == "unknown" and item.group != "drink"
+            if any(self.menu.mentions(item, w) or (unknown and roots(w) & roots("мясо")) for w in x.allergies):
                 r.data["conflict"] = item.name
                 return self.blocked(item)
             if x.vegetarian and item.group != "drink" and item.protein != "none":
@@ -1278,6 +1283,8 @@ class _Turn:
             return self.finish("question")
         if i.kids_unclear:
             self.note("kids_unclear")
+        if i.cuisine_absent:
+            self.note("no_cuisine")
         if i.cuisine_asked:
             self.note("cuisine_nearest", word=i.cuisine_asked)
         if i.bad_people:

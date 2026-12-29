@@ -29,6 +29,10 @@ OTHER_PLACES = (
 ABSENT = set(
     [
         "хинкали",
+        "фондю",
+        "оленина",
+        "олениной",
+        "тирамису",
         "окрошка",
         "вареники",
         "солянка",
@@ -70,6 +74,9 @@ CUISINES: dict[Cuisine, str] = {
 }
 
 # Cuisines no restaurant of ours is listed under: the nearest is pan-asian, and the guest is told so.
+OTHER_CUISINE = (
+    r"(?<!\w)(?:индийск|мексиканск|грузинск|французск|вьетнамск|греческ|испанск)\w* (?:кухн|ед[уаы]|блюд)\w*"
+)
 NEAREST_CUISINE = r"(?<!\w)(?:китайск\w*|кытай\w*|корейск\w*|корей(?= (?:ас|тамак|тагам))|японск\w*|жапон\w*|тайск\w*)"
 
 RU = [
