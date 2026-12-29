@@ -512,3 +512,80 @@ def test_a_question_at_checkout_changes_nothing(question: str) -> None:
 def test_a_long_repeated_prefix_is_read_once(word: str) -> None:
     chat = ordered()
     chat.say(word * 400 + "Маресьева 21")
+
+
+RAMEN = (
+    "Два чикен рамена из Wok Point",
+    "нет, спасибо",
+    "доставка по городу, Маресьева 12, кв 5",
+    "к 19:00",
+    "наличкой",
+)
+FAST = (
+    "два чизбургера, картофель фри и айран из Таксима",
+    "нет",
+    "доставка по городу, Есет батыра 80",
+    "к 20:00",
+    "каспи",
+)
+SOMA = ("Маған екі сомян керек, Wok Point", "жоқ", "жеткізу, қала іші, Абай 25", "сағат 19:00-ге", "қолма-қол")
+
+
+def names(chat: Chat) -> list[tuple[str, int]]:
+    return [(raw()[x.item_id]["name"], x.qty) for x in chat.state.cart]
+
+
+@pytest.mark.parametrize(
+    ("base", "said", "cart"),
+    [
+        (RAMEN, "рамен не надо, лучше воккер два", [("Воккер", 2)]),
+        (RAMEN, "один чикен рамен замените на том-ям", [("Чикен рамен", 1), ("Том-ям чикен", 1)]),
+        (RAMEN, "вместо одного рамена сделайте том-ям", [("Чикен рамен", 1), ("Том-ям чикен", 1)]),
+        (RAMEN, "давай три вместо двух", [("Чикен рамен", 3)]),
+        (RAMEN, "а давайте лучше один", [("Чикен рамен", 1)]),
+        (FAST, "айран не нужен", [("Чизбургер", 2), ("Картофель фри", 1)]),
+        (FAST, "фри уберите, айранов сделайте три", [("Чизбургер", 2), ("Айран", 3)]),
+        (FAST, "колу вместо айрана", [("Чизбургер", 2), ("Картофель фри", 1), ("Кока-Кола", 1)]),
+        (FAST, "вместо фри наггетсы", [("Чизбургер", 2), ("Айран", 1), ("Наггетсы", 1)]),
+        (SOMA, "үшеу жасаңыз", [("Сомян", 3)]),
+        (SOMA, "біреуін алып тастаңыз", [("Сомян", 1)]),
+    ],
+)
+def test_a_change_of_the_dishes_said_in_passing(base: tuple[str, ...], said: str, cart: list[tuple[str, int]]) -> None:
+    chat = Chat()
+    for text in base:
+        chat.say(text)
+    reply = chat.say(said)
+    assert sorted(names(chat)) == sorted(cart), reply.text
+
+
+@pytest.mark.parametrize(
+    ("said", "at"),
+    [
+        ("минут на 30 раньше", "18:30"),
+        ("вместо 19:00 сделайте 20:30", "20:30"),
+        ("подождите минутку", "19:00"),
+        ("бір сағат ерте", "18:00"),
+        ("бир сагат ерте", "18:00"),
+    ],
+)
+def test_a_change_of_time_said_in_passing(said: str, at: str) -> None:
+    chat = ordered()
+    chat.say(said)
+    assert chat.state.slots.time and chat.state.slots.time.at == at
+    assert [x.qty for x in chat.state.cart] == [2]
+
+
+@pytest.mark.parametrize("said", ["половину наличкой, половину картой", "да, и сдачу с 20000"])
+def test_a_wish_about_paying_reaches_the_operator(said: str) -> None:
+    chat = ordered(said, "да")
+    assert chat.orders and any("наличк" in n or "20000" in n for n in chat.orders[-1].operator_notes)
+    assert chat.state.slots.budget_kzt is None
+
+
+@pytest.mark.parametrize(
+    "text", ["a chto v Абая 15 возите?", "а сколько доставка на Абая 15?", "а в Нур-Сити, Абая 10, вы возите?", "кв 15"]
+)
+def test_a_question_with_an_address_stays_on_the_server(text: str) -> None:
+    ctx = NluContext(pending=["confirm"], has_cart=True)
+    assert private(text, ctx, parse(text, ctx).intent)

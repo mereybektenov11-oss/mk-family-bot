@@ -588,7 +588,7 @@ class _Turn:
                 return self.blocked(item)
         if s.cart and self.x.restaurant != o.restaurant and not replace:
             if o.replacing:
-                s.cart = [line for line in s.cart if line.item_id != o.replacing]
+                s.cart = self.without_replaced(o.replacing)
             for line in o.lines:
                 self.park(line.item_id, line.qty)
             s.options = []
@@ -596,7 +596,7 @@ class _Turn:
         if o.replacing:
             old = roots(self.menu.get(o.replacing).name)
             s.operator_notes = [n for n in s.operator_notes if ": без " not in n or not old & roots(n)]
-            s.cart = [line for line in s.cart if line.item_id != o.replacing]
+            s.cart = self.without_replaced(o.replacing)
         if replace:
             s.cart = []
         self.x.restaurant = o.restaurant
@@ -604,6 +604,17 @@ class _Turn:
             self.add(line.item_id, line.qty)
         s.options = []
         return self.next_dish()
+
+    def without_replaced(self, item_id: str) -> list[CartLine]:
+        """The cart without the replaced dish; "one of them" leaves the others."""
+        swap = self.i.swap
+        kept: list[CartLine] = []
+        for line in self.s.cart:
+            if line.item_id != item_id:
+                kept.append(line)
+            elif swap and line.qty > swap:
+                kept.append(line.model_copy(update={"qty": line.qty - swap}))
+        return kept
 
     def resume_choice(self) -> StepResult:
         self.cart()

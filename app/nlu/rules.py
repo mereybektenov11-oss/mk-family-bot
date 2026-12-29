@@ -9,6 +9,7 @@ from typing import Literal
 from app.domain import SPICE, UNNAMED, Action, DishWish, Intent, Lang, RestaurantName, TimeWish
 from app.nlu import NluContext, Parsed, spelling
 from app.nlu import address as parts_of_address
+from app.nlu import changes as said_in_passing
 from app.nlu import lexicon as lex
 from app.steps import CHOICES
 from app.text import fold, roots
@@ -1818,7 +1819,7 @@ GENITIVE = {
     )
 } | {"тридцати": 30, "сорока": 40, "пятидесяти": 50}
 TAKE = r"(?:убери|уберите|удали|удалите|убрать|убираем)"
-PUT = r"(?:добавь|добавьте|добавить|докинь|закажи|положи)"
+PUT = r"(?:добавь|добавьте|добавить|докинь|закажи|положи|сделай|сделайте)"
 BOTH = re.compile(rf"(?i)^(.*?\b{TAKE}\b[^,.;]+?)(?:\s*[,;]\s*|\s+)(?:и |а |потом |затем )?({PUT}\b.+)$")
 
 
@@ -1903,6 +1904,8 @@ FEWER = r"(?:убери\w*|убрать|удали\w*)"
 PORTIONS = r"(одну|одна|один|1|две|два|2|три|3)(?: порци\w*| штук\w*)?"
 ONE_OFF = re.compile(rf"(?:нет,? )?(?:{PORTIONS} {FEWER}|{FEWER} {PORTIONS})[.! ]*")
 ONE_MORE = re.compile(rf"еще {PORTIONS}(?!\w)")
+CHANGE_FROM = re.compile(r"(?i)(?:,? ?и )?(?:нужна )?сдач[ауи]\w* с \d[\d ]*\d")
+PAYING = re.compile(rf"{CHANGE_FROM.pattern}|(?i:половин[уа] \w+,? (?:а )?половин[уа] \w+)")
 # A question about a dish or a service: it is answered, nothing in the order changes.
 QUESTION = re.compile(
     r"^а\s[^.!]*\?$|(?<!\w)(?:сколько|калори\w*|халяль|вкусн\w*|остр\w*|дешевле|из чего|что (?:в|входит)|возите|где забир\w*)(?!\w)[^.!]*\?$"
@@ -1933,6 +1936,7 @@ def asked_only(text: str, intent: Intent) -> None:
         intent.action = "show_cart"
     elif m := re.search(r"(?:что в|калори\w* в) ([а-я]{4,})\??$", low):
         intent.inquiry, intent.dish_query = "composition", m[1][:-1]
+    intent.had_address = bool(intent.address)  # still not to be shown to a model
     intent.fulfilment = intent.zone = intent.address = intent.time = intent.payment = None
     intent.people = intent.quantity = intent.budget_kzt = None
     intent.spicy, intent.also = "unknown", []
@@ -2015,13 +2019,24 @@ def detailed(text: str, ctx: NluContext) -> Parsed | None:
 
 def parse(text: str, ctx: NluContext) -> Parsed:
     """One message read by the rules. Each step below runs once: a long message never reads itself again."""
-    text = reordered(text, ctx.pending)[:MAX_CHARS]
+    text = said_in_passing.plain(reordered(text, ctx.pending)[:MAX_CHARS], ctx.has_cart)
+    paying = None
+    if ctx.has_cart and PAYING.search(text):
+        paying = text.strip()[:120]  # the operator takes it from the guest's own words
+        text = CHANGE_FROM.sub("", text).strip(" ,.;")
     if ctx.has_cart:
         if (m := MOVED.match(text)) and re.match(r"(?!дом)[^\d]*\d", text[m.end() :], re.IGNORECASE):
             text = text[m.end() :]
         if result := detailed(text, ctx):
             return result
-    return commands(text, ctx)
+    result = commands(text, ctx)
+    if paying:
+        result.intent.remark = paying
+        if result.intent.action == "unknown":
+            result.intent.action = "answer"
+    if re.match(r"(?i)замени\w* (?:один|одну|1) ", text):
+        result.intent.swap = 1
+    return result
 
 
 def commands(text: str, ctx: NluContext) -> Parsed:
@@ -2031,7 +2046,7 @@ def commands(text: str, ctx: NluContext) -> Parsed:
         first, second = _parse(two[1], ctx), _parse(two[2], ctx)
         if first.intent.action == "remove" and second.intent.dish_query:
             warned(first.intent, second.intent)
-            if second.intent.action == "add":
+            if second.intent.action == "add" and not two[2].lower().startswith("сделай"):
                 second.intent.additive = True  # "добавь" after "убери" never sets the count lower
             first.intent.then = second.intent
             return Parsed(intent=first.intent, confident=first.confident and second.confident)

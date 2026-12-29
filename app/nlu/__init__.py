@@ -141,6 +141,8 @@ def private(text: str, ctx: NluContext, base: Intent) -> bool:
     if (
         "address" in ctx.pending
         or base.address
+        or base.had_address
+        or base.parts
         or (base.then and base.then.address)
         or sum(ch.isdigit() for ch in text) >= 7
     ):
@@ -463,6 +465,8 @@ async def understand(text: str, ctx: NluContext, provider: IntentProvider | None
                 "shift",
                 "wish_places",
                 "parts",
+                "swap",
+                "had_address",
             )
         }
         if base.hold:
