@@ -78,6 +78,8 @@ _TELL = re.compile(
     r"|как (?:дела|погода)",
     re.I,
 )
+# At the address step a preposition of place may name where the guest lives.
+_NEAR = re.compile(r"\b(?:на|у|во?|возле|около|до|напротив|рядом|за|по) [а-яё]{3,}", re.I)
 _GREETS = re.compile(r"^\s*(?:привет|здравств|добрый|салам|сәлем|сәлеметсіз|хай\b)", re.I)
 _HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
 
@@ -114,7 +116,9 @@ def talkable(text: str, intent: Intent, pending: list[Pending], has_cart: bool =
         return False
     if intent.action == "off_topic":
         return True
-    if {"zone", "address"} & set(pending) and not (asked and _OPENS.match(text.strip())):
+    if {"zone", "address"} & set(pending) and not (
+        asked and "?" in text and _OPENS.match(text.strip()) and not _NEAR.search(text)
+    ):
         return False  # the answer to these questions may name where the guest lives
     if asked:
         change = any(getattr(intent, name) for name in (*_TOLD, "dish_query", "quantity"))
