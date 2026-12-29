@@ -354,7 +354,7 @@ class _Turn:
             elif wish.quantity and line.qty != wish.quantity:
                 line.qty = wish.quantity
                 s.last_item = line.item_id
-        if i.keep_only:
+        if i.keep_only and kept:  # nothing of what stays was found: the order is not emptied by a guess
             s.cart = [line for line in s.cart if line in kept]
             s.options = []
             s.pending = []
@@ -576,6 +576,8 @@ class _Turn:
 
     def offer(self, options: list[ProposedSet], kind: ReplyKind, pending: Pending) -> StepResult:
         s = self.s
+        if options is not s.options:
+            s.choice_query = self.r.data.get("choosing") if pending == "dish_choice" else None
         s.options = [o.model_copy(deep=True) for o in options]
         self.r.options = s.options
         s.pending = [pending] if options else []
@@ -684,8 +686,27 @@ class _Turn:
     def same_dish(self, query: str) -> bool:
         """The guest names one more kind of the dish that is being chosen: that answers the choice."""
         offered = [roots(o.lines[0].name) for o in self.s.options]
-        found = [roots(item.name) for item in _search(self.menu, query, None)]
-        return bool(offered and found and frozenset.intersection(*offered, *found))
+        items = _search(self.menu, query, None)
+        found = [roots(item.name) for item in items]
+        if offered and found and frozenset.intersection(*offered, *found):
+            return True
+        # "сорпа", then "сорпа из конины": three of ten soups were shown, the guest names another of the ten.
+        asked = _search(self.menu, self.s.choice_query, None) if self.s.choice_query else []
+        return bool(items) and {item.id for item in items} <= {item.id for item in asked}
+
+    def name_option(self) -> None:
+        """ "тауық кеспесі, Кеспе из курицы": the food and the full name of an option are one answer."""
+        s, i = self.s, self.i
+        if s.pending != ["dish_choice"] or i.action != "add" or not i.also or i.additive or i.replace:
+            return
+        wishes = [DishWish(query=i.dish_query or "", quantity=i.quantity), *i.also]
+        for option in s.options:
+            item = self.menu.get(option.lines[0].item_id)
+            exact = next((w for w in wishes if roots(item.name) == roots(w.query)), None)
+            if exact and all(item.id in {found.id for found in _search(self.menu, w.query, None)} for w in wishes):
+                i.dish_query, i.also = exact.query, []
+                i.quantity = next((w.quantity for w in wishes if w.quantity), None)
+                return
 
     def recount(self) -> None:
         """A set offered for N people follows the number of people; dishes named by the guest do not."""
@@ -1551,6 +1572,7 @@ class _Turn:
                 self.note("kitchen_note", word=word)
                 if wish_text not in s.operator_notes and len(s.operator_notes) < MAX_NOTES:
                     s.operator_notes.append(wish_text)
+        self.name_option()
         if (
             s.cart
             and i.dish_query

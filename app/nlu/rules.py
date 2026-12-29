@@ -1250,6 +1250,28 @@ NOT_NAMED = r"разницы|острого|скидки|скидок|кажет
 FREE = r"(?:нет|жок|можно|болады)"
 
 
+def left_in(said: str, intent: Intent) -> None:
+    """ "кебаб уберите, только роллы": what stays is not taken out together with what goes."""
+    wishes = [DishWish(query=intent.dish_query or "", quantity=intent.quantity), *intent.also]
+    stays = [
+        re.search(
+            rf"(?:^|[,.;:!-] *|\b(?:а|и|но) )(?:(?:а|и|но|пусть) )*(?:только|лишь|остав(?:ь|ьте|ляем|им)(?: только)?"
+            rf"|останутся(?: только)?) (?:\d+ |\w+ )?{re.escape(fold(wish.query))}(?!\w)",
+            said,
+        )
+        or re.search(rf"(?<!\w){re.escape(fold(wish.query))} (?:остав(?:ь|ьте|ляем|им)|пусть останется|калсын)\b", said)
+        for wish in wishes
+    ]
+    if any(stay and wish.quantity for wish, stay in zip(wishes, stays, strict=True)):
+        return  # "оставьте один ролл" is a number of portions
+    gone = [wish for wish, stay in zip(wishes, stays, strict=True) if not stay]
+    if not gone and intent.keep_only:
+        intent.action = "add"  # "уберите всё, оставьте только роллы": the dish named stays, the rest goes
+    if gone and len(gone) < len(wishes):
+        intent.dish_query, intent.quantity, intent.also = gone[0].query, gone[0].quantity, gone[1:]
+        intent.keep_only = False  # what goes is named, nothing else is taken out
+
+
 def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
     """The guest corrects the list: "только орехи", "на молоко нет", "сүтке жоқ".
 
@@ -2416,7 +2438,11 @@ def read(text: str, ctx: NluContext) -> Parsed:
         commands.add("recommend")
     if (
         ctx.has_cart
-        and find(r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*", s)
+        and find(
+            r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*"
+            r"|(?:курьер|доставк)\w* (?:(?:тогда|пожалуйста|лучше|можно|надо|нужно|хочу) )?отмен\w*",
+            s,
+        )
         and not find(r"отмен\w* (?:весь )?заказ", s)
     ):
         commands.discard("cancel")
@@ -2985,6 +3011,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.action = "recommend"  # "is there food for two for 650?" asks for an offer, not for opening hours
     if ctx.has_cart:
         asked_only(text, intent)
+    if ctx.has_cart and intent.action == "remove" and intent.dish_query:
+        left_in(fold(text), intent)
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)

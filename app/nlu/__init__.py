@@ -220,6 +220,14 @@ def may_answer(model: Intent, base: Intent, text: str, ctx: NluContext) -> bool:
     return not said and not objects(text) and model.action in ("answer", "checkout", "thanks", "unknown")
 
 
+# Without a number or one of these words a message says nothing about time.
+TIME_SAID = (
+    r"\d|\b(?:час|минут|секунд|полчас|полдень|полдн|полноч|полов|четверт|утр|дн[её]м|вечер|ноч|обед|ужин|завтра|сегодн|"
+    r"сейчас|скор|быстр|срочн|побыстр|поскор|раньше|пораньше|позже|попозже|потом|врем|"
+    r"один|одинн|дв[аеу]|тр[иеё]|четыр|пят|шест|сем|восьм|восем|девят|десят|"
+    r"сагат|жарты|казир|тез|шапшан|ерте|кеш|тан|тус|тун|ертен|бугин|уакыт|"
+    r"бир|еки|уш|торт|бес|алты|жети|сегиз|тогыз|он)"
+)
 # What the model may add to a message that the rules have understood.
 ADDS = ("people", "children", "time", "payment", "fulfilment", "zone", "budget_kzt", "budget_scope")
 CHANGES = {"quantity", "additive", "corrected", "replace", "dish_query", "time", "payment", "people", "change",
@@ -251,6 +259,9 @@ def combine(base: Intent, model: Intent, text: str, ctx: NluContext, confident: 
         model = model.model_copy(update={"exclude": words})
         patch.pop("exclude", None)
         patch |= {"exclude": words} if words else {}
+    if ctx.has_cart and "time" not in ctx.pending and not base.time and not re.search(TIME_SAID, fold(text)):
+        patch.pop("time", None)  # an agreed time moves only when the guest speaks about time
+        model = model.model_copy(update={"time": None})
     if model.yes_no and not may_answer(model, base, text, ctx):
         patch.pop("yes_no")
     if not ctx.has_cart:
@@ -299,7 +310,8 @@ def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: In
     from app.nlu.rules import real_dish
 
     if base.dish_query and model.dish_query and real_dish(base.dish_query):
-        if model.quantity and not base.also:
+        guessed = ctx.pending == ["dish_choice"] and model.quantity == 1  # the number said before the choice stays
+        if model.quantity and not base.also and not guessed:
             merged["quantity"] = model.quantity
         if not base.replace and not model.replace:
             merged |= {"or_dish": model.dish_query, "or_also": model.also}
@@ -311,7 +323,9 @@ def edits(merged: dict[str, Any], patch: dict[str, Any], base: Intent, model: In
             merged |= {"action": "add", "replace": model.replace, "dish_query": model.dish_query}
             merged.pop("also", None)
         elif ctx.has_cart and (model.corrected or model.additive):
-            merged |= {"corrected": model.corrected, "additive": model.additive and not model.corrected}
+            # A dish named while choosing is the answer; it is one more only when the guest says so.
+            more = model.additive and (base.additive or ctx.pending != ["dish_choice"])
+            merged |= {"corrected": model.corrected, "additive": more and not model.corrected}
     elif ctx.has_cart and not base.dish_query and not model.dish_query and (model.additive or model.corrected):
         if model.corrected and not model.quantity:
             return
