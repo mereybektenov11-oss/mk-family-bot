@@ -154,6 +154,8 @@ def talkable(text: str, intent: Intent, pending: list[Pending], has_cart: bool =
     """True: the guest asks or chats. The model may still say that it is an order."""
     if intent.numbered or intent.option or intent.yes_no or intent.action in _COMMANDS or "allergy" in pending:
         return False
+    if intent.inquiry in ("priciest", "cheapest", "compare"):
+        return False  # only the menu can rank and compare dishes
     asked = question(text, intent)
     soft = ("children",) if asked else ()  # "что-нибудь для ребёнка подскажи?" is a question
     if _HEALTH.search(text) or any(getattr(intent, name) for name in _ALWAYS if name not in soft):

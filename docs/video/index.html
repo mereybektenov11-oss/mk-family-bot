@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>MK Family · ролик о боте</title>
+<style>body{margin:0;background:#2A1526;display:grid;place-items:center;min-height:100vh}canvas{width:min(100vw,177.7vh);height:auto}</style>
+</head>
+<body>
+<canvas width="1920" height="1080"></canvas>
+<script src="shots.js"></script>
+<script>
+// Every frame is worked out from the time alone: window.seek(seconds) draws that exact moment.
+const canvas = document.querySelector('canvas'), g = canvas.getContext('2d');
+const W = 1920, H = 1080, BG = '#F5F1F7', INK = '#2A1526', MUTED = '#6B5468', SUN = '#FFC52E', EDGE = '#DDD2E0', DONE = '#1E7A46';
+const FONT = '"Golos Text","Segoe UI",system-ui,sans-serif';
+const images = {};
+const ready = Promise.all(Object.entries(SHOTS).map(([name, src]) => new Promise((done, fail) => {
+  const image = new Image();
+  image.onload = () => { images[name] = image; done(); };
+  image.onerror = fail;
+  image.src = src;
+})));
+
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => 1 - Math.pow(1 - clamp(v), 3);
+
+function box(x, y, w, h, r, fill, stroke, shadow) {
+  g.save();
+  if (shadow) { g.shadowColor = 'rgba(61,24,56,.16)'; g.shadowBlur = 48; g.shadowOffsetY = 18; }
+  g.beginPath(); g.roundRect(x, y, w, h, r);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  g.shadowColor = 'transparent';
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = 2; g.stroke(); }
+  g.restore();
+}
+
+// Text lands with one short move; `at` is when it starts, in seconds from the start of the beat.
+function text(value, x, y, size, t, {at = 0, color = INK, weight = 700, align = 'left'} = {}) {
+  const p = ease((t - at) / .5);
+  if (p <= 0) return;
+  g.save();
+  g.globalAlpha *= p;
+  g.fillStyle = color; g.textAlign = align; g.textBaseline = 'alphabetic';
+  g.font = `${weight} ${size}px ${FONT}`;
+  g.fillText(value, x, y + (1 - p) * 28);
+  g.restore();
+}
+
+// A real screen of the chat, with a slow push-in.
+function screen(name, x, y, h, t, at = 0) {
+  const image = images[name], w = h * image.width / image.height, p = ease((t - at) / .7);
+  if (p <= 0) return;
+  const zoom = 1 + .025 * clamp((t - at) / 8);
+  g.save();
+  g.globalAlpha *= p;
+  g.translate(x + w / 2, y + h / 2 + (1 - p) * 40);
+  g.scale(zoom, zoom);
+  box(-w / 2, -h / 2, w, h, 36, '#FFFFFF', null, true);
+  g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 36); g.clip();
+  g.drawImage(image, -w / 2, -h / 2, w, h);
+  box(-w / 2, -h / 2, w, h, 36, null, EDGE);
+  g.restore();
+}
+
+function avatar(cx, cy, size, t) {
+  g.save();
+  g.globalAlpha *= ease(t / .5);
+  g.beginPath(); g.arc(cx, cy, size / 2, 0, Math.PI * 2); g.clip();
+  g.drawImage(images.avatar, cx - size / 2, cy - size / 2, size, size);
+  g.restore();
+}
+
+const BEATS = [
+  [4, t => {
+    avatar(W / 2, 250, 170, t);
+    text('Напишите, как другу.', W / 2, 540, 128, t, {at: .2, align: 'center'});
+    text('Заказ еды из ресторанов MK Family в Актобе', W / 2, 650, 46, t, {at: 1, align: 'center', color: MUTED, weight: 500});
+    text('прототип для хакатона', W / 2, 960, 30, t, {at: 1.4, align: 'center', color: MUTED, weight: 500});
+  }],
+  [7, t => {
+    text('Подберёт', 140, 330, 104, t, {at: .1});
+    text('под ваш бюджет.', 140, 450, 104, t, {at: .3});
+    const p = ease((t - 1) / .5);
+    if (p > 0) {
+      g.save(); g.globalAlpha *= p;
+      box(140, 545, 880, 190, 40, SUN);
+      text('«Нас двое, хотим азиатское,', 190, 625, 46, t, {at: 1, weight: 500});
+      text('не острое, до 7 000 ₸»', 190, 690, 46, t, {at: 1, weight: 500});
+      g.restore();
+    }
+    text('Блюда, цены и суммы только из меню.', 140, 830, 40, t, {at: 2, color: MUTED, weight: 500});
+    screen('proposal', 1240, 45, 990, t, .2);
+  }],
+  [7, t => {
+    const sent = 2.6, words = 'хочу суши с омаром';
+    text('Не придумывает блюда.', 830, 300, 82, t, {at: .1});
+    box(830, 440, 960, 130, 65, '#FFFFFF', '#8D7A8A');
+    g.font = `500 48px ${FONT}`;
+    const typed = t < sent ? words.slice(0, Math.floor(clamp((t - .7) / 1.6) * words.length)) : '';
+    text(typed || (t < sent ? '' : 'Напишите сообщение'), 885, 523, 48, 9, {weight: 500, color: typed ? INK : MUTED});
+    if (typed && t < sent) { g.fillStyle = INK; g.fillRect(890 + g.measureText(typed).width, 478, 3, 56); }
+    box(1520, 455, 255, 100, 50, SUN);
+    text('Отправить', 1647, 519, 38, 9, {align: 'center'});
+    text('Чего нет в меню, так и скажет', 830, 690, 46, t, {at: 3.3, color: MUTED, weight: 500});
+    text('и предложит то, что есть.', 830, 752, 46, t, {at: 3.3, color: MUTED, weight: 500});
+    screen('absent', 200, 45, 990, t, sent);
+  }],
+  [8, t => {
+    text('Вопрос не сбивает заказ.', W / 2, 150, 82, t, {at: .1, align: 'center'});
+    const p = ease((t - .5) / .7);
+    if (p > 0) {
+      // The question at the quote and its answer, cut from the real screen.
+      const image = images.heat, sy = 1045, sh = 400, w = 1150, h = w * sh / image.width, x = (W - w) / 2, y = 230 + (1 - p) * 40;
+      g.save(); g.globalAlpha *= p;
+      box(x, y, w, h, 40, BG, null, true);
+      g.beginPath(); g.roundRect(x, y, w, h, 40); g.clip();
+      g.drawImage(image, 0, sy, image.width, sh, x, y, w, h);
+      g.restore();
+    }
+    ['Сумма та же', 'Время то же', 'Ждёт вашего «да»'].forEach((label, i) => {
+      const at = 2.4 + i * .7, x = 390 + i * 570;
+      text('✓', x - 180, 985, 56, t, {at, color: DONE, align: 'center'});
+      text(label, x - 135, 983, 46, t, {at});
+    });
+  }],
+  [8, t => {
+    text('Подтвердили, а он всё ещё отвечает.', W / 2, 130, 72, t, {at: .1, align: 'center'});
+    screen('confirmed', 445, 185, 860, t, .4);
+    screen('after', 1055, 185, 860, t, 1.8);
+  }],
+  [5, t => {
+    const value = Math.round(763 * ease((t - .2) / 2));
+    text(String(value), W / 2, 560, 360, t, {align: 'center'});
+    text('позиции меню из 8 ресторанов', W / 2, 700, 64, t, {at: .5, align: 'center'});
+    text('Источник: data/menu.json, обновлён 27.12.2026', W / 2, 800, 36, t, {at: 1.2, align: 'center', color: MUTED, weight: 500});
+  }],
+  [6, t => {
+    avatar(W / 2, 220, 160, t);
+    text('MK Family · бот заказа', W / 2, 450, 96, t, {at: .1, align: 'center'});
+    const p = ease((t - .7) / .5);
+    g.save(); g.globalAlpha *= p; box(W / 2 - 520, 540, 1040, 130, 65, SUN); g.restore();
+    text('mk-family-bot-ecnp.onrender.com', W / 2, 624, 52, t, {at: .7, align: 'center'});
+    text('Русский и казахский. Напишите, что хотите съесть.', W / 2, 790, 46, t, {at: 1.3, align: 'center', weight: 500});
+    text('Прототип: оплата имитируется, заказ на кухню не уходит.', W / 2, 960, 32, t, {at: 1.6, align: 'center', color: MUTED, weight: 500});
+  }],
+];
+const DURATION = BEATS.reduce((sum, [length]) => sum + length, 0);
+
+window.seek = seconds => {
+  let t = ((seconds % DURATION) + DURATION) % DURATION, i = 0;
+  while (t >= BEATS[i][0]) t -= BEATS[i++][0];
+  const [length, draw] = BEATS[i];
+  g.globalAlpha = 1;
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  g.save();
+  g.globalAlpha = i === BEATS.length - 1 ? 1 : clamp((length - t) / .35);  // each beat fades out, the last one holds
+  draw(t);
+  g.restore();
+};
+
+ready.then(() => {
+  if (location.search.includes('render')) return;
+  const start = performance.now();
+  requestAnimationFrame(function tick(now) { window.seek((now - start) / 1000); requestAnimationFrame(tick); });
+});
+</script>
+</body>
+</html>
