@@ -348,6 +348,7 @@ class SessionState(BaseModel):
     questions_asked: int = Field(default=0, description="Clarifications before the first proposal, max 2.")
     options: list[ProposedSet] = Field(default_factory=list, description="Last numbered options shown.")
     choice_missed: bool = False
+    choice_query: str | None = Field(default=None, description="The words the dishes in `options` were found by.")
     deferred_choices: list[list[ProposedSet]] = Field(default_factory=list)
     dish_queue: list[DishWish] = Field(default_factory=list, description="Named dishes still to be resolved.")
     shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')

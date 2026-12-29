@@ -1252,6 +1252,62 @@ NOT_NAMED = (
 FREE = r"(?:нет|жок|можно|болады)"
 
 
+# "доставку отмените, мы лучше сами подъедем": the whole message is made of these words. With any other word in it
+# ("заберу сына", "самовывоз, хотя забудьте") the guest may mean the whole order, and it is read as a cancel.
+_FILL = r"(?:мы|я|лучше|тогда|пожалуйста|просто)"
+_COME = r"(?:забер|подъед|подойд|приед|заед|прид|зайд)(?:у|ем)"
+_SELF = r"(?:сам|сама|сами)"
+COLLECT = re.compile(
+    rf"(?:{_FILL} )*(?:доставк|курьер)\w*(?: {_FILL})* отмен\w*(?: {_FILL})* "
+    rf"(?:{_SELF}(?: {_FILL})* {_COME}|{_COME} {_SELF}|забер(?:у|ем)|самовывоз)"
+    r"(?: (?:(?:в|к) \d\d?(?: \d\d)?(?: (?:час\w*|утра|дня|вечера))?|через (?:\d+ минут\w*|час|полчаса)))?"
+    r"(?: спасибо| пожалуйста)*"
+)
+GOES = r"(?:убер|убир|убра|вычерк)\w*|алып таста\w*|не (?:надо|нуж\w+)|керек емес"
+STAYS = r"не трог\w*|остав\w*|остан\w*|калсын|калдыр\w*"
+
+
+def left_in(said: str, intent: Intent) -> None:
+    """ "кебаб уберите, только роллы": what stays is not taken out together with what goes.
+
+    Every part of the message says of its dishes that they go or that they stay. The reading changes only when that
+    is plain for each dish; anything else is left as it was read."""
+    parts = re.split(r"[,.;:!]+| (?:а|но) | и (?=(?:только|тек|остав|убер|убир|убра))", said)
+    marks: list[str | None] = []
+    for part in parts:
+        goes, stays = re.search(rf"\b(?:{GOES})", part), re.search(rf"\b(?:{STAYS})", part)
+        only = re.search(r"\b(?:только|лишь|тек|гана)\b", part)
+        marks.append("unclear" if goes and stays else "goes" if goes else "stays" if stays or only else None)
+    for n, mark in enumerate(marks):  # "дурум, фри оставьте": a part without a verb belongs to its neighbour
+        if mark is None and parts[n].strip():
+            marks[n] = marks[n - 1] if n and marks[n - 1] else next((m for m in marks[n:] if m), None)
+    if "stays" not in marks and "unclear" not in marks:
+        return
+    wishes = [DishWish(query=intent.dish_query or "", quantity=intent.quantity), *intent.also]
+    found = [
+        {marks[n] for n, part in enumerate(parts) if re.search(rf"(?<!\w){re.escape(fold(wish.query))}(?!\w)", part)}
+        for wish in wishes
+    ]
+    if found and all(where == {"goes"} for where in found) and "unclear" not in marks:
+        return
+    sure = all(where in ({"goes"}, {"stays"}) for where in found)
+    portions = any("stays" in where and wish.quantity for wish, where in zip(wishes, found, strict=True))
+    gone = [wish for wish, where in zip(wishes, found, strict=True) if where == {"goes"}]
+    everything = any(
+        mark == "goes" and re.search(r"\b(?:все|остальн\w*|барин|калган\w*)\b", part)
+        for part, mark in zip(parts, marks, strict=True)
+    )
+    if sure and not portions and gone and not everything:
+        intent.dish_query, intent.quantity, intent.also = gone[0].query, gone[0].quantity, gone[1:]
+        intent.keep_only = False  # what goes is named, nothing else is taken out
+    elif sure and not gone and everything:
+        if portions:  # "уберите всё, оставьте только один ролл": the number is not clear enough to act on
+            intent.action, intent.dish_query, intent.quantity, intent.also = "unknown", None, None, []
+            intent.keep_only = False
+        else:
+            intent.action, intent.keep_only = "add", True  # "уберите всё, оставьте роллы"
+
+
 def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
     """The guest corrects the list: "только орехи", "на молоко нет", "сүтке жоқ".
 
@@ -2420,9 +2476,13 @@ def read(text: str, ctx: NluContext) -> Parsed:
         commands.discard("cancel")
     if find(r"выбира\w*|подберите|соберите", s) and find(r"сам[иа]?|не хочу", s):
         commands.add("recommend")
+    accepted = ctx.ordered and not ctx.pending  # nothing is being put together: the order is with the restaurant
     if (
         ctx.has_cart
-        and find(r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*", s)
+        and (
+            find(r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*", s)
+            or (COLLECT.fullmatch(" ".join(re.findall(r"\w+", fold(text)))) and "?" not in text and not accepted)
+        )
         and not find(r"отмен\w* (?:весь )?заказ", s)
     ):
         commands.discard("cancel")
@@ -2991,6 +3051,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         intent.action = "recommend"  # "is there food for two for 650?" asks for an offer, not for opening hours
     if ctx.has_cart:
         asked_only(text, intent)
+    if ctx.has_cart and not accepted and intent.action == "remove" and intent.dish_query:
+        left_in(fold(text), intent)
     named = not intent.dish_query or real_dish(intent.dish_query)
     confident = named and intent.action != "unknown" and (bool(intent.address) or count <= 6 or unknown * 2 <= count)
     return Parsed(intent=intent, confident=confident)
