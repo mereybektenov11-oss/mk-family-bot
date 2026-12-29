@@ -170,6 +170,10 @@ def test_two_dishes_that_stay_both_stay(text: str, expected: dict[str, int]) -> 
         "доставка отменяется, мы уже поели",
         "доставка отмените всё",
         "доставку отмените, сами поедим дома",
+        "доставку отмените, сами не приедем",
+        "доставку отмените, гости не приедут",
+        "доставку отмените, друзья приедут с едой",
+        "доставку отмените, заедем в другое место",
     ],
 )
 def test_a_cancel_that_mentions_the_delivery_never_becomes_an_order(text: str) -> None:
@@ -207,3 +211,26 @@ def test_one_said_at_the_choice_replaces_the_number_before(text: str, portions: 
     chat.say("2 шашлыка")
     heard(chat, text, Says(action="add", dish_query="шашлык из курицы", quantity=1))
     assert cart(chat) == {"MK319": portions}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("уберите, пожалуйста, только айран, аллергия на орехи", {DURUM: 3, FRIES: 1}),
+        ("уберите, пожалуйста, только айран", {DURUM: 3, FRIES: 1}),
+    ],
+)
+def test_a_plain_removal_is_done(text: str, expected: dict[str, int]) -> None:
+    chat = Chat()
+    for said in TAKSIM:
+        chat.say(said)
+    chat.say(text)
+    assert cart(chat) == expected
+
+
+def test_the_model_does_not_turn_what_stays_into_what_goes() -> None:
+    chat = Chat()
+    for said in TAKSIM:
+        chat.say(said)
+    heard(chat, "уберите всё, оставьте только дурум и фри", Says(action="remove", dish_query="айран"))
+    assert cart(chat) == {DURUM: 3, FRIES: 1}

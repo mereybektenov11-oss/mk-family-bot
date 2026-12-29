@@ -319,7 +319,12 @@ def edits(
             merged["quantity"] = model.quantity
         if not base.replace and not model.replace:
             merged |= {"or_dish": model.dish_query, "or_also": model.also}
-        if ctx.has_cart and model.action == "remove" and base.action in ("add", "answer", "recommend"):
+        if (
+            ctx.has_cart
+            and model.action == "remove"
+            and base.action in ("add", "answer", "recommend")
+            and not base.keep_only
+        ):
             merged["action"] = "remove"
         if ctx.has_cart and model.action == "add" and base.action == "remove" and not in_cart(base.dish_query, ctx):
             merged["action"] = "add"  # there is nothing like it to take out

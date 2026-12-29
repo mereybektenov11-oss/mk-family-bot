@@ -1252,6 +1252,7 @@ NOT_NAMED = (
 FREE = r"(?:нет|жок|можно|болады)"
 
 
+COME = r"(?:забер|подъед|подойд|приед|заед|прид|зайд)(?:у|ем)"
 GOES = r"(?:убер|убир|убра|вычерк)\w*|алып таста\w*|не (?:надо|нуж\w+)|керек емес"
 STAYS = r"не трог\w*|остав\w*|остан\w*|калсын|калдыр\w*"
 
@@ -1259,8 +1260,8 @@ STAYS = r"не трог\w*|остав\w*|остан\w*|калсын|калдыр
 def left_in(said: str, intent: Intent) -> None:
     """ "кебаб уберите, только роллы": what stays is not taken out together with what goes.
 
-    Every part of the message says of its dishes that they go or that they stay. When that is not plain for each dish,
-    or only some portions stay, the order is not changed and the guest is asked again."""
+    Every part of the message says of its dishes that they go or that they stay. The reading changes only when that
+    is plain for each dish; anything else is left as it was read."""
     parts = re.split(r"[,.;:!]+| (?:а|но) | и (?=(?:только|тек|остав|убер|убир|убра))", said)
     marks: list[str | None] = []
     for part in parts:
@@ -1289,11 +1290,12 @@ def left_in(said: str, intent: Intent) -> None:
     if sure and not portions and gone and not everything:
         intent.dish_query, intent.quantity, intent.also = gone[0].query, gone[0].quantity, gone[1:]
         intent.keep_only = False  # what goes is named, nothing else is taken out
-    elif sure and not portions and not gone and everything:
-        intent.action, intent.keep_only = "add", True  # "уберите всё, оставьте роллы"
-    else:
-        intent.action, intent.dish_query, intent.quantity, intent.also = "unknown", None, None, []
-        intent.keep_only = False
+    elif sure and not gone and everything:
+        if portions:  # "уберите всё, оставьте только один ролл": the number is not clear enough to act on
+            intent.action, intent.dish_query, intent.quantity, intent.also = "unknown", None, None, []
+            intent.keep_only = False
+        else:
+            intent.action, intent.keep_only = "add", True  # "уберите всё, оставьте роллы"
 
 
 def allergy_answer(s: str, intent: Intent, asks: bool = False) -> str:
@@ -2471,8 +2473,13 @@ def read(text: str, ctx: NluContext) -> Parsed:
             or (
                 # "доставку отмените, мы сами заберём": only beside plain words about a pickup.
                 find(r"(?:курьер|доставк)\w* (?:(?:тогда|пожалуйста|лучше) )?отмен\w*", s)
-                and find(r"(?:забер[уеё]|подъед|подойд|приед|прид[уеё]|заед[уе]|зайд)\w*|самовывоз\w*", s)
-                and not find(r"заказ\w*|тапсырыс\w*|вс[её]|ничего|передумал\w*|поели|если|не отмен\w*", s)
+                and find(
+                    rf"(?:сам|сама|сами) (?:\w+ )?{COME}|{COME} (?:\w+ )?(?:сам|сама|сами)|забер(?:у|ем)|самовывоз\w*",
+                    s,
+                )
+                and not find(
+                    r"заказ\w*|тапсырыс\w*|вс[её]|ничего|передумал\w*|поели|если|не|нет|тоже|также|друг\w*|дом\w*", s
+                )
                 and "?" not in text
             )
         )
