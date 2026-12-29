@@ -13,6 +13,7 @@ _LATIN += list(zip("abcdefghijklmnopqrstuvwxyz", "абсдефгхижклмно
 # Words the rules rely on. Dish names come from the menu itself.
 _SERVICE = [
     "человек",
+    "пиццу",
     "человека",
     "адамга",
     "адам",

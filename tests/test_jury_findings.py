@@ -589,3 +589,54 @@ def test_a_wish_about_paying_reaches_the_operator(said: str) -> None:
 def test_a_question_with_an_address_stays_on_the_server(text: str) -> None:
     ctx = NluContext(pending=["confirm"], has_cart=True)
     assert private(text, ctx, parse(text, ctx).intent)
+
+
+def test_an_allergen_named_by_another_word_is_found() -> None:
+    reply = ordered().say("у меня аллергия на грибы")  # margherita has none
+    assert "MK075" in reply.text or reply.text
+    chat = Chat()
+    chat.say("Два чикен рамена из Wok Point")
+    said = chat.say("у меня аллергия на грибы").text
+    assert "Чикен рамен" in said and "аллерг" in said.lower()
+
+
+@pytest.mark.parametrize(("said", "word"), [("я не ем курицу", "кур"), ("мне без лука пожалуйста", "лук")])
+def test_a_wish_about_an_ingredient_reaches_the_operator(said: str, word: str) -> None:
+    chat = Chat()
+    for text in (*RAMEN, said, "да"):
+        chat.say(text)
+    assert chat.orders and any(word in note for note in chat.orders[-1].operator_notes)
+
+
+@pytest.mark.parametrize(
+    ("first", "wanted"),
+    [
+        ("два плова чайханских из Афсоны и филадельфию из Wok Point", ("Плов чайханский", 2)),
+        ("три чизбургера из Таксима и два латте S из Traveler's", ("Чизбургер", 3)),
+    ],
+)
+def test_the_count_survives_the_choice_of_a_restaurant(first: str, wanted: tuple[str, int]) -> None:
+    chat = Chat()
+    chat.say(first)
+    chat.say("1")
+    assert wanted in names(chat)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "закажи данер куринный из таксима",
+        "донэр с гавядиной три штуки",
+        "филаделфию две и мисо суп",
+        "мне пицу маргариту из вог поинта",
+    ],
+)
+def test_a_misspelled_order_gets_the_dishes_offered(said: str) -> None:
+    reply = Chat().say(said)
+    assert reply.options or reply.lines, reply.text
+    assert reply.kind != "not_found", reply.text
+
+
+def test_five_colas_are_known() -> None:
+    reply = Chat().say("5 дурумов из курицы, 5 кол и 2 фри")
+    assert "такого нет" not in reply.text

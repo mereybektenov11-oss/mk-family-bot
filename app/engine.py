@@ -616,6 +616,18 @@ class _Turn:
                 kept.append(line.model_copy(update={"qty": line.qty - swap}))
         return kept
 
+    def tell_the_kitchen(self) -> None:
+        """An ingredient refused after the dishes are chosen: each dish that has it gets a note for the operator."""
+        for line in self.s.cart:
+            item = self.menu.get(line.item_id)
+            for word in self.i.exclude:
+                wish = f"{item.name}: без {OF.get(word, word)}"
+                if not self.menu.mentions(item, word) or wish in self.s.operator_notes:
+                    continue
+                if len(self.s.operator_notes) < MAX_NOTES:
+                    self.s.operator_notes.append(wish)
+                    self.note("kitchen_note", word=word)
+
     def resume_choice(self) -> StepResult:
         self.cart()
         return self.offer(self.s.deferred_choices.pop(), "dish_choice", "dish_choice")
@@ -752,6 +764,7 @@ class _Turn:
                 if not any(item.restaurant == place for part in near for item in part):
                     self.note("not_at_place", word=place)
             found = [part or items for part, items in zip(near, found, strict=True)]
+        found_all = found
         found = [items for items in found if items]
         if len(found) < 2:
             return None
@@ -772,7 +785,11 @@ class _Turn:
         self.s.dish_queue = [w.model_copy(update={"place": p}) for w, p in zip(wishes, own, strict=True)]
         self.note("one_restaurant")
         self.r.data["which_first"] = True
-        options = [_choices(items, self.menu, 1)[0] for items in (first, other)]
+        counts = [
+            next(w.quantity or 1 for w, f in zip(self.s.dish_queue, found_all, strict=True) if f is items)
+            for items in (first, other)
+        ]
+        options = [_choices(items, self.menu, n)[0] for items, n in zip((first, other), counts, strict=True)]
         return self.offer(options, "dish_choice", "dish_choice")
 
     def missing(self, query: str, wanted: RestaurantName | None) -> None:
@@ -1224,6 +1241,8 @@ class _Turn:
         place = self.x.restaurant or i.restaurant
         if self.s.cart and i.restaurant and i.restaurant != place:
             return False
+        if not self.s.cart and i.action == "add":  # several dishes fit: they are offered, the guest picks
+            return all(_search(self.menu, query) for query in (i.dish_query, *(wish.query for wish in i.also)))
         for query in (i.dish_query, *(wish.query for wish in i.also)):
             found = _search(self.menu, query, place)
             if len(found) != 1:
@@ -1248,6 +1267,8 @@ class _Turn:
             i.address = (self.last_address() or offered) if i.address_unsure else offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
+        if i.exclude and a not in ("add", "remove") and not i.dish_query:
+            self.tell_the_kitchen()
         if i.remark:
             self.remark(i.remark)
         if i.count_unclear and s.cart and s.stage not in ("handed_off", "cancelled"):

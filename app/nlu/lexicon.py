@@ -12,7 +12,7 @@ RESTAURANTS: dict[RestaurantName, str] = {
     "Afsona Family": r"(?:afsona|аф+сон[аыеу]?)\s+(?:family|ф[аеэ]мил[иы]я?|семейн\w*)",
     "AFSONA": r"afsona|аф+сон[аыеу]?",
     "Taksim Fast Food": r"(?:ta[кkx]s?im|такс[иы]м[аеу]?)(?:\s+fast\s*food)?",
-    "Wok Point": r"(?:wok|вок)[ -]?(?:point|по[ий]нт[аеу]?)|(?<=из )(?:wok|вок)[ае]?(?!\w)|(?<=в )(?:wok|вок)е?(?!\w)",
+    "Wok Point": r"(?:wok|вок|вог)[ -]?(?:point|по[ий]нт[аеу]?)|(?<=из )(?:wok|вок)[ае]?(?!\w)|(?<=в )(?:wok|вок)е?(?!\w)",
     "Friday": r"friday|фра[йи]д[еэ][ийяе]?",
     "NAN Cakes&Bakes": r"(?:(?:nan|нан)\s+)?(?:cakes|ке[ий]кс)\s*(?:&|and|энд|и)\s*(?:bakes|бе[ий]кс)|"
     r"(?:nan|нан)\s+(?:cakes|ке[ий]кс)(?:\s*&\s*(?:bakes|бе[ий]кс))?|nan|(?<=в )нан|(?<=из )нан|нан(?=-?нан(?!\w))|^нан(?=\s*:)",
