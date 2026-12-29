@@ -1082,3 +1082,20 @@ def test_an_ingredient_is_never_read_as_a_dish_to_swap(said: str) -> None:
     from app.nlu import changes
 
     assert changes.plain(said, True) == said
+
+
+def test_a_refused_food_stays_refused_when_its_own_dish_leaves() -> None:
+    chat, text = after(("донер микс и рис", "нет"), "без риса")
+    assert "рис" in " ".join(chat.state.slots.exclude), text
+
+
+def test_a_placed_order_is_not_cut() -> None:
+    chat, _ = after(DONER, "да")
+    before = str(chat.orders)
+    reply = chat.say("в следующий раз без айрана")
+    assert str(chat.orders) == before and "Убрал" not in reply.text
+
+
+def test_every_food_after_the_pronoun_is_heard() -> None:
+    chat, text = after(TWO, "есть яйца? у меня аллергия на них и на дуриан")
+    assert {"яйца", "дуриан"} <= set(chat.state.slots.allergies), text
