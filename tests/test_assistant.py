@@ -104,6 +104,11 @@ def test_a_question_of_the_model_cannot_take_a_yes() -> None:
     assert state and state.pending
 
 
+def test_a_free_answer_has_no_buttons_of_an_unasked_question() -> None:
+    replies, _ = talk(Talking(chat("Он сытный.")), "1 донер из курицы", "он сытный?")
+    assert replies[1].data.get("chat") and not replies[1].buttons
+
+
 def test_a_diet_said_in_a_question_is_kept() -> None:
     provider = Talking(chat())
     _, store = talk(provider, "что есть без лука?")

@@ -50,6 +50,7 @@ _ASKS = re.compile(
 # The engine answers these itself, from data that the model does not hold.
 _OWN_ACTIONS = (
     "manipulation", "operator", "cancel", "remove", "restaurants", "halal", "identity", "thanks", "greet", "off_topic",
+    "show_cart", "cheaper", "another",
 )  # fmt: skip
 # "сколько стоит донер?" orders nothing, "добавьте колу, сколько будет?" does.
 _PRICE = re.compile(r"сколько стоит|сколько стоят|поч[её]м|\bцена\b|какая цена|қанша тұрады|бағасы", re.I)

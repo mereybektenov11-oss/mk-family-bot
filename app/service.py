@@ -93,6 +93,7 @@ class Meter:
                 if str(exc) == "429":
                     self.closed[n] = self.clock() + (exc.retry_after or 30)
                 self.counts["failed"] += 1
+                logging.getLogger(__name__).warning("No talk: %s", exc)  # a status code or a transport error
         return None
 
     def take_mood(self) -> bool:
@@ -193,8 +194,8 @@ class Bot:
             return None
         if chat is None:
             return None
-        buttons = result.reply.buttons if result.state.pending == state.pending else []
-        return assistant.reply(self.menu, state, intent.lang, chat, buttons)
+        # No buttons of the engine's question: the question itself is not in this reply.
+        return assistant.reply(self.menu, state, intent.lang, chat, [])
 
     async def _memory(
         self,
