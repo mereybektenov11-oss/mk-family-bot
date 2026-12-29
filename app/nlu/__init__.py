@@ -133,7 +133,7 @@ def named(text: str) -> bool:
 
 
 # Where the guest lives stays on the server.
-HOME = re.compile(r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|\bдоставк\w* (?:до|на) \w|тұрамын", re.I)
+HOME = re.compile(r"\bживу\b|\bя (?:на|в|у|около|возле)\b|\bв доме\b|\bдоставк\w* (?:до|на) [^\W\d]|тұрамын", re.I)
 
 
 def private(text: str, ctx: NluContext, base: Intent) -> bool:

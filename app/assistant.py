@@ -120,6 +120,7 @@ _TELL = re.compile(
     r"|как (?:дела|погода)",
     re.I,
 )
+_MONEY = re.compile(r"\d[\d\s]*(?=\s*(?:₸|тенге|тг\b|теңге))")
 _GREETS = re.compile(r"^\s*(?:привет|здравств|добрый|салам|сәлем|сәлеметсіз|хай\b)", re.I)
 _HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
 
@@ -233,6 +234,18 @@ def _buttons(lines: list[ReplyLine]) -> list[Button]:
     return [Button(id=line.name, title=line.name if len(line.name) <= 20 else line.name[:19] + "…") for line in lines]
 
 
+def _unpriced(menu: Menu, said: str, listed: bool) -> str | None:
+    """A dish price is the menu's line to write: drop the model's sentence, or the whole answer without a line."""
+    prices = {str(item.price_kzt) for item in menu.items}
+    kept: list[str] = []
+    for part in re.split(r"(?<=[.!?\n])", said):
+        if not any(number in prices for amount in _MONEY.findall(part) for number in _numbers(amount)):
+            kept.append(part)
+        elif not listed:
+            return None
+    return "".join(kept).strip()
+
+
 def reply(
     menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list[Button], text: str = ""
 ) -> Reply | None:
@@ -253,7 +266,10 @@ def reply(
         return None
     known = {item.id for item in menu.items if planner.allowed(menu, item, state.slots)}
     lines = [menu.line(item_id, 1) for item_id in dict.fromkeys(chat.dishes) if item_id in known]
-    text = "\n\n".join(part for part in (said, _priced(menu, lines)) if part)
+    plain = _unpriced(menu, said, bool(lines))
+    if plain is None:
+        return None
+    text = "\n\n".join(part for part in (plain, _priced(menu, lines)) if part)
     tap = _buttons(lines) if lines and not state.cart else buttons
     if state.pending[:1] == ["fulfilment"]:
         titles = ("Жеткізу", "Өзім алып кетемін") if lang == "kk" else ("Доставка", "Самовывоз")

@@ -227,3 +227,12 @@ def test_an_order_for_in_an_hour_is_confirmed_by_yes() -> None:
         return reply.text
 
     assert "принят" in asyncio.run(run())
+
+
+def test_a_dish_price_written_by_the_model_never_reaches_the_guest() -> None:
+    menu = load_menu()
+    doner = next(i for i in menu.items if i.name == "Донер из курицы")
+    provider = Talking(chat(f"Отличный выбор. Всего {doner.price_kzt} тенге.", doner.id))
+    replies, _ = talk(provider, "1 донер из курицы", "а из какого ресторана")
+    assert replies[-1].text.startswith("Отличный выбор.")
+    assert f"{doner.price_kzt} тенге" not in replies[-1].text
