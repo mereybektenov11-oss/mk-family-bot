@@ -945,3 +945,11 @@ def test_one_more_of_the_same_with_a_limit(said: str) -> None:
     chat, text = after(("два плова", "1"), said)
     assert chat.state.slots.people is None, text
     assert "10 770" in text.replace("\u00a0", " "), text  # the third one is offered over the limit, not dropped
+
+
+@pytest.mark.parametrize(
+    "said", ["да, карта не работает", "да, каспи не проходит", "да, карту забыл", "да, карты нет", "карта не работает"]
+)
+def test_a_refused_payment_with_no_other_way_places_no_order(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert not chat.orders, text
