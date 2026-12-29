@@ -28,7 +28,7 @@ TAIL = re.compile(
 HOUSE = r"(?!через)[а-я]{3,} \d{1,3}[а-я]?(?:, ?| )\d{1,3}"  # "Сынак 4, 18": street, house, flat
 TOWN = r"нур[-\s]?сити|келешек|заречн"  # the suburbs a courier must be told by name
 TOWNS = {"нур": "Нур-Сити", "келешек": "Келешек", "заречн": "Заречный"}
-ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город(?:ом|у)?|кала сырты\w*"
+ZONE = r"нур[-\s]?сити(?:-?(?:ге|ден|де|дин|дегимиз|демиз))?|келешек\w*|заречн\w*|пригород\w*|за город(?:ом|у)?|кала(?:нын)? сырты\w*"
 CITY = r"город[аеу]?|кала(?:да|га|сы\w*|нын|дан)?(?:мын|мыз|мин|миз)?(?: (?:ишинде|озинде))?"
 # "That is all": ends the choice and goes on to the details.
 DONE = (
@@ -292,9 +292,19 @@ CLOCK = (
     r"(?:в|к|на) (\d{1,2})(?::([0-5]\d))? *(?:час\w*)?(?: *(ночи|утра|дня|вечера))|"
     r"(?:в|к|на) (\d{1,2}) +час\w*"
 )
+_NAME = r"(?!(?:жеткиз\w*|доставк\w*|мекенжай\w*|адрес\w*|мына\w*|бизге|маган|менин|уйге|керек)(?!\w))[а-я][\w.-]*"
+# "Бокенбай батыр кошеси 12", "Абилкайыр хан дангылы 40": the whole name stands before the word "street".
+KK_STREET = (
+    rf"(?:(?:{_NAME} )?{_NAME} (?:хана?|батыра?|бия?|ана|акына?) |{_NAME} )"
+    r"(?:кошеси|дангылы),? \d+\w?(?:,?\s*\d+\s*-?\s*патер)?"
+)
 STREET = (
-    r"[а-яa-z][\w.-]*(?: [а-яa-z][\w.-]*)? \d{1,4}\w?(?:/\d+)?,?\s*"
-    r"(?:(?:кв|квартир[ау]|дом|д|подъезд)\.?\s*\d+|\d+\s*-?\s*патер)|\w+ кошеси,? \d+\w?(?:,?\s*\d+\s*-?\s*патер)?"
+    KK_STREET
+    + "|"
+    + (
+        r"[а-яa-z][\w.-]*(?: [а-яa-z][\w.-]*)? \d{1,4}\w?(?:/\d+)?,?\s*"
+        r"(?:(?:кв|квартир[ау]|дом|д|подъезд)\.?\s*\d+|\d+\s*-?\s*патер)"
+    )
 )
 SWAP = r"(?:замени|поменяй|смени|ауыстыр)\w*"
 PREPOSITIONS = ("с", "со", "из", "под")
@@ -386,6 +396,7 @@ FRAGMENTS = frozenset(
     )
 )
 MAX_CHARS = 1000
+ASIDE = ("info", "halal", "identity", "restaurants", "operator", "show_cart")  # asked, so it is no address
 
 
 OTHER_CITY = r"(?:астан[аеуы]|алматы|алма-ата|орал|уральск|атырау|шымкент|караган[дт][ауеы]|костанай|актау|павлодар|тараз|кызылорд[аеу]|кокшетау|семей|туркестан|москв[аеу])(?:га|ге|да|де|ка|ке|та|те|дан|ден|а|е|у)?"
@@ -2116,6 +2127,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         "address" in ctx.pending
         and not find(ADDRESS + "|" + STREET + "|" + HOUSE, fold(text))
         and not street_before_tail(fold(text))
+        and not find(rf"(?:{TOWN})\w*[-, ]+\d+\w?", fold(text))  # "Заречный 18" is no time
     ):
         # "сағат үшке, картамен" answers other questions, it is not an address.
         other = parse(text, ctx.model_copy(update={"pending": ["time", "payment"]}))
@@ -2125,6 +2137,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
             or other.intent.fulfilment
             or other.intent.action == "cancel"
             or (other.intent.action == "unknown" and not re.search(r"\d", text))
+            or (not re.search(r"\d", text) and (other.intent.inquiry or other.intent.action in ASIDE))
+            or (other.intent.dish_query and find(ORDER_MARK, fold(text)))  # "айран косыныз": one more dish
         ):
             return other
     # Bare street and house are common before the bot has explicitly asked for an address.
@@ -2279,7 +2293,8 @@ def read(text: str, ctx: NluContext) -> Parsed:
         elif find(r"чек[аиуы]?|накладн(?:ая|ую|ые)|шот-фактура", s) and not any(map(lex.dish_word, said)):
             intent.inquiry = "documents"
         elif find(
-            r"по какому адресу|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*", s
+            r"по какому адресу|мекенжай\w*(?: \w+)? (?:кайда|кандай)|где (?:вы )?наход\w*|во сколько закрыва\w*|до скольки|нешеге дейин|кайда орналас\w*",
+            s,
         ):
             intent.inquiry = "branches"
         elif (m := find(SPICE_ONLY, s)) and (

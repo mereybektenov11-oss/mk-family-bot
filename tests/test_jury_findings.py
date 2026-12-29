@@ -646,3 +646,71 @@ def test_thousands_for_a_company_stay_thousands() -> None:
     chat = Chat()
     chat.say("уложиться бы в 15 тысяч на троих, с доставкой")
     assert (chat.state.slots.people, chat.state.slots.budget_kzt) == (3, 15000)
+
+
+KK_DELIVERY = ("Маған лагман каурма", "жоқ", "жеткізу")
+
+
+def asked_address() -> Chat:
+    chat = Chat()
+    for said in (*KK_DELIVERY, "қала"):
+        chat.say(said)
+    assert chat.state.pending == ["address"]
+    return chat
+
+
+@pytest.mark.parametrize(
+    ("said", "added"),
+    [
+        ("тағы екі кола керек", ("кола", 2)),
+        ("айран қосыңыз", ("айран", 1)),
+        ("тағы бір су қосыңыз", ("бонаква", 1)),
+        ("үш самса қосыңыз", ("самса", 3)),
+    ],
+)
+def test_a_dish_asked_for_instead_of_the_address(said: str, added: tuple[str, int]) -> None:
+    chat = asked_address()
+    reply = chat.say(said)
+    assert chat.state.slots.address is None
+    wanted = [line for option in reply.options for line in option.lines] or reply.lines
+    name, qty = added
+    assert any(name in line.name.lower() and line.qty == qty for line in wanted), reply.text
+    ctx = NluContext(lang="kk", pending=["address"], has_cart=True)
+    intent = asyncio.run(understand(said, ctx, None))
+    assert not intent.address and intent.dish_query, intent
+
+
+@pytest.mark.parametrize("said", ["мекенжай қайда?", "Халал ма?", "мекенжайларыңыз қандай?"])
+def test_a_question_instead_of_the_address_is_answered(said: str) -> None:
+    chat = asked_address()
+    reply = chat.say(said)
+    assert chat.state.slots.address is None and "address" in chat.state.pending, reply.text
+    assert reply.kind == "info", reply.text
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Әбілқайыр хан даңғылы 40, 5 пәтер", "Бөкенбай батыр көшесі 12", "Төле би көшесі 7", "Санкибай батыр даңғылы 3"],
+)
+def test_the_whole_street_name_is_kept(said: str) -> None:
+    chat = Chat()
+    for text in (*KK_DELIVERY, said):
+        chat.say(text)
+    assert chat.state.slots.address == said
+
+
+@pytest.mark.parametrize("said", ["Заречный 18", "Келешек 7"])
+def test_a_suburb_and_a_number_are_an_address_not_a_time(said: str) -> None:
+    chat = Chat()
+    for text in (*KK_DELIVERY, "қала сыртына", "ертең сағат 13-ке", said):
+        chat.say(text)
+    assert chat.state.slots.address == said
+    assert chat.state.slots.time and chat.state.slots.time.at == "13:00"
+
+
+@pytest.mark.parametrize("said", ["қаланың сыртына", "қаланың сыртында тұрамыз"])
+def test_outside_the_city_in_the_genitive(said: str) -> None:
+    chat = Chat()
+    for text in (*KK_DELIVERY, said):
+        chat.say(text)
+    assert chat.state.slots.zone == "suburb"

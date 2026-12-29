@@ -294,7 +294,7 @@ def menu_words() -> set[str]:
     return {w for w in words - STOP if not re.fullmatch(f"{FOOD}|{PREFERENCE}", w)}
 
 
-DISHES = menu_words() | ABSENT | {"торт", "десерт", "салат", "суп", "напиток"}
+DISHES = menu_words() | ABSENT | {"торт", "десерт", "салат", "суп", "напиток", "су"}
 
 
 def dish_word(word: str) -> bool:
