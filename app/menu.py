@@ -283,9 +283,10 @@ class Menu:
         terms = roots(word)
         if item.protein == "fish" and terms & roots("рыба морепродукты"):
             return True
-        # A skewer or a soup need not say "мясо". An unknown filling counts as meat: losing a dish is the safe side.
-        meat = item.protein == "meat" or (item.protein == "unknown" and item.group in ("main", "set", "soup"))
-        if meat and terms & roots("мясо"):
+        if item.protein == "meat" and terms & roots("мясо"):  # a chicken skewer need not say "мясо"
+            return True
+        # Dough is wheat even where the menu gives no composition.
+        if (item.group in ("pastry", "bread") or item.category == "Тесто") and terms & roots("глютен"):
             return True
         return bool(terms) and all(w in words or bool(words.intersection(_ALLERGENS.get(w, ()))) for w in terms)
 

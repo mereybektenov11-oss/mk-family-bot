@@ -7,7 +7,7 @@ import pytest
 from app.domain import Intent
 from app.nlu import NluContext, private, understand
 from app.nlu.rules import parse, reordered
-from tests.helpers import Chat, at, menu, raw
+from tests.helpers import Chat, at, menu, propose_after, raw
 
 
 def cart(chat: Chat) -> list[tuple[str, int]]:
@@ -675,6 +675,10 @@ def test_a_dish_asked_for_instead_of_the_address(said: str, added: tuple[str, in
     wanted = [line for option in reply.options for line in option.lines] or reply.lines
     name, qty = added
     assert any(name in line.name.lower() and line.qty == qty for line in wanted), reply.text
+    if reply.options:  # the dish is chosen, then the address is asked again
+        chat.say("1")
+    assert any(name in raw()[x.item_id]["name"].lower() and x.qty == qty for x in chat.state.cart)
+    assert chat.state.pending == ["address"] and chat.state.slots.address is None
     ctx = NluContext(lang="kk", pending=["address"], has_cart=True)
     intent = asyncio.run(understand(said, ctx, None))
     assert not intent.address and intent.dish_query, intent
@@ -777,7 +781,9 @@ def test_fish_stays_for_a_guest_who_does_not_eat_meat(said: str) -> None:
     assert menu_.mentions(meat, "мясо") and not menu_.mentions(fish, "мясо")
 
 
-@pytest.mark.parametrize("dish", ["Пиде", "Пиццета", "Самса", "Хачапури", "Баурсаки", "Лагман", "Фетучини", "Чизкейк"])
+@pytest.mark.parametrize(
+    "dish", ["Пиде", "Пиццета", "Самса", "Хачапури", "Баурсаки", "Лагман", "Фетучини", "Чизкейк", "Улитка", "Гульханум"]
+)
 def test_a_dish_on_dough_has_gluten(dish: str) -> None:
     found = [i for i in menu().items if dish.lower() in i.name.lower() and i.group != "drink"]
     assert found and all(menu().mentions(i, "глютен") for i in found), [i.name for i in found]
@@ -812,11 +818,17 @@ def test_not_right_means_no_and_asks_what_to_change(said: str) -> None:
     assert not chat.orders and reply.kind != "fallback" and reply.lang == "kk", reply.text
 
 
-@pytest.mark.parametrize(
-    "turns", [("Маған лагман каурма", "біреуін алып таста"), ("Халал ма?",), ("Доставка бар ма?",)]
-)
+@pytest.mark.parametrize("turns", [("Маған лагман каурма", "біреуін алып таста"), ("Халал ма?",), ("Манты ма?",)])
 def test_a_kazakh_message_gets_a_kazakh_reply(turns: tuple[str, ...]) -> None:
     chat = Chat()
     for said in turns:
         reply = chat.say(said)
     assert reply.lang == "kk", reply.text
+
+
+@pytest.mark.parametrize("said", ["Балық жеймін, ет жемеймін", "Ет жемеймін, балық жеймін"])
+def test_a_set_for_a_guest_who_eats_fish_has_no_meat(said: str) -> None:
+    chat = Chat()
+    options = propose_after(chat, said, "төрт адамбыз", "20000")
+    proteins = {(menu().get(x.item_id).protein, menu().get(x.item_id).group) for o in options for x in o.lines}
+    assert all(p in ("none", "fish") or g == "drink" for p, g in proteins), proteins
