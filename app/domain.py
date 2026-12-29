@@ -373,6 +373,7 @@ class SessionState(BaseModel):
     guest: str | None = Field(default=None, description="The guest's personal code.")
     last_order_number: int | None = None
     offered_address: str | None = Field(default=None, description="Asked about in the last reply: 'yes' takes it.")
+    suggested: bool = Field(default=False, description="`options` are dishes of a free answer, not an engine question.")
 
 
 # --- Reply -------------------------------------------------------------------------------------

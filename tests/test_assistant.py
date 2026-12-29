@@ -5,8 +5,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app import assistant
-from app.domain import TZ, Intent, Reply
+from app import assistant, rules
+from app.domain import TZ, Intent, Reply, SessionState
 from app.menu import load_menu
 from app.nlu import NluContext
 from app.service import Bot
@@ -41,6 +41,12 @@ def talk(provider: Talking, *texts: str) -> tuple[list[Reply], Store]:
         return [reply for reply in replies if reply]
 
     return asyncio.run(run()), store
+
+
+def _state(store: Store) -> SessionState:
+    state = store.load_state("web:a")
+    assert state
+    return state
 
 
 def chat(reply: str = "Вот он.", *dishes: str, topic: str = "talk") -> assistant.Chat:
@@ -271,3 +277,38 @@ def test_a_health_question_is_never_the_models(text: str) -> None:
     provider = Talking(chat())
     talk(provider, "1 донер из курицы", text)
     assert text not in provider.asked
+
+
+def test_a_dish_named_in_a_free_answer_can_be_picked_by_number() -> None:
+    menu = load_menu()
+    provider = Talking(chat("Вот варианты.", "MK001", "MK002"))
+    _, store = talk(provider, "что посоветуете?", "беру второе")
+    assert [x.item_id for x in _state(store).cart] == ["MK002"]
+    assert menu.get("MK002")
+
+
+def test_suggestions_do_not_hold_the_next_step_of_the_order() -> None:
+    provider = Talking(chat("Есть морс.", "MK002"))
+    replies, store = talk(provider, "1 донер из курицы", "что посоветуете попить?", "доставка")
+    assert replies[1].buttons
+    assert [x.item_id for x in _state(store).cart] == ["MK009"]
+    assert "dish_choice" not in _state(store).pending
+
+
+def test_at_night_only_open_places_are_suggested() -> None:
+    menu = load_menu()
+    night = datetime(2026, 12, 29, 3, 30, tzinfo=TZ)
+    shut = [i for i in menu.items if not rules.open_now(menu.restaurant(i.restaurant), night)]
+    state = SessionState(session_id="web:t")
+    said = assistant.reply(menu, state, night, "ru", chat("Вот.", shut[0].id), [], "что посоветуете?")
+    assert said and "закрыто" in said.text
+    answer = Reply(kind="info", lang="ru", text="Привет!")
+    assistant.greeting(menu, state, night, answer)
+    served = {rules.open_now(menu.restaurant(menu.get(x.item_id).restaurant), night) for x in answer.lines}
+    assert served in ({True}, {False})  # never a closed place while another one is open
+
+
+@pytest.mark.parametrize("dishes", [("MK001",), ("MK001", "MK002")])
+def test_a_yes_after_a_free_answer_adds_nothing(dishes: tuple[str, ...]) -> None:
+    _, store = talk(Talking(chat("Вот.", *dishes)), "что посоветуете?", "да")
+    assert not _state(store).cart

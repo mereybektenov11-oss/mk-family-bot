@@ -44,6 +44,13 @@ def _intervals(branch: Branch | None, today: datetime, delivery: bool, days: int
     return windows
 
 
+def open_now(restaurant: Restaurant, now: datetime) -> bool:
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return any(
+        start <= now < end for branch in restaurant.branches for start, end in _intervals(branch, today, False, 1)
+    )
+
+
 def find_slot(restaurant: Restaurant | None, fulfilment: Fulfilment, now: datetime, wish: TimeWish | None) -> SlotInfo:
     """Choose the earliest feasible branch, preserving branch order on ties."""
     wish = wish or TimeWish()

@@ -7,6 +7,7 @@ turn never changes the order.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -204,7 +205,7 @@ def _numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+", re.sub(r"(?<=\d)[\s,](?=\d{3})", "", text)))
 
 
-def context(menu: Menu, state: SessionState) -> str:
+def context(menu: Menu, state: SessionState, now: datetime) -> str:
     rows: list[str] = []
     place = ""
     for item in menu.items:
@@ -251,7 +252,7 @@ def _unpriced(menu: Menu, said: str, listed: bool) -> str | None:
 
 
 def reply(
-    menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list[Button], text: str = ""
+    menu: Menu, state: SessionState, now: datetime, lang: Lang, chat: Chat, buttons: list[Button], text: str = ""
 ) -> Reply | None:
     """None: the message is an order after all, or the answer cannot be trusted."""
     if chat.topic in ("order", "health"):
@@ -270,25 +271,40 @@ def reply(
         return None
     known = {item.id for item in menu.items if planner.allowed(menu, item, state.slots)}
     lines = [menu.line(item_id, 1) for item_id in dict.fromkeys(chat.dishes) if item_id in known]
+    shut = {place.name for place in menu.restaurants if not rules.open_now(place, now)}
+    served = [line for line in lines if menu.get(line.item_id).restaurant not in shut]
+    later = bool(lines) and not served  # everything named is closed: still shown, and said so
+    lines = served or lines
     plain = _unpriced(menu, said, bool(lines))
     if plain is None:
         return None
     text = "\n\n".join(part for part in (plain, _priced(menu, lines)) if part)
-    tap = _buttons(lines) if lines and not state.cart else buttons
+    if later:
+        closed = "Қазір жабық, ашылғанда дайындаймыз 🕒" if lang == "kk" else "Сейчас закрыто, приготовим к открытию 🕒"
+        text = f"{text}\n\n{closed}"
+    tap = _buttons(lines) if lines and state.pending[:1] in ([], ["upsell"]) else buttons
     if state.pending[:1] == ["fulfilment"]:
         titles = ("Жеткізу", "Өзім алып кетемін") if lang == "kk" else ("Доставка", "Самовывоз")
         tap = [Button(id=title, title=title) for title in titles]
     return Reply(kind="info", lang=lang, lines=lines, text=text, data={"chat": True}, buttons=tap)
 
 
-def greeting(menu: Menu, state: SessionState, answer: Reply) -> None:
+def greeting(menu: Menu, state: SessionState, now: datetime, answer: Reply) -> None:
     """A hello comes with three dishes to tap, one restaurant each."""
     if state.cart or state.pending or state.stage != "collecting":
         return
     seen: set[str] = set()
     lines: list[ReplyLine] = []
+    shut = {place.name for place in menu.restaurants if not rules.open_now(place, now)}
+    if len(shut) == len(menu.restaurants):
+        shut = set()  # at night the order is for later
     for item in menu.items:
-        if item.group == "main" and item.restaurant not in seen and planner.allowed(menu, item, state.slots):
+        if (
+            item.restaurant not in shut
+            and item.group == "main"
+            and item.restaurant not in seen
+            and planner.allowed(menu, item, state.slots)
+        ):
             seen.add(item.restaurant)
             lines.append(menu.line(item.id, 1))
         if len(lines) == 3:

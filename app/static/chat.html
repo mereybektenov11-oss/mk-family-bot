@@ -224,7 +224,7 @@ function start(text, label = text) {
   send({session_id:sid, message_id:crypto.randomUUID(), text, test});
 }
 async function send(payload) {
-  reset.disabled = form.querySelector('button').disabled = true;
+  reset.disabled = form.querySelector('button[type=submit]').disabled = true;
   const typing = append('', 'message bot typing');
   typing.setAttribute('role', 'img');
   typing.setAttribute('aria-label', 'Печатает');
@@ -259,7 +259,7 @@ async function send(payload) {
     choice(row, 'Повторить', () => { row.remove(); send(payload); });
   } finally {
     typing.remove();
-    reset.disabled = form.querySelector('button').disabled = false;
+    reset.disabled = form.querySelector('button[type=submit]').disabled = false;
     log.scrollTop = log.scrollHeight;
   }
 }
