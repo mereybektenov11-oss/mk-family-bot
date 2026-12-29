@@ -714,3 +714,40 @@ def test_outside_the_city_in_the_genitive(said: str) -> None:
     for text in (*KK_DELIVERY, said):
         chat.say(text)
     assert chat.state.slots.zone == "suburb"
+
+
+@pytest.mark.parametrize(
+    ("said", "sum_"),
+    [
+        ("Жан басына 4000", 4000),
+        ("Әр адамға 4000 теңгеден", 4000),
+        ("әрқайсысына 3 мың", 3000),
+        ("әрбір адамға 5000", 5000),
+    ],
+)
+def test_a_sum_for_each_person_in_kazakh(said: str, sum_: int) -> None:
+    intent = parse(said, NluContext(lang="kk")).intent
+    assert (intent.budget_kzt, intent.budget_scope) == (sum_, "per_person")
+
+
+@pytest.mark.parametrize("said", ["Маған бір торт", "NAN-нан торт", "тағы бір торт қосыңыз", "бір торт керек"])
+def test_a_cake_is_not_four(said: str) -> None:
+    for has_cart in (False, True):
+        intent = parse(said, NluContext(lang="kk", has_cart=has_cart)).intent
+        assert intent.people is None and intent.quantity in (None, 1), intent
+        assert intent.dish_query == "торт", intent
+
+
+@pytest.mark.parametrize("said", ["торт адам", "біз төрт адамбыз", "торт кисиге"])
+def test_four_people_stay_four(said: str) -> None:
+    assert parse(said, NluContext(lang="kk")).intent.people == 4
+
+
+@pytest.mark.parametrize(
+    ("said", "qty"), [("екеуін ғана қалдыр", 2), ("үшеуін ғана қалдырыңыз", 3), ("екі дана қалдыр", 2)]
+)
+def test_leave_only_so_many(said: str, qty: int) -> None:
+    chat = Chat()
+    chat.say("Маған лагман каурма")
+    chat.say(said)
+    assert [x.qty for x in chat.state.cart] == [qty] and chat.state.slots.people is None

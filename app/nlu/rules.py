@@ -827,6 +827,26 @@ def described_dish(after: str) -> bool:
     return any(kind <= name for name in lex.MENU_NAMES)
 
 
+PER_PERSON = (
+    r"на человека|каждому|с человека|с каждого|на каждого|на нос|(?:адам|жан) басы(?:на)?|"
+    r"(?:бир|ар|арбир) (?:адамга|кисиге)|(?:аркайсысы|аркайсымыз|арбири)(?:на|нан|га)?"
+)
+# What "торт" counts when it is "төрт" typed without its dots. With nothing of this kind it is a cake.
+COUNTABLE = ("адам", "киси", "бала", "кишкентай", "улкен", "дана", "порц", "штук", "кусоч", "мын", "тыс")
+
+
+def cake(s: str, m: re.Match[str], four: bool, asked: bool) -> bool:
+    """ "бир торт" is a cake, "торт адам" and "донер торт" are four."""
+    if four or asked or m[1] != "торт":
+        return False
+    before = re.search(r"(\w+)\s+$", s[: m.start()])
+    after = re.match(r"\s+(\w+)", s[m.end() :])
+    prior, noun = before[1] if before else "", after[1] if after else ""
+    if noun.startswith(COUNTABLE) or (noun and lex.dish_word(noun)):
+        return False
+    return prior in lex.NUMBERS or not (prior and lex.dish_word(prior))
+
+
 def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
     s = amounts(s)
     # Asked how many: a bare "-3" or "0" needs no word about guests.
@@ -838,7 +858,7 @@ def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
         if int(crowd[1] or crowd[2]) > 500:
             intent.bad_people = True
             s = mask(s, crowd)
-    per = find("на человека|каждому|с человека|с каждого|на каждого|на нос|адам басы(?:на)?|бир адамга", s)
+    per = find(PER_PERSON, s)
     if per and find(r"\d+|бюджет", s):
         s = mask(s, per)
     if m := find(r"(?:ребенк\w*|сыну|дочке|дочери|малышу) (?:\d|1[0-4]) (?:лет|год\w*)", s):
@@ -866,6 +886,11 @@ def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
         target = fix[1] or fix[2]
         intent.quantity = (int(target) if target.isdecimal() else lex.NUMBERS[target]) or None
         intent.corrected = True
+        s = mask(s, fix)
+    left = rf"({words}|\d{{1,2}})(?: (?:дана|порция\w*|штук\w*))?(?: гана)? калдыр\w*"  # "екеуин гана калдыр"
+    if ctx.has_cart and (fix := find(left, s)):
+        intent.quantity = (int(fix[1]) if fix[1].isdecimal() else lex.NUMBERS[fix[1]]) or None
+        intent.corrected = bool(intent.quantity)
         s = mask(s, fix)
     if m := find(rf"не (?:\d{{1,2}}|{words}),? а ({words}|\d{{1,2}})", s):
         intent.quantity = int(m[1]) if m[1].isdecimal() else lex.NUMBERS[m[1]]
@@ -925,9 +950,8 @@ def numbers(s: str, intent: Intent, ctx: NluContext, four: bool = False) -> str:
         prior = before[1] if before else ""  # "манты 2", "самса үшеу"
         if re.match(r"\s*%", after) or not 1 <= n <= 500:
             continue
-        cake = not four and prior in ("бизге", "маган", "кунге")  # "бизге торт керек", not "донер төрт керек"
-        if word == "торт" and cake and noun in ("керек", "алайык", "алгым", "бересиз", "беринизши"):
-            continue  # "торт керек": a cake is wanted, not four of anything
+        if cake(s, m, four, "people" in ctx.pending and s.strip(" .!?") == word):
+            continue
         if word in ("торт", "он") and intent.lang == "ru" and not noun.startswith("адам"):
             continue
         if re.match("дет|ребен|бала|мелк|малыш|малолет|кишкентай", noun):
@@ -1627,7 +1651,7 @@ BARE_COUNT = (
 )
 
 
-def cart_count(s: str, i: Intent) -> None:
+def cart_count(s: str, i: Intent, four: bool = False) -> None:
     """A correction may precede another request. Keep the two targets distinct."""
     count = r"(?<!\w)(" + COUNT + r")(?=(?:шт|дана|[хx×])?\b)"
     if i.people and find(r"нас|нам|биз\w*|придет|придут|подойдет|подойдут|гост\w*|друг\w*|келеди", s):
@@ -1656,7 +1680,7 @@ def cart_count(s: str, i: Intent) -> None:
         return
     more = bool(find(MORE + r"|вдогон\w*|так\w* же", s) or re.search(r"(?<!\w)\+\d", s))
     correction = bool(find(CORRECTION, s) or find(r"(?:не|нет),? (?:" + COUNT + r")|(?:" + COUNT + r") емес", s))
-    counts = list(re.finditer(count, s))
+    counts = [m for m in re.finditer(count, s) if not cake(s, m, four, False)]
 
     if not counts:
         labels = ("двой", "трой", "четвер", "пятер", "шестер", "семер", "восьмер", "девят", "десят")
@@ -2597,7 +2621,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         or intent.budget_kzt
         or intent.quantity_each
     ):
-        cart_count(whole, intent)
+        cart_count(whole, intent, four="төрт" in text.lower())
     if (
         ctx.has_cart
         and intent.people
