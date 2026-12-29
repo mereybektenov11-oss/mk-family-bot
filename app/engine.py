@@ -425,7 +425,7 @@ class _Turn:
             if overflow and too_many not in self.s.operator_notes:
                 self.s.operator_notes.append(too_many)
             setattr(x, key, list(dict.fromkeys(getattr(x, key) + words))[:MAX_WORDS])
-        if len(x.allergies) > 1 and UNNAMED in x.allergies:
+        if len(x.allergies) > 1 and UNNAMED in x.allergies and UNNAMED not in i.allergies:
             x.allergies.remove(UNNAMED)
             self.s.operator_notes = [note for note in self.s.operator_notes if UNNAMED not in note]
         for word in (allergy[:MAX_WORD] for allergy in i.allergies):
