@@ -113,7 +113,7 @@ def test_a_diet_said_in_a_question_is_kept() -> None:
     provider = Talking(chat())
     _, store = talk(provider, "что есть без лука?")
     state = store.load_state("web:a")
-    assert state and state.slots.exclude and not provider.asked
+    assert state and state.slots.exclude and provider.asked
 
 
 @pytest.mark.parametrize("text", ["можно ещё колу?", "добавьте 2 колы, сколько будет?", "лучше 2 донера"])
@@ -129,6 +129,24 @@ def test_nothing_goes_to_the_talking_model_while_the_address_is_asked() -> None:
     provider = Talking(chat())
     talk(provider, "1 донер из курицы", "нет", "доставка", "у мамы на жилгородке, что еще надо?")
     assert not any("жилгородке" in text for text in provider.asked)
+
+
+@pytest.mark.parametrize("text", ["кто президент америки?", "а из какого ресторана", "он острый?", "спасибо"])
+def test_questions_and_chat_are_answered_by_the_model_and_order_nothing(text: str) -> None:
+    provider = Talking(chat(), action="add")
+    replies, store = talk(provider, "1 донер из курицы", text)
+    assert replies[1].data.get("chat")
+    state = store.load_state("web:a")
+    assert state and [line.qty for line in state.cart] == [1]
+
+
+@pytest.mark.parametrize(
+    "text", ["а десерты есть", "а картой можно платить?", "чем платить можно?", "как погода сегодня"]
+)
+def test_more_questions_reach_the_model(text: str) -> None:
+    provider = Talking(chat())
+    talk(provider, "1 донер из курицы", "нет", text)
+    assert provider.asked[-1:] == [text]
 
 
 def test_a_greeting_suggests_dishes_to_tap() -> None:

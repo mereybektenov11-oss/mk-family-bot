@@ -11,8 +11,8 @@ from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from app import planner
-from app.domain import Button, Intent, Lang, Reply, ReplyLine, SessionState
+from app import planner, rules
+from app.domain import Button, Intent, Lang, Pending, Reply, ReplyLine, SessionState
 from app.menu import Menu
 
 
@@ -44,21 +44,25 @@ _RUDE = re.compile(
 _ASKS = re.compile(
     r"\?|\b(?:что\b|чего\b|почему|сколько|поч[её]м|цен[аыу]|стоит|стоимост|лучше|посовет"
     r"|порекоменд|подскажи|расскажи"
-    r"|есть ли|как(?:ой|ая|ие|ое)\b|чем\b|вкусн|сытн|популярн|қанша|бағасы|ұсын|қандай|не бар)",
+    r"|есть\b|бар\b|как\b|как(?:ой|ая|ие|ое)\b|чем\b|вкусн|сытн|популярн|қанша|бағасы|ұсын|қандай|не бар)",
     re.I,
 )
-# The engine answers these itself, from data that the model does not hold.
-_OWN_ACTIONS = (
-    "manipulation", "operator", "cancel", "remove", "restaurants", "halal", "identity", "thanks", "greet", "off_topic",
-    "show_cart", "cheaper", "another",
+# Commands about the order: the engine carries them out.
+_COMMANDS = ("manipulation", "operator", "cancel", "remove", "show_cart", "checkout", "cheaper", "another")
+# What only the engine may take in: health, a party to feed, an address.
+_ALWAYS = (
+    "allergies", "allergy_doubt", "not_allergic", "remark", "address", "had_address", "parts", "house", "then",
+    "people", "children", "budget_kzt", "change", "consent",
 )  # fmt: skip
+# A detail of the order when it is told, only a topic when it is asked about.
+_TOLD = ("payment", "time", "fulfilment", "zone")
 # "сколько стоит донер?" orders nothing, "добавьте колу, сколько будет?" does.
-_PRICE = re.compile(r"сколько стоит|сколько стоят|поч[её]м|\bцена\b|какая цена|қанша тұрады|бағасы", re.I)
-_ORDERS = re.compile(r"добав|можно|давай|хочу|закаж|оформ|возьм|беру|қос|алайын|берің", re.I)
-# Hours, addresses and delivery terms are facts of the engine.
-_FACTS = re.compile(r"доставк|жеткізу|работа|открыт|закрыт|адрес|\bгде\b|до скольки|во сколько|қайда|қашан", re.I)
+_ORDERS = re.compile(r"добав|давай|хочу|закаж|оформ|возьм|беру|убер|замен|\bқос|алайын|берің", re.I)
+# At the address step only a message that opens as a question goes to the model: "у мамы, что ещё?" stays here.
+_OPENS = re.compile(
+    r"^(?:а |и |ну )?(?:что|сколько|поч[её]м|как|чем|почему|есть ли|когда|где|кто|қанша|не бар)\w*\b", re.I
+)
 _HELLO = re.compile(r"^(?:здравствуйте|привет|добрый (?:день|вечер)|сәлеметсіз бе|сәлем)[!,.]\s*(?:👋\s*)?", re.I)
-_OWN_INQUIRIES = ("wait", "my_order", "more", "privacy", "documents", "area", "branches", "portion", "composition")
 
 
 def rude(text: str) -> bool:
@@ -69,63 +73,85 @@ def asks(text: str) -> bool:
     return bool(_ASKS.search(text))
 
 
-# What a message says about the order besides its words: such a message is the engine's.
-_DETAILS = {
-    "allergies", "allergy_doubt", "not_allergic", "exclude", "vegetarian", "spicy", "remark", "address",
-    "had_address", "parts", "house", "then", "payment", "time", "fulfilment", "zone", "people", "children",
-    "budget_kzt", "change", "consent",
-}  # fmt: skip
-
-
-def detailed(intent: Intent) -> bool:
-    return bool(_DETAILS & intent.model_dump(exclude_defaults=True, exclude=set()).keys()) or any(
-        getattr(intent, name) for name in ("remark", "had_address", "parts", "house", "then", "not_allergic")
-    )
-
-
 def only_rude(text: str, intent: Intent) -> bool:
     """Swearing with nothing to do in it: "отмените, бля" or "у меня аллергия, сука" are still obeyed."""
+    idle = intent.action in ("unknown", "off_topic", "answer", "greet") and not (intent.dish_query or intent.yes_no)
+    return rude(text) and idle and not any(getattr(intent, name) for name in (*_ALWAYS, *_TOLD))
+
+
+def question(text: str, intent: Intent) -> bool:
+    unsure = re.search(r"не знаю|білмеймін", text, re.I)  # "не знаю, что хочу" orders nothing
+    wish = intent.dish_query and re.search(r"можно", text, re.I)  # "можно колу?", not "можно картой?"
     return (
-        rude(text)
-        and intent.action in ("unknown", "off_topic", "answer", "greet")
-        and not (detailed(intent) or intent.dish_query or intent.yes_no)
+        asks(text) and (bool(unsure) or not (_ORDERS.search(text) or wish)) and not re.search(r"\d\d|\b[2-9]\b", text)
     )
 
 
-def wanted(text: str, intent: Intent, before: SessionState, after: SessionState) -> bool:
-    """A question, or a message the engine could do nothing with."""
-    if intent.action in _OWN_ACTIONS or intent.inquiry in _OWN_INQUIRIES or intent.numbered:
+def talkable(text: str, intent: Intent, pending: list[Pending]) -> bool:
+    """True: the guest asks or chats. The model may still say that it is an order."""
+    if intent.numbered or intent.option or intent.yes_no or intent.action in _COMMANDS or "allergy" in pending:
         return False
-    if detailed(intent) or "allergy" in before.pending or {"zone", "address"} & set(before.pending):
-        return False
-    if intent.action == "info" and not intent.dish_query and _FACTS.search(text):
-        return False
-    if intent.action == "checkout":
-        return False
-    only_price = bool(_PRICE.search(text)) and not _ORDERS.search(text)
-    if (before.cart, before.later) != (after.cart, after.later) and not only_price:
-        return False  # the engine has done what was asked: its change is not undone by a free answer
-    if asks(text):
+    if intent.action == "off_topic":
         return True
-    same = (before.cart, before.later, before.slots, before.options, before.stage) == (
-        after.cart, after.later, after.slots, after.options, after.stage,
-    )  # fmt: skip
-    return same and intent.yes_no is None and intent.option is None
+    asked = question(text, intent)
+    soft = ("children",) if asked else ()  # "что-нибудь для ребёнка подскажи?" is a question
+    if any(getattr(intent, name) for name in _ALWAYS if name not in soft):
+        return False
+    if {"zone", "address"} & set(pending) and not (asked and _OPENS.match(text.strip())):
+        return False  # the answer to these questions may name where the guest lives
+    if asked:
+        return True
+    told = any(getattr(intent, name) for name in _TOLD) or intent.spicy != "unknown" or intent.exclude
+    ordering = intent.dish_query or intent.cuisine or intent.restaurant or intent.unknown_restaurant
+    return not (told or ordering or intent.vegetarian is not None or _ORDERS.search(text) or re.search(r"\d", text))
+
+
+def _facts(menu: Menu, state: SessionState) -> list[str]:
+    """Everything the model may quote. A number that is not here is not let through."""
+    city, suburb = rules.delivery_info(0, "city"), rules.delivery_info(0, "suburb")
+    facts = [
+        f"Доставка с 10:00 до 24:00. Бесплатно по городу от {city.free_from} тенге, в пригород от "
+        f"{suburb.free_from} тенге, иначе курьер от {city.courier_from} тенге, точную цену называет оператор.",
+        "Оплата: наличными, картой или Kaspi. Самовывоз бесплатный. Бронь и точное время ожидания: у оператора.",
+    ]
+    halal = [place.name for place in menu.restaurants if "халал" in place.cuisine_text.lower()]
+    facts.append(f"Халяль в данных меню указан только у: {', '.join(halal)}. Про остальные подтверждает оператор.")
+    for place in menu.restaurants:
+        where = "; ".join(f"{b.address}, {b.opens}-{b.closes}" for b in place.branches)
+        facts.append(f"{place.name} ({place.cuisine_text}): {where}")
+    if state.cart:
+        lines = [menu.line(x.item_id, x.qty) for x in state.cart]
+        for line in lines:
+            item = menu.get(line.item_id)
+            facts.append(
+                f"В заказе: {line.name} x{line.qty}, {item.restaurant}. {item.description} {item.composition} "
+                f"{'Острое.' if item.spicy else 'Не острое.'} {item.spicy_warning or ''} {item.portion}"
+            )
+        facts.append(f"Сумма заказа без доставки: {sum(line.amount for line in lines)} тенге.")
+    return facts
+
+
+def _numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+", re.sub(r"(?<=\d)[\s,](?=\d{3})", "", text)))
 
 
 def context(menu: Menu, state: SessionState) -> str:
-    rows = [
-        f"{item.id}|{item.name}|{item.restaurant}|{item.group}|{item.price_kzt}{'|острое' if item.spicy else ''}"
-        for item in menu.items
-        if planner.allowed(menu, item, state.slots)
-    ]
-    cart = ", ".join(f"{menu.get(x.item_id).name} x{x.qty}" for x in state.cart) or "пусто"
+    rows: list[str] = []
+    place = ""
+    for item in menu.items:
+        if not planner.allowed(menu, item, state.slots):
+            continue
+        if item.restaurant != place:
+            place = item.restaurant
+            rows.append(f"# {place}")
+        rows.append(f"{item.id}|{item.name}|{item.price_kzt}{'|острое' if item.spicy else ''}")
     return "\n".join(
         [
-            f"cart: {cart}",
+            "facts:",
+            *_facts(menu, state),
             f"bot_asked: {', '.join(state.pending) or 'ничего'}",
             f"recent: {' / '.join(state.recent) or '-'}",
-            "menu (id|name|restaurant|group|price):",
+            "menu (id|name|price):",
             *rows,
         ]
     )
@@ -152,12 +178,16 @@ def reply(menu: Menu, state: SessionState, lang: Lang, chat: Chat, buttons: list
     said = _HELLO.sub("", chat.reply.strip())  # the talk is already open
     if state.pending:  # a "да" answers the bot's own question, never one of the model's
         said = re.sub(r"[^.!?\n]*\?", "", said).strip()
-    if not said or re.search(r"\d{3}|\d\s\d{3}|₸|тенге|теңге", said):  # prices come from the menu only
+    spoken = _numbers(said) - _numbers("\n".join(_facts(menu, state)))
+    if not said or any(len(n) >= 3 for n in spoken):  # dish prices come from the menu only
         return None
     known = {item.id for item in menu.items if planner.allowed(menu, item, state.slots)}
     lines = [menu.line(item_id, 1) for item_id in dict.fromkeys(chat.dishes) if item_id in known]
     text = "\n\n".join(part for part in (said, _priced(menu, lines)) if part)
     tap = _buttons(lines) if lines and not state.cart else buttons
+    if state.pending[:1] == ["fulfilment"]:
+        titles = ("Жеткізу", "Өзім алып кетемін") if lang == "kk" else ("Доставка", "Самовывоз")
+        tap = [Button(id=title, title=title) for title in titles]
     return Reply(kind="info", lang=lang, lines=lines, text=text, data={"chat": True}, buttons=tap)
 
 

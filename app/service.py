@@ -82,7 +82,7 @@ class Meter:
 
     async def converse(self, text: str, context: str) -> assistant.Chat | None:
         """A free answer. It leaves the reserve for messages that have to be understood."""
-        for n, (provider, _) in enumerate(self.models):
+        for n, (provider, _) in [*enumerate(self.models)] * 2:  # a second round after a passing failure
             if not isinstance(provider, assistant.Talker) or not self._take(n, True):
                 continue
             self.counts["calls"] += 1
@@ -179,23 +179,36 @@ class Bot:
         probe = reply.model_copy(update={"data": reply.data | {"lead": "\x00"}})
         return "\x00" in replies.render(probe)
 
-    async def _talk(
-        self, text: str, ctx: NluContext, intent: Intent, state: SessionState, result: StepResult
-    ) -> Reply | None:
-        """The model's own answer to a question. None: the engine's reply stands."""
-        if self.provider is None or result.order or not assistant.wanted(text, intent, state, result.state):
+    async def _talk(self, text: str, ctx: NluContext, state: SessionState) -> Reply | None:
+        """The model's own answer to a question or a chat. None: the engine reads the message."""
+        if self.provider is None:
             return None
-        if nlu.private(text, ctx, intent):
+        base = parse(text, ctx).intent
+        if not assistant.talkable(text, base, state.pending):
             return None
+        # A question asked instead of the address is checked like any other message.
+        beside = ctx.model_copy(update={"pending": []}) if assistant.question(text, base) else ctx
+        if nlu.private(text, beside, base):
+            return None
+        asked = state.model_copy(deep=True)
+        if base.spicy != "unknown":  # "что есть не острое?": the wish stays for the order
+            asked.slots.spicy = base.spicy
+        if base.vegetarian is not None:
+            asked.slots.vegetarian = base.vegetarian
+        asked.slots.exclude = list(dict.fromkeys([*asked.slots.exclude, *base.exclude]))[:10]
         try:
-            chat = await self.provider.converse(text, assistant.context(self.menu, state))
+            chat = await self.provider.converse(text, assistant.context(self.menu, asked))
         except Exception as exc:
             logging.getLogger(__name__).warning("No talk: %s", type(exc).__name__)
             return None
         if chat is None:
             return None
-        # No buttons of the engine's question: the question itself is not in this reply.
-        return assistant.reply(self.menu, state, intent.lang, chat, [])
+        reply = assistant.reply(self.menu, asked, base.lang, chat, [])
+        if reply:
+            state.slots = asked.slots
+            state.offered_address = None  # this reply names no address
+            state.recent = [*state.recent, text[:200]][-2:]
+        return reply
 
     async def _memory(
         self,
@@ -305,19 +318,16 @@ class Bot:
                 elif ask == "repeat":
                     result = self._repeat(state, profile or {}, now)
                     intent = None
+                elif answer := await self._talk(rest, ctx, state):
+                    result = StepResult(state=state, reply=answer)
+                    intent = None
                 else:
                     intent = await nlu.understand(rest, ctx, self.provider)
                     lang, diet, named = intent.lang, intent.vegetarian, intent.allergies
                     result = engine.step(self.menu, state, intent, now)
-                    if answer := await self._talk(rest, ctx, intent, state, result):
-                        kept = state.model_copy(deep=True)
-                        kept.offered_address = None  # this reply names no address
-                        result = StepResult(state=kept, reply=answer)
-                        diet, named = None, []
                 if intent and not nlu.private(rest, ctx, intent):
                     result.state.recent = [*result.state.recent, rest[:200]][-2:]
-                    spoke = result.reply.data.get("chat")
-                    if not spoke and "address" not in state.pending and not intent.address:
+                    if "address" not in state.pending and not intent.address:
                         await self._add_lead(result.reply, rest, result.state)
                     if intent.action == "greet" and self.provider:
                         assistant.greeting(self.menu, result.state, result.reply)
