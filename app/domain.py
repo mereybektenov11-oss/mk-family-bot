@@ -183,6 +183,7 @@ class Intent(BaseModel):
     parts: list[str] = Field(default_factory=list, exclude=True, description="Flat, entrance, floor.")
     swap: int | None = Field(default=None, exclude=True, description="How many of the replaced dish.")
     had_address: bool = Field(default=False, exclude=True, description="An address was in the question.")
+    bare_without: bool = Field(default=False, exclude=True, description="The whole message is: without X.")
     cuisine_absent: str | None = Field(default=None, max_length=40, exclude=True, description="Nobody cooks it.")
     wish_places: list[RestaurantName | None] = Field(default_factory=list, exclude=True, description="Per dish.")
     what_if: bool = Field(default=False, exclude=True, description="Asks what it would cost: nothing changes.")
@@ -411,7 +412,8 @@ NoteCode = Literal[
     "budget_total",  # budget is read as the whole order
     "budget_short",
     "nothing_fits",
-    "no_cuisine",  # item, amount: even this much for the group is over the limit
+    "no_cuisine",
+    "dish_removed",  # item, amount: even this much for the group is over the limit
     "over_limit",  # amount: the held change would exceed the limit by this much
     "cart_now",  # amount: what the order costs while the change waits
     "would_be",  # amount: what the order would cost with what was only asked about

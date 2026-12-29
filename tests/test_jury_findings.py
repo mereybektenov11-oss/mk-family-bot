@@ -1142,3 +1142,56 @@ def test_without_the_only_dish_is_never_sent_to_the_kitchen() -> None:
 def test_one_guest_is_offered_only_what_the_budget_allows() -> None:
     reply = Chat().say("хочу рамен до 4500 тенге")
     assert reply.options and all(o.total <= 4500 for o in reply.options), reply.text
+
+
+def test_an_hour_in_words_is_not_part_of_the_address() -> None:
+    chat, text = after(
+        ("два донера микс", "нет спасибо"), "за город в Заречный улица Сказочная 38 к семи вечера наличными"
+    )
+    assert "вечера" not in (chat.state.slots.address or ""), chat.state.slots.address
+    assert chat.state.slots.time and chat.state.slots.time.at == "19:00", text
+
+
+def test_a_counted_dish_instead_of_a_two_word_one() -> None:
+    chat, text = after(("донер микс", "да"), "вместо донера микс два сэндвич-донера с курицей")
+    assert ("Сэндвич-донер курица", 2) in names(chat) and "Донер микс" not in [n for n, _ in names(chat)], text
+
+
+@pytest.mark.parametrize(
+    "said", ["у меня аллергия на молоко айран не нужен", "аллергия на орехи, не добавляйте десерт"]
+)
+def test_a_refused_offer_never_swallows_an_allergy(said: str) -> None:
+    chat, text = after(("донер микс",), said)
+    assert chat.state.slots.allergies, text
+
+
+@pytest.mark.parametrize("said", ["в гамбургере без салата", "один из нас не ест курицу", "не надо самсу убирать"])
+def test_a_wish_about_a_food_removes_no_dish(said: str) -> None:
+    chat, text = after(("цезарь с курицей и самса из Afsona", "1", "1", "нет", "самовывоз к 19 картой"), said)
+    assert len(chat.state.cart) >= 1 and len(chat.state.cart) == len(
+        after(("цезарь с курицей и самса из Afsona", "1", "1", "нет"), "самовывоз к 19 картой")[0].state.cart
+    ), text
+
+
+@pytest.mark.parametrize("said", ["подождите минуту, да", "минуту, ок", "секунду, хорошо"])
+def test_a_request_to_wait_places_no_order(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert not chat.orders, text
+
+
+def test_a_swap_of_one_plov_keeps_the_other() -> None:
+    chat, text = after(TWO, "айран турецкий вместо одного плова")
+    assert "Плов" in [n for n, _ in names(chat)], text
+
+
+def test_a_nut_limit_removes_no_dish() -> None:
+    from app.nlu import changes
+
+    assert changes.plain("орехи не нужны", True) == "орехи не нужны"
+
+
+@pytest.mark.parametrize(("said", "field"), [("а наличными?", "payment"), ("а на 20:00?", "time")])
+def test_a_short_change_with_a_mark_is_still_a_change(said: str, field: str) -> None:
+    chat, text = after(TWO, said)
+    value = getattr(chat.state.slots, field)
+    assert value == "cash" or getattr(value, "at", None) == "20:00", text

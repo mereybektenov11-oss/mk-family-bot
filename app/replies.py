@@ -324,6 +324,8 @@ class _Text:
                             "Нақтылаңызшы: бәрі балалар ма, әлде бір ересек пен бала ма?",
                         )
                     )
+                case "dish_removed":
+                    self.block(tr(f"Убрал из заказа: {n.word}.", f"Тапсырыстан алып тастадым: {n.word}."))
                 case "no_cuisine":
                     self.block(
                         tr(

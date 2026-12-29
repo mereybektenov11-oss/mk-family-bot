@@ -1992,12 +1992,14 @@ ADDRESS_WORDS = re.compile(
 )
 # "замени айран на два чая": the number counts the new dish, never the guests.
 SWAP_COUNTED = re.compile(
-    r"(?i)^(?P<swap>замени\w* .+? на) (?P<count>\d|два|две|три|четыре|пять) (?P<dish>[а-яё ]+?)[.!]?$"
+    r"(?i)^(?P<swap>замени\w* .+? на) (?P<count>\d|два|две|три|четыре|пять) (?P<dish>[а-яё\- ]+?)[.!]?$"
 )
+BARE_WITHOUT = re.compile(r"(?i)^(?:да,? )?(?:только )?без [а-яё\-]+(?: пожалуйста)?[.!]?$")
 # The offered dish named only to be refused.
 UPSELL_REFUSED = re.compile(
-    r"(?i)^(?:нет,? )?(?:спасибо,? )?(?:не (?:добавляй(?:те)?|надо|нужно|кладите)(?: мне)? [а-яё\- ]+?"
-    r"|[а-яё\- ]+? (?:не (?:нужен|нужна|нужно|нужны|надо|буду|будем|добавляй(?:те)?)|керек емес))"
+    r"(?i)^(?![^.]*(?:аллерг|алерг))(?:нет,? )?(?:спасибо,? )?"
+    r"(?:не (?:добавляй(?:те)?|надо|нужно|кладите)(?: мне)? [а-яё\-]+(?: [а-яё\-]+){0,2}"
+    r"|[а-яё\-]+(?: [а-яё\-]+){0,2} (?:не (?:нужен|нужна|нужно|нужны|надо|буду|будем|добавляй(?:те)?)|керек емес))"
     r"(?:,? (?:спасибо|пожалуйста))?[.!]?$"
 )
 # "а если добавить три колы?": the price is asked, nothing is ordered.
@@ -2024,6 +2026,9 @@ def asked_only(text: str, intent: Intent) -> None:
     low = text.strip().lower()
     if not QUESTION.search(low) or ORDERS.search(low) or intent.what_if or intent.quantity:
         return
+    changed = intent.payment or intent.time or intent.fulfilment
+    if changed and not intent.dish_query and len(low.split()) <= 4:
+        return  # "а наличными?" is a change said with a mark
     if not low.startswith("а ") and re.search(r"[,.;!]\s*\S", low):
         return  # "два плова, пожалуйста. это острое?" is an order with a question
     if intent.action not in ("add", "recommend", "answer", "another", "checkout", "unknown"):
@@ -2148,6 +2153,8 @@ def parse(text: str, ctx: NluContext) -> Parsed:
     if ctx.has_cart and (m := SWAP_COUNTED.match(text.strip())):
         text, count = f"{m['swap']} {m['dish']}", lex.NUMBERS.get(m["count"].lower(), 0) or int(m["count"])
     result = commands(text, ctx)
+    if BARE_WITHOUT.match(said.strip()):
+        result.intent.bare_without = True
     if count and result.intent.replace:
         result.intent.quantity, result.intent.people = count, None
     if ctx.has_cart and result.intent.action == "add" and HYPOTHETICAL.match(said.strip()):
@@ -2162,7 +2169,7 @@ def parse(text: str, ctx: NluContext) -> Parsed:
         result.intent.remark = paying
         if result.intent.action == "unknown":
             result.intent.action = "answer"
-    if re.match(r"(?i)замени\w* (?:один|одну|1) ", text):
+    if re.match(r"(?i)замени\w* (?:один|одну|одного|одной|1) ", text):
         result.intent.swap = 1
     return result
 
