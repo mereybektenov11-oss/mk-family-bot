@@ -1252,11 +1252,16 @@ NOT_NAMED = (
 FREE = r"(?:нет|жок|можно|болады)"
 
 
-COME = r"(?:забер|подъед|подойд|приед|заед|прид|зайд)(?:у|ем)"
-# "заберу сына из школы" is about something else: after the verb the phrase ends or tells the time.
-COLLECT = (
-    rf"(?:(?:сам|сама|сами) (?:\w+ )?{COME}|{COME} (?:сам|сама|сами)|забер(?:у|ем))"
-    r"(?=\s*(?:$|[,.;!])| (?:через|в \d|к \d))|самовывоз(?=\s*(?:$|[,.;!])| (?:в|к) \d)"
+# "доставку отмените, мы лучше сами подъедем": the whole message is made of these words. With any other word in it
+# ("заберу сына", "самовывоз, хотя забудьте") the guest may mean the whole order, and it is read as a cancel.
+_FILL = r"(?:мы|я|лучше|тогда|пожалуйста|просто)"
+_COME = r"(?:забер|подъед|подойд|приед|заед|прид|зайд)(?:у|ем)"
+_SELF = r"(?:сам|сама|сами)"
+COLLECT = re.compile(
+    rf"(?:{_FILL} )*(?:доставк|курьер)\w*(?: {_FILL})* отмен\w*(?: {_FILL})* "
+    rf"(?:{_SELF}(?: {_FILL})* {_COME}|{_COME} {_SELF}|забер(?:у|ем)|самовывоз)"
+    r"(?: (?:(?:в|к) \d\d?(?: \d\d)?(?: (?:час\w*|утра|дня|вечера))?|через (?:\d+ минут\w*|час|полчаса)))?"
+    r"(?: спасибо| пожалуйста)*"
 )
 GOES = r"(?:убер|убир|убра|вычерк)\w*|алып таста\w*|не (?:надо|нуж\w+)|керек емес"
 STAYS = r"не трог\w*|остав\w*|остан\w*|калсын|калдыр\w*"
@@ -2476,18 +2481,7 @@ def read(text: str, ctx: NluContext) -> Parsed:
         ctx.has_cart
         and (
             find(r"отмен\w* (?:только )?(?:курьер\w*|доставк\w*)|передумал\w* насчет доставк\w*", s)
-            or (
-                # "доставку отмените, мы сами заберём": only beside plain words about a pickup.
-                find(r"(?:курьер|доставк)\w* (?:(?:тогда|пожалуйста|лучше) )?отмен\w*", s)
-                and find(COLLECT, s)
-                and not accepted
-                and len(re.findall(r"отмен|болдырма|бас тарт", s)) == 1  # "самовывоз, хотя отмените" is a cancel
-                and not find(
-                    r"заказ\w*|тапсырыс\w*|вс[её]|ничего|передумал\w*|поели|если|не|нет|тоже|также|друг\w*|дом\w*|завтра|потом|деньг\w*|хватит|хотя|лучше не|сосед\w*|к|в(?= \D)",
-                    s,
-                )
-                and "?" not in text
-            )
+            or (COLLECT.fullmatch(" ".join(re.findall(r"\w+", fold(text)))) and "?" not in text and not accepted)
         )
         and not find(r"отмен\w* (?:весь )?заказ", s)
     ):
