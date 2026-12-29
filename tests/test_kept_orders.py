@@ -249,3 +249,17 @@ def test_the_model_does_not_turn_what_stays_into_what_goes(
     model = Says(action="remove", dish_query=goes[0], quantity=2, also=[{"query": dish} for dish in goes[1:]])
     heard(chat, text, model)
     assert cart(chat) == expected
+
+
+@pytest.mark.parametrize("model", [None, Says(action="add", dish_query="наггетсы"), Says(action="answer")])
+@pytest.mark.parametrize("text", ["оставьте только наггетсы", "уберите всё, оставьте только наггетсы"])
+def test_a_dish_to_keep_that_is_not_in_the_order_changes_nothing(text: str, model: Says | None) -> None:
+    chat = Chat()
+    for said in TAKSIM:
+        chat.say(said)
+    if model:
+        heard(chat, text, model)
+    else:
+        chat.say(text)
+    assert cart(chat) == {DURUM: 3, AYRAN: 2, FRIES: 1}
+    assert chat.say("да").kind != "confirmed"

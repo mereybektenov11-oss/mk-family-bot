@@ -354,7 +354,12 @@ class _Turn:
             elif wish.quantity and line.qty != wish.quantity:
                 line.qty = wish.quantity
                 s.last_item = line.item_id
-        if i.keep_only and kept:  # nothing of what stays was found: the order is not emptied by a guess
+        if i.keep_only and not kept:  # "оставьте только колу", and there is none: nothing is added or taken out
+            s.pending = []  # the next "да" shows the whole order again before anything is placed
+            self.r.data["absent"] = True
+            self.cart()
+            return self.finish("cart")
+        if i.keep_only:
             s.cart = [line for line in s.cart if line in kept]
             s.options = []
             s.pending = []
