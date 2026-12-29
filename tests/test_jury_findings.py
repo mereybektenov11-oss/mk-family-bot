@@ -640,3 +640,9 @@ def test_a_misspelled_order_gets_the_dishes_offered(said: str) -> None:
 def test_five_colas_are_known() -> None:
     reply = Chat().say("5 дурумов из курицы, 5 кол и 2 фри")
     assert "такого нет" not in reply.text
+
+
+def test_thousands_for_a_company_stay_thousands() -> None:
+    chat = Chat()
+    chat.say("уложиться бы в 15 тысяч на троих, с доставкой")
+    assert (chat.state.slots.people, chat.state.slots.budget_kzt) == (3, 15000)

@@ -1828,6 +1828,8 @@ def thousands(text: str) -> str:
 
     def put(m: re.Match[str]) -> str:
         number = m[3].lower().replace("ё", "е")
+        if m[2].lower() == "на" and (number.isdecimal() or number.endswith(("их", "ых", "ое", "ерых"))):
+            return m[0]  # "15 тысяч на троих": the number is the company, not the sum
         return f"{m[2]} {(GENITIVE | lex.AMOUNTS | lex.NUMBERS).get(number, number)} тысяч"
 
     said = sorted(GENITIVE | lex.AMOUNTS | lex.NUMBERS, key=len, reverse=True)
