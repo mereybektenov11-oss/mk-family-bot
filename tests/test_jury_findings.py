@@ -1283,3 +1283,19 @@ def test_refusing_fish_too_keeps_the_vegetarian_rule(said: str) -> None:
 def test_an_unknown_word_after_a_pronoun_still_asks_what_the_allergy_is() -> None:
     chat, _ = after(TWO, "у меня аллергия на них и очень сильно")
     assert "аллерген не назван" in chat.state.slots.allergies, chat.state.slots.allergies
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["есть яйца? аллергия на них и на дуриан", "у меня аллергия на них, и на дуриан", "аллергия на них, на личи"],
+)
+def test_an_unknown_food_introduced_after_a_pronoun_is_kept(said: str) -> None:
+    chat, _ = after(TWO, said)
+    word = said.split()[-1]
+    assert word in chat.state.slots.allergies, chat.state.slots.allergies
+
+
+@pytest.mark.parametrize("said", ["погодите минуту, да", "погодите секунду"])
+def test_another_word_for_wait_keeps_the_delivery_time(said: str) -> None:
+    chat, text = after(TWO, said)
+    assert not chat.orders and chat.state.slots.time and chat.state.slots.time.at == "19:00", text

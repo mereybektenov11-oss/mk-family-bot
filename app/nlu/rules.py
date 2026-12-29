@@ -1392,10 +1392,11 @@ def diet(s: str, intent: Intent, open_question: bool = False) -> str:
             rf"(?:{ALLERGY}) на (?:них|него|нее|это|эти)(?!\w)|(?<!\w)на (?:них|него|нее|это) (?:у \w+ )?(?:{ALLERGY})",
             s,
         ):
-            more = re.findall(r"(?:,| и)(?: на)? (\w+)", s[m.end() :])  # "на них и на дуриан"
+            more = re.findall(r"(?:,(?: и)?| и)( на)? (\w+)", s[m.end() :])  # "на них и на дуриан"
             s = mask(s, m)  # "есть яйца? у меня аллергия на них": the food was named before
             foods = [w for w in re.findall(r"\w+", s) if ingredient(w)]
-            foods += [w for w in more if w not in lex.STOP and (lex.dish_word(w) or near_ingredient(w))]
+            # "и на дуриан" names a food even if we do not know it; "и очень" does not.
+            foods += [w for on, w in more if w not in lex.STOP and (on or lex.dish_word(w) or near_ingredient(w))]
             for word in foods:
                 record(word, intent.allergies)
             if not foods and not intent.allergies:
