@@ -1976,6 +1976,11 @@ INSIDE = re.compile(
 ADDRESS_WORDS = re.compile(
     r"(?i)(?<!\w)(?:дом|квартир\w*|кв|подъезд\w*|этаж\w*|домофон\w*|корпус\w*|перепутал\w*|опечатал\w*)(?!\w)"
 )
+# "еще один такой же, но максимум 8000": the command and the limit are read apart.
+SAME_WITHIN = re.compile(
+    r"(?i)^(?P<same>(?:а )?(?:еще|ещё) (?:один|одну|одна) так\w* же),? (?:но )?(?:максимум|бюджет|не больше|не дороже|до) "
+    r"(?P<limit>\d[\d ]*\d)(?: ?(?:тг|тенге|₸))?[.!]?$"
+)
 # "не в семь а в восемь": both numbers are hours.
 HOUR_CORRECTED = re.compile(r"(?i)(?<!\w)не (?:в|к|на) [\w:.]+,? а (?:в|к|на) ")
 # A question about a dish or a service: it is answered, nothing in the order changes.
@@ -2108,7 +2113,12 @@ def parse(text: str, ctx: NluContext) -> Parsed:
                 return Parsed(intent=asked, confident=True)
         if result := detailed(text, ctx):
             return result
+    limit = None
+    if ctx.has_cart and (m := SAME_WITHIN.match(text.strip())):
+        text, limit = m["same"], int(m["limit"].replace(" ", ""))
     result = commands(text, ctx)
+    if limit:
+        result.intent.budget_kzt, result.intent.budget_scope = limit, "total"
     if ctx.has_cart and (ADDRESS_WORDS.search(text) or HOUR_CORRECTED.search(text)) and not result.intent.dish_query:
         result.intent.people = result.intent.quantity = None
     if kazakh:

@@ -938,3 +938,10 @@ def test_an_allergy_to_meat_also_covers_unknown_fillings() -> None:
 
     unknown = [i for i in menu().items if i.protein == "unknown" and i.group != "drink"]
     assert unknown and not any(allowed(menu(), item, Slots(allergies=["мясо"])) for item in unknown)
+
+
+@pytest.mark.parametrize("said", ["еще один такой же но максимум 8000 тг", "еще один такой же, бюджет 8000"])
+def test_one_more_of_the_same_with_a_limit(said: str) -> None:
+    chat, text = after(("два плова", "1"), said)
+    assert chat.state.slots.people is None, text
+    assert "10 770" in text.replace("\u00a0", " "), text  # the third one is offered over the limit, not dropped
