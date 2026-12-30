@@ -12,11 +12,12 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from app import engine, memory, nlu, replies, voice
-from app.domain import CartLine, Channel, Intent, Reply, SessionState, StepResult
+from app import assistant, engine, memory, nlu, replies, voice
+from app.domain import CartLine, Channel, Intent, ProposedSet, Reply, SessionState, StepResult
 from app.llm.errors import LLMTransientError
 from app.menu import Menu
 from app.nlu import IntentProvider, NluContext
+from app.nlu.rules import parse
 from app.store import Store
 
 LEAD_TIMEOUT = 2.0  # seconds; a guest should not wait long for a pleasantry
@@ -78,6 +79,22 @@ class Meter:
             return intent
         self.counts["skipped"] += 1
         raise LLMTransientError("Out of free calls")
+
+    async def converse(self, text: str, context: str) -> assistant.Chat | None:
+        """A free answer. It leaves the reserve for messages that have to be understood."""
+        for n, (provider, _) in [*enumerate(self.models)] * 2:  # a second round after a passing failure
+            if not isinstance(provider, assistant.Talker) or not self._take(n, True):
+                continue
+            self.counts["calls"] += 1
+            try:
+                async with asyncio.timeout(10):
+                    return await provider.converse(text, context)
+            except LLMTransientError as exc:
+                if str(exc) == "429":
+                    self.closed[n] = self.clock() + (exc.retry_after or 30)
+                self.counts["failed"] += 1
+                logging.getLogger(__name__).warning("No talk: %s", exc)  # a status code or a transport error
+        return None
 
     def take_mood(self) -> bool:
         """A mood is a pleasantry: it may use half of the calls of the last model, never those of the first."""
@@ -161,6 +178,54 @@ class Bot:
         """Some replies start with something more important, a call for them would be wasted."""
         probe = reply.model_copy(update={"data": reply.data | {"lead": "\x00"}})
         return "\x00" in replies.render(probe)
+
+    async def _talk(self, text: str, ctx: NluContext, state: SessionState, now: datetime) -> Reply | None:
+        """The model's own answer to a question or a chat. None: the engine reads the message."""
+        if self.provider is None:
+            return None
+        base = parse(text, ctx).intent
+        if not assistant.talkable(text, base, state.pending, bool(state.cart)):
+            return None
+        # A question asked instead of the address is checked like any other message.
+        beside = ctx.model_copy(update={"pending": []}) if "?" in text and assistant.question(text, base) else ctx
+        if nlu.private(text, beside, base):
+            return None
+        asked = state.model_copy(deep=True)
+        if base.spicy != "unknown":  # "что есть не острое?": the wish stays for the order
+            asked.slots.spicy = base.spicy
+        if base.vegetarian is not None:
+            asked.slots.vegetarian = base.vegetarian
+        asked.slots.exclude = list(dict.fromkeys([*asked.slots.exclude, *base.exclude]))[:10]
+        try:
+            chat = await self.provider.converse(text, assistant.context(self.menu, asked, now))
+        except Exception as exc:
+            logging.getLogger(__name__).warning("No talk: %s", type(exc).__name__)
+            return None
+        if chat is None:
+            return None
+        reply = assistant.reply(self.menu, asked, now, base.lang, chat, [], text)
+        if reply:
+            state.slots = asked.slots
+            state.offered_address = None  # this reply names no address
+            state.recent = [*state.recent, text[:200]][-2:]
+            self._suggest(state, reply)
+        return reply
+
+    def _suggest(self, state: SessionState, reply: Reply) -> None:
+        """Keeps the dishes of a free answer, so that "беру второе" picks one of them."""
+        held = {line.item_id for line in state.cart}
+        if state.pending[:1] not in ([], ["upsell"]) or not reply.lines or held & {x.item_id for x in reply.lines}:
+            return
+        state.options = [
+            ProposedSet(
+                restaurant=self.menu.get(line.item_id).restaurant,
+                lines=[line],
+                total=line.amount,
+                serves=self.menu.get(line.item_id).serves,
+            )
+            for line in reply.lines
+        ]
+        state.pending, state.choice_query, state.suggested = ["dish_choice"], None, True
 
     async def _memory(
         self,
@@ -255,15 +320,33 @@ class Bot:
                 state.lang = "kk"
             diet: bool | None = None
             named: list[str] = []
+            offered: list[ProposedSet] = []
+            if state.suggested:
+                state.suggested = False
+                picked = parse(rest, nlu.context(self.menu, state)).intent if rest else None
+                if not (
+                    picked and picked.option and not picked.yes_no
+                ):  # a "да" picks nothing  # nothing else is held to the suggestion
+                    offered, state.options, state.pending = state.options, [], []
             ctx = nlu.context(self.menu, state)
             lang = state.lang
             try:
-                if unknown or (code and not rest) or ask in ("code", "recall", "forget"):
+                if rest and assistant.rude(rest) and assistant.only_rude(rest, parse(rest, ctx).intent):
+                    state.offered_address = None
+                    polite = Reply(kind="info", lang=state.lang, text=assistant.POLITE[state.lang])
+                    result = StepResult(state=state, reply=polite)
+                    intent = None
+                elif unknown or (code and not rest) or ask in ("code", "recall", "forget"):
                     result = await self._memory(state, profile, ask, unknown, channel, now)
                     profile = await asyncio.to_thread(self.store.load_guest, result.state.guest or "")
                     intent = None
                 elif ask == "repeat":
                     result = self._repeat(state, profile or {}, now)
+                    intent = None
+                elif answer := await self._talk(rest, ctx, state, now):
+                    if offered and not state.suggested:  # talk about them leaves the suggestions standing
+                        state.options, state.pending, state.suggested = offered, ["dish_choice"], True
+                    result = StepResult(state=state, reply=answer)
                     intent = None
                 else:
                     intent = await nlu.understand(rest, ctx, self.provider)
@@ -273,6 +356,8 @@ class Bot:
                     result.state.recent = [*result.state.recent, rest[:200]][-2:]
                     if "address" not in state.pending and not intent.address:
                         await self._add_lead(result.reply, rest, result.state)
+                    if intent.action == "greet" and self.provider:
+                        assistant.greeting(self.menu, result.state, now, result.reply)
                     if (
                         intent
                         and intent.action == "greet"

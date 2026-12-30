@@ -13,21 +13,22 @@
 body{background:var(--bg-1)}
 main{max-width:760px;height:100dvh;margin:auto;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 h1,h2,p{margin:0}
-h1{font-size:20px;line-height:1.2}
-h2{font-size:26px;line-height:1.2;text-wrap:balance}
+h1{font-size:17px;line-height:1.2}
+h2{font-size:24px;line-height:1.2;text-wrap:balance}
 header{display:flex;gap:12px;align-items:center;padding:12px 16px;background:var(--bg-3);border-bottom:1px solid var(--edge)}
-header img{width:44px;height:44px;border-radius:50%;flex:none}
-header button{margin-left:auto;padding:8px 14px;font-size:14px;flex:none}
+header img{width:36px;height:36px;border-radius:50%;flex:none}
+header button{margin-left:auto}
 .note,textarea::placeholder{color:var(--muted);opacity:1}
 .note{font-size:14px}
-header .note{line-height:1.35}
+header .note{font-size:13px;line-height:1.35}
+summary{cursor:pointer;min-height:32px}
 .chip{color:var(--new);border-radius:var(--r-sm);padding:2px 8px}
 #log{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;overscroll-behavior:contain;
 display:flex;flex-direction:column;gap:12px;padding:20px 16px;overflow-wrap:anywhere}
 #log>*{flex:none}
 #log:focus-visible{outline-offset:-3px}
 #examples{margin-block:auto;display:grid;gap:16px;max-width:56ch}
-#examples div{display:grid;gap:8px;justify-items:start}
+#examples>div{display:flex;flex-wrap:wrap;gap:8px}
 #log button{text-align:left;padding:8px 16px;overflow-wrap:anywhere}
 .message{max-width:min(92%,56ch);white-space:pre-wrap;padding:12px 16px;animation:land var(--base) var(--ease)}
 .bot{align-self:flex-start;background:var(--bg-3);border:1px solid var(--edge);border-radius:4px 18px 18px 18px}
@@ -49,47 +50,51 @@ textarea{background:var(--bg-1);border:1px solid #8D7A8A;border-radius:22px;font
 min-height:46px;max-height:20dvh;padding:10px 18px;resize:none;field-sizing:content}
 form button,.ghost{border-radius:22px}
 form button{background:var(--sun-1);color:var(--on-sun)}
+button.icon{width:44px;height:44px;padding:0;display:grid;place-items:center;flex:none;border-radius:50%}
+button.icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#mic{font-size:20px}
 button:disabled{cursor:wait;filter:saturate(.3)}
 @media(min-width:800px){main{border-inline:1px solid var(--edge)}#log{padding:24px}}
-@media(max-width:420px){header{gap:8px;padding:8px 12px}header button{padding:8px 10px}h2{font-size:22px}form button{padding:10px 14px}}
+@media(max-width:420px){header{gap:8px;padding:8px 12px}h2{font-size:22px}form{padding-inline:12px}}
 @media(prefers-reduced-motion:reduce){button:active{transform:none}}
 </style>
 </head>
 <body>
 <main>
 <header>
-  <img src="/static/avatar.svg" width="44" height="44" alt="">
+  <img src="/static/avatar.svg" width="36" height="36" alt="">
   <div>
     <h1>MK Family <span hidden class="chip" id="test">тест</span></h1>
     <p class="note" id="about">ИИ-помощник по ресторанам Актобе</p>
-    <p class="note" id="code" hidden></p>
   </div>
-  <button class="ghost" id="reset">Новый диалог</button>
+  <button class="ghost icon" id="reset" aria-label="Новый диалог" title="Новый диалог"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </header>
 <section id="log" role="log" aria-label="Переписка" aria-live="polite" tabindex="0">
   <div id="examples">
     <h2>Здравствуйте! 👋 Чего вам хочется?</h2>
-    <p>Напишите как другу, на русском или казахском: сколько вас, что любите, на какую сумму. Подберу ресторан и блюда и оформлю заказ.</p>
     <div>
-      <button class="ghost" data-text="Нас двое, азиатское, до 7 000 ₸">🍜 Нас двое, азиатское, до 7 000 ₸</button>
-      <button class="ghost" data-text="Нас 6, хотим казахскую кухню">🥘 Нас 6, хотим казахскую кухню</button>
-      <button class="ghost" data-text="Маған екі адамға бірдеңе" lang="kk">😋 Маған екі адамға бірдеңе</button>
-      <button class="ghost" data-text="Донер из курицы">🌯 Донер из курицы</button>
+      <button class="ghost" data-text="Что посоветуете?">😋 Что посоветуете?</button>
+      <button class="ghost" data-text="Нас двое, азиатское, до 7 000 ₸">🍜 На двоих до 7 000 ₸</button>
+      <button class="ghost" data-text="Маған екі адамға бірдеңе" lang="kk">🥘 Екі адамға бірдеңе</button>
     </div>
-    <p class="note">Это учебный прототип для хакатона, не официальный аккаунт. Оплата имитируется, адрес пишите вымышленный. Бот его запомнит и предложит в следующий раз, а геопозицию в адрес переводит OpenStreetMap.</p>
+    <p class="note" id="code" hidden></p>
+    <details class="note">
+      <summary>🎓 Учебный прототип, оплата имитируется</summary>
+      <p>Это проект для хакатона, не официальный аккаунт. Адрес пишите вымышленный: бот его запомнит и предложит в следующий раз, а геопозицию в адрес переводит OpenStreetMap.</p>
+    </details>
   </div>
 </section>
 <form>
-  <textarea rows="1" aria-label="Сообщение" placeholder="Напишите сообщение" maxlength="1000" required></textarea>
-  <button type="button" id="mic" class="ghost" aria-label="Голосовое сообщение" aria-pressed="false">🎤</button>
-  <button type="submit">Отправить</button>
+  <textarea rows="1" aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" required></textarea>
+  <button type="button" id="mic" class="ghost icon" aria-label="Голосовое сообщение" aria-pressed="false">🎤</button>
+  <button type="submit" class="icon" aria-label="Отправить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
 </form>
 </main>
 <template id="tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12l6 6L21 5"/></svg></template>
 <script>
 const $ = selector => document.querySelector(selector);
 const log = $('#log'), form = $('form'), input = $('textarea'), reset = $('#reset');
-const examples = $('#examples');
+const examples = $('#examples'), codeLine = $('#code'), about = $('#about');
 const test = new URLSearchParams(location.search).get('test') === '1';
 $('#test').hidden = !test;
 const key = test ? 'mk-test-session' : 'mk-session';
@@ -108,8 +113,8 @@ let guest = null;
 function keep(code) {
   guest = code;
   try { localStorage.setItem('mk-guest', code); } catch {}
-  $('#code').textContent = 'Ваш код: ' + code;
-  $('#code').hidden = false;
+  codeLine.textContent = 'Ваш код: ' + code;
+  codeLine.hidden = false;
 }
 const ready = (async () => {
   let saved = null;
@@ -124,7 +129,7 @@ fetch('/api/meta').then(response => response.ok ? response.json() : null).then(d
   const n = data?.restaurants;
   if (!Number.isInteger(n)) return;
   const word = new Intl.PluralRules('ru').select(n) === 'one' ? 'ресторану' : 'ресторанам';
-  $('#about').textContent = $('#about').textContent.replace('ресторанам', n + ' ' + word);
+  about.textContent = about.textContent.replace('ресторанам', n + ' ' + word);
 }).catch(() => {});
 
 // Replies use WhatsApp marks: *bold* and _italic_. Text nodes only, so nothing in a message can become markup.
@@ -219,7 +224,7 @@ function start(text, label = text) {
   send({session_id:sid, message_id:crypto.randomUUID(), text, test});
 }
 async function send(payload) {
-  reset.disabled = form.querySelector('button').disabled = true;
+  reset.disabled = form.querySelector('button[type=submit]').disabled = true;
   const typing = append('', 'message bot typing');
   typing.setAttribute('role', 'img');
   typing.setAttribute('aria-label', 'Печатает');
@@ -254,7 +259,7 @@ async function send(payload) {
     choice(row, 'Повторить', () => { row.remove(); send(payload); });
   } finally {
     typing.remove();
-    reset.disabled = form.querySelector('button').disabled = false;
+    reset.disabled = form.querySelector('button[type=submit]').disabled = false;
     log.scrollTop = log.scrollHeight;
   }
 }

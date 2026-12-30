@@ -8,17 +8,18 @@ import hmac
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from starlette.datastructures import State
 
 from app.channels import geo
-from app.channels.whatsapp import TEXT_ONLY, Record, _chunks, _obj, _records, _safe, _string, _text
 from app.config import Settings
 from app.domain import TZ, Button
+from app.phones import mask_phone
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -26,6 +27,57 @@ PATH = "/webhook/d360/"
 BASE = "https://waba-sandbox.360dialog.io/v1"
 MAX_WEBHOOK = 1024 * 1024
 SERVICE_WORDS = {"START", "NEW KEY"}  # commands to the sandbox itself, an answer would waste a message
+type Record = dict[str, Any]
+TEXT_ONLY = "Пожалуйста, напишите текстом. Я понимаю только текст.\nТек мәтінді түсінемін. Мәтінмен жазыңызшы."
+
+
+def _records(value: object) -> Iterator[Record]:
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                yield item
+
+
+def _obj(value: object) -> Record:
+    return value if isinstance(value, dict) else {}
+
+
+def _string(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _safe(text: str, token: str) -> str:
+    if token:
+        text = text.replace(token, "[hidden]")
+    return re.sub(r"\+?\d(?:[ \t().-]*\d){4,}", lambda m: mask_phone(m[0]), " ".join(text.split()))
+
+
+def _chunks(body: str, limit: int = 4096) -> Iterator[str]:
+    while len(body) > limit:
+        end = body.rfind("\n", 1, limit + 1)
+        if end < 0:
+            end = limit
+            yield body[:end]
+            body = body[end:]
+        else:
+            yield body[:end]
+            body = body[end + 1 :]
+    if body:
+        yield body
+
+
+def _text(item: Record) -> str | None:
+    kind = item.get("type")
+    if kind == "text":
+        return _string(_obj(item.get("text")).get("body"))
+    if kind == "interactive":
+        reply = _obj(item.get("interactive")).get("button_reply")
+        if isinstance(reply, dict):
+            return _string(reply.get("id")) or _string(reply.get("title"))
+    if kind == "button":
+        button = _obj(item.get("button"))
+        return _string(button.get("payload")) or _string(button.get("text"))
+    return None
 
 
 def hook_token(key: str) -> str:

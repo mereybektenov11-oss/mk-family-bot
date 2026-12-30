@@ -7,9 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from app.channels.d360 import PATH, D360Client, hook_token
+from app.channels.d360 import PATH, TEXT_ONLY, D360Client, hook_token
+from app.channels.geo import NOT_FOUND, Geocoder
+from app.config import Settings
 from app.domain import Button
 from app.main import HideQuery, create_app
+from app.phones import mask_phone
 from app.service import Bot
 from app.store import Store
 from tests.helpers import menu
@@ -136,3 +139,48 @@ def test_secret_address_stays_out_of_the_logs(caplog: pytest.LogCaptureFixture) 
     asyncio.run(client.set_webhook("https://bot.example"))
     assert "360dialog HTTP 400" in caplog.text
     assert hook_token(KEY)[:8] not in caplog.text and KEY not in caplog.text
+
+
+def test_phone_numbers_are_masked() -> None:
+    assert mask_phone(PHONE) == "••• •• 67"
+    assert "1" not in mask_phone("1111")
+
+
+def test_public_url_comes_from_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://bot.onrender.com")
+    assert Settings(_env_file=None).public_url == "https://bot.onrender.com"
+
+
+@pytest.mark.parametrize(("status", "expected"), [(200, "📍 Адрес: улица Менделеева, 18"), (503, NOT_FOUND)])
+def test_a_shared_location_is_read_as_an_address(status: int, expected: str) -> None:
+    place = {"ISO3166-2-lvl4": "KZ-15", "road": "улица Менделеева", "house_number": "18"}
+    heard: list[str] = []
+
+    class Listener(Bot):
+        async def handle_message(self, channel, session_id, text, now, message_id=None, guest=None):  # type: ignore[no-untyped-def]
+            heard.append(text)
+            return None
+
+    config = settings()
+    config.d360_api_key = SecretStr(KEY)
+    store = Store("sqlite://")
+    app = create_app(config, Listener(menu(), store), store)
+    sandbox = Sandbox()
+    item = event("")
+    message = {"id": "p", "from": PHONE, "type": "location", "location": {"latitude": 50.28, "longitude": 57.2}}
+    item["entry"][0]["changes"][0]["value"]["messages"][0] = message
+    with TestClient(app) as client:
+        app.state.d360 = sandbox.client
+        app.state.geocoder = Geocoder(httpx.MockTransport(lambda _: httpx.Response(status, json={"address": place})))
+        assert client.post(URL, json=item).status_code == 200
+    if status == 200:
+        assert heard == [expected]
+    else:
+        assert [body["text"]["body"] for _, body in sandbox.sent] == [expected] and not heard
+
+
+def test_a_repeated_voice_note_spends_one_message() -> None:
+    item = event("")
+    item["entry"][0]["changes"][0]["value"]["messages"][0] = {"id": "a", "from": PHONE, "type": "audio"}
+    assert [body["text"]["body"] for body in talk(Sandbox(), item, item)] == [TEXT_ONLY]

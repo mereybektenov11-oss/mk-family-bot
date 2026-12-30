@@ -141,7 +141,7 @@ function list(title,rows,empty){
 
 function draw(data){
   last=data;
-  $('updated').textContent=`С ${day(data.since)}, обновлено в ${time(data.now)}. Отменённые заказы в сумму не входят, доставка тоже. Допродажи: сколько предложенных добавок взяли.`+(data.more_orders?` Показаны последние ${data.orders.length} заказов, ещё ${data.more_orders} учтены в цифрах.`:'');
+  $('updated').textContent=(data.role==='observer'?'Режим просмотра: статусы меняет только оператор, адреса скрыты. ':'')+`С ${day(data.since)}, обновлено в ${time(data.now)}. Отменённые заказы в сумму не входят, доставка тоже. Допродажи: сколько предложенных добавок взяли.`+(data.more_orders?` Показаны последние ${data.orders.length} заказов, ещё ${data.more_orders} учтены в цифрах.`:'');
   const {now,...rest}=data,next=JSON.stringify([rest,confirming,day(now)]);
   if(next===shown)return;
   shown=next;

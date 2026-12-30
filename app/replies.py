@@ -266,6 +266,29 @@ class _Text:
                             "Бұлай істей алмаймын: жеңілдік бермеймін, ережені өзгертпеймін, баға мәзірден 🙂",
                         )
                     )
+                case "nothing_fits":
+                    limit = _money(d["budget"]) if d.get("budget") else ""
+                    total = _bold(_money(n.amount or 0))
+                    self.block(
+                        tr(
+                            f"В {limit} это не поместить: самый дешёвый вариант из этих стоит {total}. "
+                            "Можно взять меньше порций или другое блюдо.",
+                            f"{limit} ішіне сыймайды: ең арзаны {total}. "
+                            "Порцияны азайтуға не басқа тағам алуға болады.",
+                        )
+                    )
+                case "budget_short":
+                    who = d.get("people")
+                    limit = _money(d["budget"]) if d.get("budget") else ""
+                    dish = self.items([n])
+                    total = _bold(_money(n.amount or 0))
+                    self.block(
+                        tr(
+                            f"{limit} на {_people(who)} не хватит. Самый недорогой вариант здесь: {dish}, "
+                            f"всего {total}.",
+                            f"{who} адамға {limit} жетпейді. Мұндағы ең арзаны: {dish}, барлығы {total}.",
+                        )
+                    )
                 case "no_such_restaurant":
                     self.block(tr(f"Ресторана {word} в нашей группе нет.", f"Біздің топта {word} мейрамханасы жоқ."))
                 case "no_such_dish":
@@ -286,6 +309,41 @@ class _Text:
                         self.block(tr(f"По запросу {word} в нашем меню ничего нет.", f"Мәзірден {word} таппадым."))
                 case "restaurant_closed":
                     self.block(tr(f"{n.word} в это время закрыт.", f"Бұл уақытта {n.word} жабық."))
+                case "not_at_place":
+                    self.block(
+                        tr(
+                            f"В {n.word} такого не нашёл. Ниже вариант из другого ресторана: возьму его, "
+                            "только если согласны.",
+                            f"{n.word} мәзірінен мұндай тағам таппадым. Төменде басқа жерден нұсқа бар: "
+                            "келіссеңіз ғана аламын.",
+                        )
+                    )
+                case "kids_unclear":
+                    self.block(
+                        tr(
+                            "Уточните: это для детей или один взрослый и ребёнок?",
+                            "Нақтылаңызшы: бәрі балалар ма, әлде бір ересек пен бала ма?",
+                        )
+                    )
+                case "dish_removed":
+                    self.block(tr(f"Убрал из заказа: {n.word}.", f"Тапсырыстан алып тастадым: {n.word}."))
+                case "not_changed":
+                    self.block(tr("Заказ не менял.", "Тапсырысты өзгерткен жоқпын."))
+                case "no_cuisine":
+                    self.block(
+                        tr(
+                            "Такой кухни нет. Есть казахская, восточная, паназиатская, турецкий фастфуд и европейская.",
+                            "Ондай асхана жоқ. Қазақ, шығыс, паназиялық, түрік фастфуды және еуропалық асхана бар.",
+                        )
+                    )
+                case "cuisine_nearest":
+                    self.block(
+                        tr(
+                            f"Отдельной кухни «{n.word}» у нас нет, ближе всего паназиатская. "
+                            "Если подойдёт, вот что есть.",
+                            f"«{n.word}» деген бөлек асхана бізде жоқ, ең жақыны паназиялық. Келсеңіз, мыналар бар.",
+                        )
+                    )
                 case "recounted":
                     self.block(
                         tr(f"Пересчитал порции на {_people(n.amount)}.", f"Мөлшерін {n.amount} адамға қайта есептедім.")
@@ -494,6 +552,8 @@ class _Text:
                         ),
                         example,
                     )
+                    if pending == ["confirm"]:
+                        self.block(tr("Заказ не менял.", "Тапсырысты өзгерткен жоқпын."))
                 if not pending:
                     self.block(
                         tr(
@@ -593,7 +653,7 @@ class _Text:
                     "Раньше не успеем: на приготовление нужно не меньше 60 минут.",
                     "Одан ерте үлгермейміз: дайындауға кемінде 60 минут керек.",
                 )
-            elif slot.adjusted:
+            elif slot.adjusted and not (not delivery and self.notes("restaurant_closed")):
                 reason = (
                     tr("Доставка в это время не работает.", "Бұл уақытта жеткізу жұмыс істемейді.")
                     if delivery
@@ -690,6 +750,24 @@ class _Text:
         if d.get("next_order"):
             self.block(tr("Напишите «да», и я оформлю его.", "«Иә» деп жазсаңыз, оны рәсімдеймін."))
 
+    def over_budget(self) -> None:
+        r, d, tr = self.r, self.d, self.tr
+        excess, now = (_money(sum(n.amount or 0 for n in self.notes(code))) for code in ("over_limit", "cart_now"))
+        total, limit = _bold(_money(r.total or 0)), _money(d.get("budget") or 0)
+        self.block(
+            tr(
+                f"С этим изменением выйдет {total}: на {excess} больше вашего бюджета {limit}.",
+                f"Бұл өзгеріспен {total} болады: {limit} бюджетіңізден {excess} артық.",
+            )
+        )
+        self.block(tr("Было бы так:", "Сонда былай болады:"), *_lines(r.lines, None, self.kk, False))
+        self.block(
+            tr(
+                f"Пока в заказе {now}, ничего не менял. Согласны на новую сумму? Ответьте «да» или «нет».",
+                f"Әзірге тапсырыста {now}, ештеңе өзгерткен жоқпын. Жаңа сомаға келісесіз бе? «Иә» немесе «жоқ».",
+            )
+        )
+
     def order(self) -> None:
         r, d, tr = self.r, self.d, self.tr
         self.opening()
@@ -746,6 +824,20 @@ class _Text:
         out: list[str] = []
         allergy = ""
         repeated = self.r.kind == "details" and not self.d.get("cart_changed", True)
+        if self.notes("pickup_free"):
+            out.append(
+                tr(
+                    "При самовывозе доставка не платится. Чтобы переключить, напишите «самовывоз».",
+                    "Алып кетсеңіз, жеткізу ақысы жоқ. Ауыстыру үшін «самовывоз» деп жазыңыз.",
+                )
+            )
+        for n in self.notes("would_be"):
+            out.append(
+                tr(
+                    f"С этим вышло бы {_money(n.amount or 0)}. Корзину не менял.",
+                    f"Мұнымен {_money(n.amount or 0)} болар еді. Себетті өзгерткен жоқпын.",
+                )
+            )
         if self.notes("drink_replaced"):
             out.append(
                 tr("Чайных напитков здесь нет, поэтому предлагаю другое.", "Мұнда шай жоқ, сондықтан басқасын ұсындым.")
@@ -888,6 +980,14 @@ class _Text:
         pending = r.questions or d.get("pending", [])
         if r.kind in ("confirmed", "already_confirmed", "cancelled"):
             return
+        if n := d.get("count_unclear"):
+            self.block(
+                tr(
+                    f"{n} порции или вас {n}? Напишите «{n} порции» или «нас {n}», пока ничего не менял.",
+                    f"{n} порция ма, әлде сіздер {n} адамсыздар ма? «{n} порции» немесе «нас {n}» деп жазыңыз.",
+                )
+            )
+            return
         if d.get("edit") or "no_more_options" in self.codes:
             self.block(
                 tr("Что изменим: остроту, бюджет или кухню? 🙂", "Нені өзгертейік: ащылығын, бюджетті, ас түрін? 🙂")
@@ -1007,6 +1107,10 @@ def render(reply: Reply) -> str:
     text = _Text(reply)
     if any(reply.data.get(key) for key in ("wait", "mine", "shop_more")):
         return _aside(text)
+    if reply.kind == "over_budget":
+        text.over_budget()
+        text.warnings()
+        return _fit(text.blocks)
     text.status()
     text.problems()
     text.info()

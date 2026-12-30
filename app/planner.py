@@ -40,9 +40,12 @@ _FOREIGN = {
 
 
 def allowed(menu: Menu, item: MenuItem, slots: Slots) -> bool:
+    no_meat = any(roots(word) & roots("мясо") for word in (*slots.exclude, *slots.allergies))
     return (
         not (slots.spicy == "no" and item.spicy)
         and (not slots.vegetarian or item.protein == "none")
+        # "No meat" without being a vegetarian: a filling we do not know may be meat.
+        and not (no_meat and item.group != "drink" and item.protein == "unknown")
         # With an allergy a dish without any description is not offered at all.
         and not (slots.allergies and item.group != "drink" and not f"{item.composition}{item.description}".strip())
         and not any(menu.mentions(item, w) for w in slots.exclude + slots.allergies)

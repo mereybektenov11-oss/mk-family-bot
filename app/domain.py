@@ -36,7 +36,7 @@ Protein = Literal["meat", "fish", "none", "unknown"]
 Slot = Literal["people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment"]
 Pending = Literal[
     "people", "spicy", "cuisine", "budget", "fulfilment", "zone", "address", "time", "payment",
-    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy", "cancel_order",
+    "proposal", "dish_choice", "upsell", "confirm", "switch_restaurant", "allergy", "cancel_order", "over_budget",
 ]  # fmt: skip
 """What the bot asked last. NLU uses it to read short answers such as "2", "жок", "первый"."""
 Stage = Literal["collecting", "proposed", "upsell", "details", "quote", "confirmed", "handed_off", "cancelled"]
@@ -126,6 +126,7 @@ class DishWish(BaseModel):
     additive: bool = False
     query: str = Field(min_length=1, max_length=120)
     quantity: int | None = Field(default=None, ge=1, le=100)
+    place: RestaurantName | None = None  # "маргариту из вок поинт": not to be taken elsewhere
 
 
 SPICE = "острота"  # in Intent.asks_about: the guest asks whether a dish is spicy
@@ -174,6 +175,23 @@ class Intent(BaseModel):
     allergy_only: bool = Field(default=False, exclude=True, description="An answer about the list: nothing else.")
     address_unsure: bool = Field(default=False, exclude=True, description="Taken as the address, but ask first.")
     not_allergic: list[str] = Field(default_factory=list, exclude=True, description="Named as harmless in that answer.")
+    then: Intent | None = Field(default=None, exclude=True, description="The second command of one message.")
+    town: str | None = Field(default=None, exclude=True, description="The suburb named, kept for the courier.")
+    house: str | None = Field(default=None, exclude=True, description="A new house number for the address.")
+    step: int | None = Field(default=None, exclude=True, description="Portions more or fewer of the last dish.")
+    shift: int | None = Field(default=None, exclude=True, description="Minutes later or earlier than agreed.")
+    parts: list[str] = Field(default_factory=list, exclude=True, description="Flat, entrance, floor.")
+    swap: int | None = Field(default=None, exclude=True, description="How many of the replaced dish.")
+    had_address: bool = Field(default=False, exclude=True, description="An address was in the question.")
+    bare_without: bool = Field(default=False, exclude=True, description="The whole message is: without X.")
+    cuisine_absent: str | None = Field(default=None, max_length=40, exclude=True, description="Nobody cooks it.")
+    wish_places: list[RestaurantName | None] = Field(default_factory=list, exclude=True, description="Per dish.")
+    what_if: bool = Field(default=False, exclude=True, description="Asks what it would cost: nothing changes.")
+    kids_unclear: bool = Field(default=False, exclude=True, description="Who of them eats from the children's menu.")
+    cuisine_asked: str | None = Field(default=None, exclude=True, description="A cuisine we only have a neighbour of.")
+    count_unclear: int | None = Field(
+        default=None, ge=1, le=100, exclude=True, description='"давай три": portions or people?'
+    )
     additive: bool = False
     keep_only: bool = False
     change: list[Literal["address", "time", "payment"]] = Field(
@@ -221,6 +239,7 @@ class Slots(BaseModel):
     """Everything known about the wish. Filled from Intent patches."""
 
     pickup_house: str | None = None
+    town: str | None = None
     cuisine: Cuisine | None = None
     restaurant: RestaurantName | None = None
     budget_kzt: int | None = None
@@ -308,6 +327,18 @@ class Quote(BaseModel):
     operator_notes: list[str] = Field(default_factory=list)
 
 
+class HeldCart(BaseModel):
+    """A change that would exceed the guest's limit. It is applied only after a yes to exactly this sum."""
+
+    cart: list[CartLine]
+    later: list[CartLine] = Field(default_factory=list)
+    total: int
+    counted_for: int | None = None
+    operator_notes: list[str] = Field(default_factory=list)
+    restaurant: RestaurantName | None = None
+    dish_queue: list[DishWish] = Field(default_factory=list)
+
+
 class SessionState(BaseModel):
     session_id: str
     lang: Lang = "ru"
@@ -317,11 +348,13 @@ class SessionState(BaseModel):
     questions_asked: int = Field(default=0, description="Clarifications before the first proposal, max 2.")
     options: list[ProposedSet] = Field(default_factory=list, description="Last numbered options shown.")
     choice_missed: bool = False
+    choice_query: str | None = Field(default=None, description="The words the dishes in `options` were found by.")
     deferred_choices: list[list[ProposedSet]] = Field(default_factory=list)
     dish_queue: list[DishWish] = Field(default_factory=list, description="Named dishes still to be resolved.")
     shown_items: list[str] = Field(default_factory=list, description='Main dishes already offered, for "another".')
     last_item: str | None = None
     cart_edit: Intent | None = None
+    held_cart: HeldCart | None = None
     held: Intent | None = Field(default=None, description="The request that waits until the allergies are confirmed.")
     cart: list[CartLine] = Field(default_factory=list)
     later: list[CartLine] = Field(default_factory=list, description="Other restaurants: each is its own order.")
@@ -340,6 +373,7 @@ class SessionState(BaseModel):
     guest: str | None = Field(default=None, description="The guest's personal code.")
     last_order_number: int | None = None
     offered_address: str | None = Field(default=None, description="Asked about in the last reply: 'yes' takes it.")
+    suggested: bool = Field(default=False, description="`options` are dishes of a free answer, not an engine question.")
 
 
 # --- Reply -------------------------------------------------------------------------------------
@@ -355,6 +389,7 @@ ReplyKind = Literal[
     "upsell",
     "details",
     "quote",
+    "over_budget",
     "confirmed",
     "already_confirmed",
     "cancelled",
@@ -377,6 +412,15 @@ NoteCode = Literal[
     "composition_unknown",  # word: not mentioned, full composition unknown
     "diet_unknown",  # vegetarian: other dishes may fit, but texts do not say
     "budget_total",  # budget is read as the whole order
+    "budget_short",
+    "nothing_fits",
+    "no_cuisine",
+    "not_changed",
+    "dish_removed",  # item, amount: even this much for the group is over the limit
+    "over_limit",  # amount: the held change would exceed the limit by this much
+    "cart_now",  # amount: what the order costs while the change waits
+    "would_be",  # amount: what the order would cost with what was only asked about
+    "pickup_free",  # pickup was only asked about: it costs no courier
     "serves_estimated",  # item: a dish for company, the menu gives only its weight
     "serves_stated",  # item, amount: the menu itself says how many people it is for
     "recount_over_budget",  # the new portions cost this much more than the budget
@@ -395,6 +439,9 @@ NoteCode = Literal[
     "second_order",
     "restaurant_closed",  # word: cannot serve at the wanted time, the nearest one is in Reply.slots
     "drink_replaced",  # word: the usual pairing (tea with plov) is not on this menu
+    "cuisine_nearest",
+    "kids_unclear",  # "детский обед на двоих": two children or a grown-up and a child
+    "not_at_place",  # word: a named restaurant that has none of the dishes asked for  # word: offered pan-asian instead
     "cheapest_shown",  # nothing cheaper exists for these wishes
     "no_more_options",  # every fitting option was already shown
     "same_text_operator",  # name and description disagree, operator clarifies
@@ -446,7 +493,7 @@ EventKind = Literal[
 
 
 class Event(BaseModel):
-    """A fact for the owner's analytics (formulas: docs/frontend-spec.html). No phone, address or raw text."""
+    """A fact for the owner's analytics (formulas: archive/frontend-spec.html). No phone, address or raw text."""
 
     kind: EventKind
     restaurant: RestaurantName | None = None

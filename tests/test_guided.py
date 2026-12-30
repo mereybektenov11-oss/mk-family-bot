@@ -20,7 +20,7 @@ def answer(chat: Chat, asked: Pending, dice: random.Random) -> str:
         return NOISE[chat.state.lang][1]
     if asked in ("proposal", "dish_choice"):
         return str(dice.randint(1, max(1, len(chat.state.options))))
-    if asked == "confirm":
+    if asked in ("confirm", "over_budget"):  # the guest agrees to the sum that is named
         return "да" if chat.state.lang == "ru" else "иә"
     return str(dice.randint(1, len(CHOICES[asked])))
 

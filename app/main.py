@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.channels import admin, d360, geo, twilio, web, whatsapp
+from app.channels import admin, d360, geo, web
 from app.channels.limits import SenderLimit
 from app.channels.media import MAX_AUDIO
 from app.config import ROOT, Settings, get_settings
@@ -26,7 +26,7 @@ MAX_BODY = 16_384
 
 
 class HideQuery(logging.Filter):
-    """Meta sends the verify token in the query string, the 360dialog address ends with a secret: keep both out."""
+    """The 360dialog address ends with a secret: keep it and the query string out of the log."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple) and len(record.args) == 5:
@@ -71,24 +71,12 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
             stack.push_async_callback(state.geocoder.aclose)
             state.voice_limit = web.RateLimit(per_session=4)
             state.sender_limit = SenderLimit()
-            state.whatsapp = None
-            if config.whatsapp_token and config.whatsapp_phone_number_id:
-                state.whatsapp = whatsapp.WhatsAppClient(
-                    config.whatsapp_token.get_secret_value(),
-                    config.whatsapp_phone_number_id,
-                    config.whatsapp_api_version,
-                )
             state.d360 = None
             if config.d360_api_key:
                 state.d360 = d360.D360Client(config.d360_api_key.get_secret_value())
                 if config.public_url:  # the guest's messages come to the address where the service runs now
                     hook = asyncio.create_task(state.d360.set_webhook(config.public_url))
                     stack.callback(hook.cancel)
-            state.twilio = None
-            if config.twilio_account_sid and config.twilio_auth_token:
-                state.twilio = twilio.TwilioClient(
-                    config.twilio_account_sid, config.twilio_auth_token.get_secret_value(), config.twilio_from
-                )
             if bot is None:
                 providers = []
                 if config.llm_enabled and config.llm_api_key:
@@ -109,8 +97,6 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
     application.include_router(web.router)
     application.include_router(admin.router)
     application.include_router(geo.router)
-    application.include_router(whatsapp.router)
-    application.include_router(twilio.router)
     application.include_router(d360.router)
     application.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
 
@@ -120,9 +106,8 @@ def create_app(settings: Settings | None = None, bot: ChatBot | None = None, sto
         return {
             "status": "ok",
             "llm": config.llm_enabled,
-            "whatsapp": config.whatsapp_enabled or config.twilio_enabled or config.d360_enabled,
+            "whatsapp": config.d360_enabled,
             "d360": config.d360_enabled,
-            "twilio": config.twilio_enabled,
             "storage": application.state.store.engine.dialect.name,
             "commit": (config.commit or "")[:7] or None,
         }

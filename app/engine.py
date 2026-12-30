@@ -18,6 +18,7 @@ from app.domain import (
     CartLine,
     DishWish,
     Event,
+    HeldCart,
     Intent,
     MenuItem,
     Note,
@@ -36,6 +37,8 @@ from app.domain import (
     TimeWish,
 )
 from app.menu import Menu
+from app.nlu import address as address_parts
+from app.nlu.rules import ingredient
 from app.steps import CHOICES, FIRST
 from app.text import fold, roots, tokens
 
@@ -51,12 +54,21 @@ def _plan(menu: Menu, key: str, closed: frozenset[RestaurantName], cheap: bool, 
 MAX_WORDS, MAX_WORD, MAX_NOTES = 20, 40, 30
 
 
+# "без лука": the kitchen reads the wish as a sentence.
+OF = {"лук": "лука", "чеснок": "чеснока", "перец": "перца", "сыр": "сыра", "соус": "соуса", "майонез": "майонеза"}
+NAMED_BY = {form: name for name, form in OF.items()}
+# A kind of dish a restaurant sells under other names: its cakes are cheesecakes and sponge rolls.
+KINDS = {"торт": r"чизкейк|бисквит"}
+
+
 @lru_cache(maxsize=512)
 def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[MenuItem]:
     """ "обычный" asks for the plainest variant, "-темпура" rules a variant out."""
     unwanted = roots(" ".join(re.findall(r"(?<!\S)-(\w+)", query)))
     found = menu.search(_shown(query), name, len(menu.items))
     found = [item for item in found if not unwanted & roots(item.name)]
+    if not found and name and (kind := KINDS.get(_shown(query))):
+        found = [item for item in menu.of(name) if re.search(kind, f"{item.name} {item.description}", re.I)]
     exact = [item for item in found if roots(item.name) == roots(_shown(query))]
     alike = [item for item in found if roots(item.name.split()[0]) & roots(_shown(query))]
     if exact and exact == alike:
@@ -69,7 +81,10 @@ def _search(menu: Menu, query: str, name: RestaurantName | None = None) -> list[
 
 def _shown(query: str) -> str:
     """The guest's words without our own marks."""
-    return " ".join(word for word in query.split() if word != "обычный" and not word.startswith("-"))
+    words = [word for word in query.split() if word != "обычный" and not word.startswith("-")]
+    while len(words) > 1 and words[-1] in ("из", "в", "во", "у"):  # left over from "донер из таксима"
+        words.pop()
+    return " ".join(words)
 
 
 def one_each(words: list[str]) -> list[str]:
@@ -114,7 +129,19 @@ SLOT = {"budget": "budget_kzt"}
 FOR_PEOPLE = re.compile(r"\bна (?:одного|двоих|троих|четверых|компанию)|\d+ (?:персон|человек|чел)|на \d+")
 
 
-def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
+# Dishes a person eats whole: for a group each guest needs one, unless a number was named.
+PERSONAL = ("main", "set", "soup", "breakfast", "kids")
+
+
+def _portions(item: MenuItem, qty: int | None, people: int | None) -> int:
+    if qty:
+        return qty
+    if people and people > 1 and item.group in PERSONAL:
+        return min(100, ceil(people / item.serves))
+    return 1
+
+
+def _choices(items: list[MenuItem], menu: Menu, qty: int | None, people: int | None = None) -> list[ProposedSet]:
     # One dish per restaurant first, so that the guest compares places and not sizes of the same cup.
     seen: set[tuple[str, str]] = set()
     first: list[MenuItem] = []
@@ -125,9 +152,9 @@ def _choices(items: list[MenuItem], menu: Menu, qty: int) -> list[ProposedSet]:
         seen |= keys
     result = []
     for item in [*first, *rest][:3]:
-        line = menu.line(item.id, qty)
+        line = menu.line(item.id, _portions(item, qty, people))
         result.append(
-            ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves * qty)
+            ProposedSet(restaurant=item.restaurant, lines=[line], total=line.amount, serves=item.serves * line.qty)
         )
     return result
 
@@ -285,6 +312,12 @@ class _Turn:
                 )
                 options = [_choices([self.menu.get(line.item_id)], self.menu, line.qty)[0] for line in matches[:3]]
                 return self.offer(options, "dish_choice", "dish_choice")
+            if not matches and i.action == "remove" and wish.query.startswith("напит"):
+                matches = [line for line in s.cart if self.menu.get(line.item_id).group == "drink"]
+                if len(matches) > 1:
+                    options = [_choices([self.menu.get(k.item_id)], self.menu, k.qty)[0] for k in matches[:3]]
+                    s.cart_edit = Intent(action="remove", dish_query=wish.query)
+                    return self.offer(options, "dish_choice", "dish_choice")
             if not matches:
                 if i.action == "remove" or i.replace:
                     if s.cart != self.cart_before:
@@ -321,6 +354,11 @@ class _Turn:
             elif wish.quantity and line.qty != wish.quantity:
                 line.qty = wish.quantity
                 s.last_item = line.item_id
+        if i.keep_only and not kept:  # "оставьте только колу", and there is none: nothing is added or taken out
+            s.pending = []  # the next "да" shows the whole order again before anything is placed
+            self.r.data["absent"] = True
+            self.cart()
+            return self.finish("cart")
         if i.keep_only:
             s.cart = [line for line in s.cart if line in kept]
             s.options = []
@@ -363,6 +401,10 @@ class _Turn:
             x.fulfilment = "delivery"
         if i.address and not x.zone:
             x.zone = "city"  # `parse` finds suburb names even inside an address; the quote states the zone
+        if i.zone == "city":
+            x.town = None
+        if x.town and x.address and x.town.lower() not in x.address.lower():
+            x.address = f"{x.town}, {x.address}"[:300]
         if self.s.cart:
             x.restaurant = self.menu.get(self.s.cart[0].item_id).restaurant
         elif x.restaurant and x.cuisine and x.restaurant not in planner._CUISINES[x.cuisine]:
@@ -388,7 +430,7 @@ class _Turn:
             if overflow and too_many not in self.s.operator_notes:
                 self.s.operator_notes.append(too_many)
             setattr(x, key, list(dict.fromkeys(getattr(x, key) + words))[:MAX_WORDS])
-        if len(x.allergies) > 1 and UNNAMED in x.allergies:
+        if len(x.allergies) > 1 and UNNAMED in x.allergies and UNNAMED not in i.allergies:
             x.allergies.remove(UNNAMED)
             self.s.operator_notes = [note for note in self.s.operator_notes if UNNAMED not in note]
         for word in (allergy[:MAX_WORD] for allergy in i.allergies):
@@ -433,8 +475,18 @@ class _Turn:
                 self.note("serves_estimated", item)
             if _meats(item.name) and _meats(item.description) - _meats(item.name):
                 self.note("same_text_operator", item)
+        for note in self.s.operator_notes:  # "без лука", and the dish says it has onion: say so before the order
+            if said := note.partition(": без ")[2]:
+                word = NAMED_BY.get(said, said)
+                for line in r.lines:
+                    item = self.menu.get(line.item_id)
+                    if roots(note.partition(":")[0]) & roots(item.name) and self.menu.mentions(item, word):
+                        self.note("contains", item, word)
         told = any(n.code == "allergy_operator" for n in r.notes)
-        unknown = one_each([*x.exclude, *([] if told else x.allergies)])
+        # "етсіз" is one wish: the diet warning below covers it. An allergy is never dropped this way.
+        diet = x.vegetarian
+        exclude = [word for word in x.exclude if not (diet and re.match("мяс|рыб|куриц|морепрод", word))]
+        unknown = one_each([*exclude, *([] if told else x.allergies)])
         if r.options and unknown and not r.data.get("restricted"):
             self.note("composition_unknown", word=", ".join(unknown))
         if r.options and (x.vegetarian or any(o.veg_items for o in r.options)) and not r.data.get("restricted"):
@@ -462,6 +514,11 @@ class _Turn:
         placed = name or x.fulfilment != "pickup"  # pickup hours depend on the restaurant
         if not r.slots and asks_time and placed and kind not in ("refusal", "cancelled"):
             self.times(name)
+        if not r.slots and r.options and kind in ("dish_choice", "proposal"):
+            first = name or r.options[0].restaurant
+            mode = x.fulfilment or "delivery"
+            if rules.find_slot(self.menu.restaurant(first), mode, self.now, x.time).adjusted:
+                self.times(first)
         if r.options:
             ids = [line.item_id for o in r.options for line in o.lines]
             self.events.append(Event(kind="proposed", item_ids=ids, restaurant=name, cuisine=x.cuisine))
@@ -493,6 +550,13 @@ class _Turn:
             ],
         }
         pending = s.pending[0] if s.pending else ""
+        if unclear := r.data.get("count_unclear"):
+            r.buttons = [
+                Button(id=f"{unclear} порции", title=f"{unclear} порции"),
+                Button(id=f"нас {unclear}", title=f"{unclear} адам" if s.lang == "kk" else f"Нас {unclear}"),
+            ]
+            r.text = replies.render(r)
+            return StepResult(state=s, reply=r, events=self.events, order=self.order)
         if s.guided and pending and kind not in ("confirmed", "cancelled"):
             if pending not in ("proposal", "dish_choice"):
                 s.pending = [pending]
@@ -517,6 +581,8 @@ class _Turn:
 
     def offer(self, options: list[ProposedSet], kind: ReplyKind, pending: Pending) -> StepResult:
         s = self.s
+        if options is not s.options:
+            s.choice_query = self.r.data.get("choosing") if pending == "dish_choice" else None
         s.options = [o.model_copy(deep=True) for o in options]
         self.r.options = s.options
         s.pending = [pending] if options else []
@@ -536,7 +602,7 @@ class _Turn:
                 return self.blocked(item)
         if s.cart and self.x.restaurant != o.restaurant and not replace:
             if o.replacing:
-                s.cart = [line for line in s.cart if line.item_id != o.replacing]
+                s.cart = self.without_replaced(o.replacing)
             for line in o.lines:
                 self.park(line.item_id, line.qty)
             s.options = []
@@ -544,7 +610,7 @@ class _Turn:
         if o.replacing:
             old = roots(self.menu.get(o.replacing).name)
             s.operator_notes = [n for n in s.operator_notes if ": без " not in n or not old & roots(n)]
-            s.cart = [line for line in s.cart if line.item_id != o.replacing]
+            s.cart = self.without_replaced(o.replacing)
         if replace:
             s.cart = []
         self.x.restaurant = o.restaurant
@@ -552,6 +618,44 @@ class _Turn:
             self.add(line.item_id, line.qty)
         s.options = []
         return self.next_dish()
+
+    def without_replaced(self, item_id: str) -> list[CartLine]:
+        """The cart without the replaced dish; "one of them" leaves the others."""
+        swap = self.i.swap
+        kept: list[CartLine] = []
+        for line in self.s.cart:
+            if line.item_id != item_id:
+                kept.append(line)
+            elif swap and line.qty > swap:
+                kept.append(line.model_copy(update={"qty": line.qty - swap}))
+        return kept
+
+    def tell_the_kitchen(self) -> None:
+        """An ingredient refused after the dishes are chosen: each dish that has it gets a note for the operator."""
+        # "без айрана" when the order holds an "Айран": the dish itself is refused.
+        open_order = self.s.stage not in ("handed_off", "cancelled")
+        for word in list(self.i.exclude) if open_order and self.i.bare_without else []:
+            named = [
+                line for line in self.s.cart if roots(word) & roots(fold(self.menu.get(line.item_id).name.split()[0]))
+            ]
+            if named and (len(named) < len(self.s.cart) or not ingredient(word)):
+                self.s.cart = [line for line in self.s.cart if line not in named]
+                self.s.quote = None
+                self.note("dish_removed", word=word)
+                # A food that other dishes may hold stays refused; only the name of a dish is forgotten.
+                left = [self.menu.get(line.item_id) for line in self.s.cart]
+                if not ingredient(word) and not any(self.menu.mentions(item, word) for item in left):
+                    self.x.exclude = [w for w in self.x.exclude if w != word]
+                    self.i.exclude = [w for w in self.i.exclude if w != word]
+        for line in self.s.cart:
+            item = self.menu.get(line.item_id)
+            for word in self.i.exclude:
+                wish = f"{item.name}: без {OF.get(word, word)}"
+                if not self.menu.mentions(item, word) or wish in self.s.operator_notes:
+                    continue
+                if len(self.s.operator_notes) < MAX_NOTES:
+                    self.s.operator_notes.append(wish)
+                    self.note("kitchen_note", word=word)
 
     def resume_choice(self) -> StepResult:
         self.cart()
@@ -563,9 +667,10 @@ class _Turn:
         while s.dish_queue:
             wish = s.dish_queue.pop(0)
             taken = {line.item_id for line in [*s.cart, *s.later]}
-            if taken & {item.id for item in _search(self.menu, wish.query)}:
+            if taken & {item.id for item in _search(self.menu, wish.query, wish.place)}:
                 continue
-            found = _search(self.menu, wish.query, x.restaurant) or _search(self.menu, wish.query)
+            there = _search(self.menu, wish.query, wish.place) if wish.place else []
+            found = there or _search(self.menu, wish.query, x.restaurant) or _search(self.menu, wish.query)
             fits = [item for item in found if planner.allowed(self.menu, item, x)]
             if not found:
                 self.missing(wish.query, x.restaurant)
@@ -586,8 +691,29 @@ class _Turn:
     def same_dish(self, query: str) -> bool:
         """The guest names one more kind of the dish that is being chosen: that answers the choice."""
         offered = [roots(o.lines[0].name) for o in self.s.options]
-        found = [roots(item.name) for item in _search(self.menu, query, None)]
-        return bool(offered and found and frozenset.intersection(*offered, *found))
+        items = _search(self.menu, query, None)
+        found = [roots(item.name) for item in items]
+        if offered and found and frozenset.intersection(*offered, *found):
+            return True
+        # "сорпа", then "сорпа из конины": three of ten soups were shown, the guest names another of the ten.
+        asked = _search(self.menu, self.s.choice_query, None) if self.s.choice_query else []
+        return bool(items) and {item.id for item in items} <= {item.id for item in asked}
+
+    def name_option(self) -> None:
+        """ "тауық кеспесі, Кеспе из курицы": the food and the full name of an option are one answer."""
+        s, i = self.s, self.i
+        if s.pending != ["dish_choice"] or i.action != "add" or not i.also or i.additive or i.replace:
+            return
+        wishes = [DishWish(query=i.dish_query or "", quantity=i.quantity), *i.also]
+        if any(wish.quantity or wish.additive for wish in wishes):
+            return  # "маргарита и ещё 2 пиццы" are different portions
+        name = wishes[-1].query  # the food first, then its full name
+        for option in s.options:
+            item = self.menu.get(option.lines[0].item_id)
+            same = all(item.id in {found.id for found in _search(self.menu, w.query, None)} for w in wishes)
+            if roots(item.name) == roots(name) and same:
+                i.dish_query, i.also = name, []
+                return
 
     def recount(self) -> None:
         """A set offered for N people follows the number of people; dishes named by the guest do not."""
@@ -627,7 +753,8 @@ class _Turn:
             self.r.options = _choices(items, self.menu, 1)
             items = [self.menu.get(o.lines[0].item_id) for o in self.r.options]
         else:
-            self.r.lines = [self.menu.line(item.id, 1) for item in items]
+            have = {line.item_id: line.qty for line in s.cart}
+            self.r.lines = [self.menu.line(item.id, have.get(item.id, 1)) for item in items]
         return items
 
     def composition(self) -> StepResult:
@@ -669,11 +796,26 @@ class _Turn:
         i = self.i
         if not i.dish_query or not (i.also or i.places) or i.restaurant or i.replace or self.x.restaurant:
             return None
-        found = [_search(self.menu, query) for query in (i.dish_query, *(wish.query for wish in i.also))]
-        found = [items for items in found if items]
+        asked = [_shown(query) for query in (i.dish_query, *(wish.query for wish in i.also))]
+        found = [_search(self.menu, query) for query in asked]
+        own = i.wish_places if len(i.wish_places) == len(asked) else [None] * len(asked)
         if i.places:
-            near = [[item for item in items if item.restaurant in i.places] for items in found]
+            # A dish a named place sells by that name is meant there; a kind ("торт") goes to the place left over.
+            named = [
+                [x for p in ([mine] if mine else i.places) for x in _search(self.menu, q, p) if self.menu.search(q, p)]
+                for q, mine in zip(asked, own, strict=True)
+            ]
+            covered = {x.restaurant for items in named for x in items}
+            near = [
+                items or [x for p in i.places if p not in covered for x in _search(self.menu, q, p)]
+                for q, items in zip(asked, named, strict=True)
+            ]
+            for place in i.places:  # a named restaurant with none of the dishes is said, not silently replaced
+                if not any(item.restaurant == place for part in near for item in part):
+                    self.note("not_at_place", word=place)
             found = [part or items for part, items in zip(near, found, strict=True)]
+        found_all = found
+        found = [items for items in found if items]
         if len(found) < 2:
             return None
         common = set.intersection(*({item.restaurant for item in items} for items in found))
@@ -688,10 +830,16 @@ class _Turn:
         if not other:
             return None
         # Every wish stays in the queue: the one the guest picks now is skipped later, the rest follow it.
-        self.s.dish_queue = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
+        own = i.wish_places if len(i.wish_places) == len(asked) else [None] * len(asked)
+        wishes = [DishWish(query=i.dish_query, quantity=i.quantity), *i.also]
+        self.s.dish_queue = [w.model_copy(update={"place": p}) for w, p in zip(wishes, own, strict=True)]
         self.note("one_restaurant")
         self.r.data["which_first"] = True
-        options = [_choices(items, self.menu, 1)[0] for items in (first, other)]
+        counts = [
+            next(w.quantity or 1 for w, f in zip(self.s.dish_queue, found_all, strict=True) if f is items)
+            for items in (first, other)
+        ]
+        options = [_choices(items, self.menu, n)[0] for items, n in zip((first, other), counts, strict=True)]
         return self.offer(options, "dish_choice", "dish_choice")
 
     def missing(self, query: str, wanted: RestaurantName | None) -> None:
@@ -738,6 +886,9 @@ class _Turn:
         if missing:
             self.missing(q, wanted)
             found = (_search(self.menu, q) or self.menu.similar(q))[:10]
+            if not found and wanted and i.restaurant:  # nothing alike: two real dishes of the place asked about
+                mains = [item for item in self.menu.of(wanted) if item.group == "main"]
+                found = sorted(mains, key=lambda item: item.price_kzt)[:2]
         allowed = [item for item in found if planner.allowed(self.menu, item, x)]
         if found and not allowed:
             if i.action != "info":
@@ -751,14 +902,49 @@ class _Turn:
             sized = [item for item in allowed if item.serves == size and FOR_PEOPLE.search(fold(item.name))]
             if len(sized) == 1:
                 allowed, i.quantity = sized, None if i.quantity == size else i.quantity
-        opts = _choices(allowed[:2] if missing else allowed, self.menu, i.quantity or 1)
+        # A group said now, or before the first dish: "нас пятеро" and then "плов".
+        people = i.people or (x.people if not self.s.cart else None)
+        shown = allowed[:2] if missing else allowed
+        count = len(shown)
+        limit = x.budget_total
+        if limit and not missing and not i.quantity and people and people > 1:
+            spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
+
+            def cost(item: MenuItem) -> int:
+                return item.price_kzt * _portions(item, None, people)
+
+            if fitting := [item for item in shown if spent + cost(item) <= limit]:
+                shown = fitting
+            elif personal := [item for item in shown if item.group in PERSONAL]:
+                cheapest = min(personal, key=cost)
+                self.note("budget_short", cheapest, amount=cost(cheapest))
+        alone = i.budget_kzt and not self.s.cart and (not people or people < 2)  # "рамен до 4500"
+        portions = i.quantity or (1 if alone else None)
+        if limit and portions and not missing:
+            spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
+            if within := [item for item in allowed if spent + item.price_kzt * portions <= limit]:
+                shown = within
+        opts = _choices(shown, self.menu, i.quantity, people)
+        if limit and i.quantity and opts and not missing:
+            spent = sum(self.menu.line(c.item_id, c.qty).amount for c in [*self.s.cart, *self.s.later])
+            cheapest_set = min(opts, key=lambda o: o.total)
+            if spent + cheapest_set.total > limit:  # said before the choice, not after it
+                self.note("nothing_fits", self.menu.get(cheapest_set.lines[0].item_id), amount=cheapest_set.total)
+        if i.action == "info" and any(note.code == "budget_short" for note in self.r.notes):
+            # "Does it fit?" is answered with the sum, nothing is put up for choice.
+            note = next(note for note in self.r.notes if note.code == "budget_short" and note.item_id)
+            item = self.menu.get(cast(str, note.item_id))
+            self.r.lines = [self.menu.line(item.id, _portions(item, None, people))]
+            return self.finish("info")
+        if people and not self.s.cart and not i.quantity:
+            self.s.counted_for = people
         for option in opts:
             option.replacing = replacing
         self.r.data["choosing"] = _shown(q)
         self.r.data["found"] = len(allowed)
         if self.s.cart and opts and all(o.restaurant != x.restaurant for o in opts):
             self.note("one_restaurant")
-        if len(opts) == 1 and not missing and not i.unknown_restaurant and i.action == "add":
+        if len(opts) == 1 and count == 1 and not missing and not i.unknown_restaurant and i.action == "add":
             return self.put(opts[0])
         return self.offer(
             opts, "not_found" if missing else "info" if i.action == "info" else "dish_choice", "dish_choice"
@@ -809,7 +995,8 @@ class _Turn:
         s.pending = []
         for line in s.cart:
             item = self.menu.get(line.item_id)
-            if any(self.menu.mentions(item, w) for w in x.allergies):
+            unknown = item.protein == "unknown" and item.group != "drink"
+            if any(self.menu.mentions(item, w) or (unknown and roots(w) & roots("мясо")) for w in x.allergies):
                 r.data["conflict"] = item.name
                 return self.blocked(item)
             if x.vegetarian and item.group != "drink" and item.protein != "none":
@@ -1111,6 +1298,8 @@ class _Turn:
         place = self.x.restaurant or i.restaurant
         if self.s.cart and i.restaurant and i.restaurant != place:
             return False
+        if not self.s.cart and i.action == "add":  # several dishes fit: they are offered, the guest picks
+            return all(_search(self.menu, query) for query in (i.dish_query, *(wish.query for wish in i.also)))
         for query in (i.dish_query, *(wish.query for wish in i.also)):
             found = _search(self.menu, query, place)
             if len(found) != 1:
@@ -1135,8 +1324,21 @@ class _Turn:
             i.address = (self.last_address() or offered) if i.address_unsure else offered
         if i.allergies or i.exclude or i.vegetarian is not None or i.spicy != "unknown":
             self.remember_diet()
+        if i.exclude and a not in ("add", "remove") and not i.dish_query:
+            self.tell_the_kitchen()
         if i.remark:
             self.remark(i.remark)
+        if i.count_unclear and s.cart and s.stage not in ("handed_off", "cancelled"):
+            s.quote, s.pending, s.options, s.stage = None, [], [], "details"  # an old yes must not confirm it
+            self.cart()
+            r.data["count_unclear"] = i.count_unclear
+            return self.finish("question")
+        if i.kids_unclear:
+            self.note("kids_unclear")
+        if i.cuisine_absent:
+            self.note("no_cuisine")
+        if i.cuisine_asked:
+            self.note("cuisine_nearest", word=i.cuisine_asked)
         if i.bad_people:
             i.people = i.children = None  # whatever else was read from that number
             self.note("bad_people")
@@ -1386,10 +1588,11 @@ class _Turn:
                 return self.finish("info")
         if i.dish_query and a == "add":
             for word in i.kitchen:
-                wish_text = f"{_shown(i.dish_query)}: без {word}"
+                wish_text = f"{_shown(i.dish_query)}: без {OF.get(word, word)}"
                 self.note("kitchen_note", word=word)
                 if wish_text not in s.operator_notes and len(s.operator_notes) < MAX_NOTES:
                     s.operator_notes.append(wish_text)
+        self.name_option()
         if (
             s.cart
             and i.dish_query
@@ -1464,8 +1667,6 @@ class _Turn:
             if index >= len(s.options):
                 return self.finish("fallback")
             chosen = s.options[index]
-            if x.budget_total and chosen.total > x.budget_total:
-                x.budget_kzt = None  # choosing a dearer option is the consent
             if s.pending == ["proposal"]:
                 s.counted_for = x.people
             return self.put(chosen, s.pending == ["switch_restaurant"])
@@ -1551,12 +1752,73 @@ def _aside(menu: Menu, s: SessionState, inquiry: str) -> StepResult:
     return StepResult(state=s, reply=reply)
 
 
+OPEN_QUESTIONS = ("dish_choice", "allergy", "over_budget", "switch_restaurant")
+WARNINGS = ("allergy_operator", "kitchen_note", "guest_remark")  # never lost behind a later answer
+
+
+def _stepped(state: SessionState, intent: Intent) -> tuple[Intent, SessionState]:
+    """ "Одну убери", "еще две": the portions of the dish changed last."""
+    state = state.model_copy(deep=True)
+    line = next((x for x in state.cart if x.item_id == state.last_item), state.cart[-1])
+    line.qty += intent.step or 0
+    if line.qty <= 0:
+        state.cart.remove(line)
+    state.quote, state.stage, state.pending = None, "collecting", []
+    update = {"step": None, "action": "answer" if state.cart else "show_cart"}
+    return intent.model_copy(update=update), state
+
+
 def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> StepResult:
     """Never mutates state. The returned reply already has its text rendered."""
+    if then := intent.then:  # "убери колу и добавь еще одну пиццу": one after the other, the last one answers
+        first = step(menu, state, intent.model_copy(update={"then": None}), now)
+        if first.state.pending[:1] and first.state.pending[0] in OPEN_QUESTIONS:
+            return first  # "which one?" is asked before anything else is done
+        if first.state.cart == state.cart:
+            return first  # nothing was taken out: adding on top would not be what was asked
+        second = step(menu, first.state, then, now)
+        kept = [n for n in first.reply.notes if n.code in WARNINGS and n not in second.reply.notes]
+        if kept:
+            second.reply.notes += kept
+            second.reply.text = replies.render(second.reply)
+        return StepResult(state=second.state, reply=second.reply, events=[*first.events, *second.events])
+    if intent.what_if:  # "а если еще один, сколько выйдет?": the sum is told, the cart stays
+        tried = step(menu, state, intent.model_copy(update={"what_if": False}), now)
+        health = ("allergies", "exclude", "vegetarian", "allergy_doubt", "not_allergic", "remark")
+        asked = Intent(action="show_cart", lang=intent.lang, **{key: getattr(intent, key) for key in health})
+        shown = step(menu, state, asked, now)
+        shown.reply.notes += [n for n in tried.reply.notes if n.code in WARNINGS and n not in shown.reply.notes]
+        if tried.state.cart != state.cart:
+            total = sum(menu.line(line.item_id, line.qty).amount for line in tried.state.cart)
+            shown.reply.notes.append(Note(code="would_be", amount=total))
+        elif intent.fulfilment == "pickup":
+            shown.reply.notes.append(Note(code="pickup_free"))
+        shown.reply.text = replies.render(shown.reply)
+        return shown
+    if state.stage in ("handed_off", "cancelled"):  # a closed order is not changed by a short correction
+        intent = intent.model_copy(update={"step": None, "house": None, "shift": None})
+    if intent.step and state.cart:
+        intent, state = _stepped(state, intent)
+    if intent.house and state.slots.address:
+        address = re.sub(r"(?<![\w-])\d+\w?(?![\w-])", intent.house, state.slots.address, count=1)
+        intent = intent.model_copy(update={"address": address, "action": "answer"})
+    # Into the address said now, else into the one already known.
+    if intent.parts and (base := intent.address or state.slots.address):
+        intent = intent.model_copy(update={"address": address_parts.merge(base, intent.parts)})
+    if intent.shift and state.slots.time and state.slots.time.at:
+        hour, minute = map(int, state.slots.time.at.split(":"))
+        total = min(max(hour * 60 + minute + intent.shift, 0), 23 * 60 + 59)
+        moved = state.slots.time.model_copy(update={"at": f"{total // 60:02}:{total % 60:02}"})
+        intent = intent.model_copy(update={"time": moved, "action": "answer"})
     s = state.model_copy(deep=True)
     s.lang = intent.lang
+    held, s.held_cart = s.held_cart, None
+    if held:
+        s.pending = []
     if intent.inquiry in ("wait", "my_order", "more"):
         return _aside(menu, s, intent.inquiry)
+    if held and (answer := _settle_budget(menu, s, held, intent, now)):
+        return answer
     food = intent.action == "add" or (
         intent.action == "recommend"
         and any(
@@ -1591,4 +1853,91 @@ def step(menu: Menu, state: SessionState, intent: Intent, now: datetime) -> Step
             ),
             operator_notes=notes,
         )
-    return _Turn(menu, s, intent, now).run()
+    before = s.model_copy(deep=True)
+    result = _within_budget(menu, before, _Turn(menu, s, intent, now).run(), intent, now)
+    return _told_if_unchanged(before, result, intent)
+
+
+def _told_if_unchanged(before: SessionState, result: StepResult, intent: Intent) -> StepResult:
+    """An edit at the confirmation that changed nothing is said aloud, so a "да" is not given to it by mistake."""
+    old, new = before.quote, result.state.quote
+    edits = intent.yes_no is None and intent.action not in ("info", "show_cart", "greet", "checkout")
+    if not (edits and before.pending == ["confirm"] and result.reply.kind == "quote" and old and new):
+        return result
+    if old.id != new.id or result.reply.notes:
+        return result
+    result.reply.notes.append(Note(code="not_changed"))
+    result.reply.text = replies.render(result.reply)
+    return result
+
+
+def _sum(menu: Menu, lines: list[CartLine]) -> int:
+    return sum(menu.line(line.item_id, line.qty).amount for line in lines)
+
+
+def _settle_budget(menu: Menu, s: SessionState, held: HeldCart, intent: Intent, now: datetime) -> StepResult | None:
+    """ "да" right after the question, or the new sum named, takes exactly that change. Anything else drops it."""
+    # Anything more than an answer (an allergy, a wish, another request) goes the usual way and drops the change.
+    if intent.action not in ("answer", "recommend", "checkout", "unknown") or intent.dish_query or intent.remark:
+        return None
+    if intent.allergies or intent.exclude or intent.vegetarian is not None or intent.spicy != "unknown":
+        return None
+    named = bool(intent.budget_kzt and intent.budget_kzt >= held.total)
+    agreed = intent.yes_no != "no" and (intent.yes_no == "yes" or intent.consent or named)
+    if not agreed and intent.yes_no != "no":
+        return None
+    turn = _Turn(menu, s, Intent(action="answer", lang=intent.lang), now)
+    if agreed:
+        s.cart, s.later, s.counted_for = held.cart, held.later, held.counted_for
+        s.slots.budget_kzt, s.slots.budget_scope = held.total, "total"
+        s.operator_notes = list(dict.fromkeys([*s.operator_notes, *held.operator_notes]))
+        s.slots.restaurant, s.dish_queue = held.restaurant or s.slots.restaurant, held.dish_queue
+    if s.cart or s.later:
+        return turn.details()
+    turn.r.data["edit"] = True
+    return turn.finish("question")
+
+
+def _within_budget(menu: Menu, before: SessionState, result: StepResult, intent: Intent, now: datetime) -> StepResult:
+    """One check for every way into the cart: a change that goes over the limit waits for the guest's yes."""
+    s = result.state
+    limit = s.slots.budget_total
+    total = _sum(menu, [*s.cart, *s.later])
+    old = _sum(menu, [*before.cart, *before.later])
+    if result.order or not limit or total <= limit or total <= old:
+        return result
+    # The excess of the offered drink or dessert was named with the offer, so a plain "да" accepts it.
+    if before.pending == ["upsell"] and not intent.dish_query and (intent.yes_no == "yes" or intent.option == 1):
+        offered = sum(menu.line(item_id, 1).amount for item_id in before.upsell_items)
+        if total <= old + offered:
+            return result
+    held = HeldCart(
+        cart=s.cart,
+        later=s.later,
+        total=total,
+        counted_for=s.counted_for,
+        operator_notes=s.operator_notes,
+        restaurant=s.slots.restaurant,
+        dish_queue=s.dish_queue,
+    )
+    # The kitchen hears nothing about a dish not yet agreed to; what the guest said about themselves stays.
+    said = [n for n in s.operator_notes if n.startswith(("Аллерг", "Просьба гостя: "))]
+    s.operator_notes = list(dict.fromkeys([*before.operator_notes, *said]))
+    s.slots.restaurant, s.dish_queue = before.slots.restaurant, before.dish_queue
+    s.cart, s.later, s.counted_for = before.cart, before.later, before.counted_for
+    s.upsell_offered, s.upsell_items = before.upsell_offered, before.upsell_items
+    s.held_cart, s.quote, s.options, s.deferred_choices, s.cart_edit = held, None, [], [], None
+    s.pending, s.stage = ["over_budget"], "details" if s.cart else "collecting"
+    reply = Reply(kind="over_budget", lang=intent.lang, data={"now": now.isoformat(), "budget": limit})
+    reply.lines = [menu.line(line.item_id, line.qty) for line in [*held.cart, *held.later]]
+    reply.total = total
+    reply.notes = [Note(code="over_limit", amount=total - limit), Note(code="cart_now", amount=old)]
+    # A warning about an allergy or a wish to the kitchen is not lost behind the question about money.
+    reply.notes += [n for n in result.reply.notes if n.code in WARNINGS]
+    reply.buttons = [
+        Button(id="да", title="Иә" if intent.lang == "kk" else "Да"),
+        Button(id="нет", title="Жоқ" if intent.lang == "kk" else "Нет"),
+    ]
+    reply.text = replies.render(reply)
+    events = [event for event in result.events if event.kind != "upsell_accepted"]
+    return StepResult(state=s, reply=reply, events=events)
